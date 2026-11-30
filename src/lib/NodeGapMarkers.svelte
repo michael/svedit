@@ -254,7 +254,9 @@
 		--_R: var(--row, 1);
 		--_C: calc(1 - var(--row, 1));
 		position: absolute;
+		/* anchors-visible for browsers that don't know the newer name yet */
 		position-visibility: anchors-visible;
+		position-visibility: anchor-visible;
 		pointer-events: none;
 		z-index: var(--node-caret-marker-z-index, 2);
 		padding: var(--node-caret-marker-padding, 2px);
