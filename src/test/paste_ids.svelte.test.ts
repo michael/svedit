@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import Session from '../lib/Session.svelte.js';
 import { define_document_schema } from '../lib/doc_utils.js';
 import type { DocumentNode } from '../lib/types.js';
+import { traverse } from '../lib/utils.js';
 
 const schema = define_document_schema({
 	page: {
@@ -52,7 +53,7 @@ function fixture() {
 
 function paste(session: Session<typeof schema>, nodes: Record<string, DocumentNode>) {
 	const tr = session.tr;
-	const preserve_ids = Object.values(nodes).every((node) => !tr.doc.nodes[node.id]);
+	const preserve_ids = traverse('group_1', schema, nodes).every((node) => !tr.doc.nodes[node.id]);
 	const id = tr.build('group_1', nodes, { preserve_ids });
 	tr.insert_nodes([id], [], [{ node_id: 'note_1', start_offset: 0, end_offset: 1 }], nodes, {
 		preserve_ids
@@ -87,18 +88,16 @@ describe('clipboard subtree identities', () => {
 		for (const [id, node] of Object.entries(nodes)) expect(session.doc.nodes[id]).toEqual(node);
 	});
 
-	it('remaps every node when any clipboard attachment collides', () => {
+	it('preserves pasted nodes and remaps only an attachment that collides', () => {
 		const { session, nodes } = fixture();
 		session.apply(
 			session.tr
 				.create(nodes.note_1)
 				.set(['page_1', 'body'], { nodes: [], marks: [], annotations: [] })
 		);
-		const id = paste(session, nodes);
-		expect(id).not.toBe('group_1');
-		const child_id = session.doc.nodes[id].children.nodes[0];
-		expect(child_id).not.toBe('text_1');
-		expect(session.doc.nodes[child_id].content.marks[0].node_id).not.toBe('strong_1');
+		expect(paste(session, nodes)).toBe('group_1');
+		expect(session.doc.nodes.group_1.children.nodes[0]).toBe('text_1');
+		expect(session.doc.nodes.text_1.content.marks[0].node_id).toBe('strong_1');
 		expect(session.get(['page_1', 'body']).annotations[0].node_id).not.toBe('note_1');
 		expect(session.doc.nodes.note_1).toEqual(nodes.note_1);
 	});

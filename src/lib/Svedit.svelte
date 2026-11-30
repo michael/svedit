@@ -6,7 +6,8 @@
 		deserialize_path,
 		paths_equal,
 		serialize_path,
-		is_selection_collapsed
+		is_selection_collapsed,
+		traverse
 	} from './utils.js';
 	import {
 		normalize_line_endings,
@@ -633,8 +634,12 @@ ${fallback_html}`;
 			session.schema
 		);
 
-		// Decide for the whole clipboard graph before creating any nodes or replacing the selection.
-		const preserve_ids = Object.values(nodes).every((node: DocumentNode) => !tr.doc.nodes[node.id]);
+		// Decide for the pasted nodes before creating any of them or replacing the selection. Mark and
+		// annotation nodes are left out: a range that also covers nodes left behind by a cut stays in
+		// the document, and its copy gets a fresh id when the range is rebuilt.
+		const preserve_ids = main_nodes.every((node_id: string) =>
+			traverse(node_id, session.schema, nodes).every((node) => !tr.doc.nodes[node.id])
+		);
 		const nodes_to_insert = [];
 		let rejected = false;
 		for (const node_id of main_nodes) {
