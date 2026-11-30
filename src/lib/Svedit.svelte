@@ -1494,6 +1494,16 @@ ${fallback_html}`;
 		const range = window.document.createRange();
 		const dom_selection = window.getSelection();
 
+		// Changes that keep the selection, such as each step of panning an image, find it in place.
+		// Setting it again would make the browser lay out the page on every step.
+		const current = dom_selection.rangeCount === 1 ? dom_selection.getRangeAt(0) : null;
+		if (
+			current?.collapsed &&
+			current.startContainer === gap_selectable &&
+			current.startOffset === 0
+		)
+			return;
+
 		// Select the entire gap element contents and collapse to start
 		range.selectNodeContents(gap_selectable);
 		range.collapse(true); // Collapse to start position

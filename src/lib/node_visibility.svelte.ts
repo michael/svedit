@@ -178,6 +178,10 @@ class VisibilityRegistry {
 	/** Which element currently owns an array path. */
 	#array_owners: Map<string, Element> = new Map();
 
+	/** Arrays resized since the last frame, synced together in the next one. */
+	#resized_arrays: Set<Element> = new Set();
+	#resize_raf = 0;
+
 	/**
 	 * When true, a second IO (rootMargin 0, actual viewport) toggles
 	 * `.in-view` / `.seen` / `.fully-in-view` / `.visible-top` /
@@ -228,8 +232,16 @@ class VisibilityRegistry {
 			});
 		}
 		if (!this.#array_ro) {
+			// Edge state changes which gaps are shown, which can resize the arrays again. Syncing in
+			// the next frame keeps that out of the observer's own pass, where the browser reports it
+			// as a ResizeObserver loop.
 			this.#array_ro = new ResizeObserver((entries) => {
-				for (const entry of entries) this.sync_edge_state(entry.target);
+				for (const entry of entries) this.#resized_arrays.add(entry.target);
+				this.#resize_raf ||= requestAnimationFrame(() => {
+					this.#resize_raf = 0;
+					for (const el of this.#resized_arrays) if (el.isConnected) this.sync_edge_state(el);
+					this.#resized_arrays.clear();
+				});
 			});
 		}
 	}
@@ -241,6 +253,9 @@ class VisibilityRegistry {
 		this.#view_io = null;
 		this.#array_ro?.disconnect();
 		this.#array_ro = null;
+		cancelAnimationFrame(this.#resize_raf);
+		this.#resize_raf = 0;
+		this.#resized_arrays.clear();
 		this.#registered_paths.clear();
 		this.#path_owners.clear();
 		this.#near_nodes.clear();
