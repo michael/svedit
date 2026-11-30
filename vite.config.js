@@ -8,5 +8,5 @@ export default defineConfig({
 	resolve: { alias: { svedit: fileURLToPath(new URL('./src/lib', import.meta.url)) } },
 	test: { fileParallelism: false, setupFiles: ['./src/test/setup.ts'] },
 	build: { sourcemap: true },
-	css: { devSourcemap: true }
+	dev: { sourcemap: true }
 });
