@@ -1,6 +1,6 @@
 {
 	"name": "svedit",
-	"version": "0.15.3",
+	"version": "0.15.4",
 	"description": "Structured, full-canvas editing for Svelte",
 	"repository": {
 		"type": "git",
