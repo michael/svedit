@@ -305,18 +305,16 @@
 		top: min(
 			calc(anchor(var(--_p) bottom) + var(--_R) * 9999999px),
 			calc(
-				(anchor(var(--_p) bottom) + anchor(var(--_n) top)) / 2
-				- var(--_gm) / 2
-				+ var(--_R) * 9999999px
+				(anchor(var(--_p) bottom) + anchor(var(--_n) top)) / 2 - var(--_gm) / 2 + var(--_R) *
+					9999999px
 			),
 			calc(anchor(var(--_p) top) + var(--_C) * 9999999px)
 		);
 		bottom: min(
 			calc(anchor(var(--_n) top) + var(--_R) * 9999999px),
 			calc(
-				(anchor(var(--_p) bottom) + anchor(var(--_n) top)) / 2
-				- var(--_gm) / 2
-				+ var(--_R) * 9999999px
+				(anchor(var(--_p) bottom) + anchor(var(--_n) top)) / 2 - var(--_gm) / 2 + var(--_R) *
+					9999999px
 			),
 			calc(anchor(var(--_p) bottom) + var(--_C) * 9999999px)
 		);
@@ -324,25 +322,19 @@
 			calc(anchor(var(--_p) left) + var(--_R) * 9999999px),
 			calc(anchor(var(--_p) right) + var(--_C) * 9999999px),
 			calc(
-				(anchor(var(--_p) right) + anchor(var(--_n) left)) / 2
-				- var(--_gm) / 2
-				+ max(0px, anchor(var(--_p) right) - anchor(var(--_n) left)) * 9999
-				+ var(--_C) * 9999999px
+				(anchor(var(--_p) right) + anchor(var(--_n) left)) / 2 - var(--_gm) / 2 +
+					max(0px, anchor(var(--_p) right) - anchor(var(--_n) left)) * 9999 + var(--_C) * 9999999px
 			),
 			/* Wrap narrowing: centers marker in a gap-width region at prev_right.
 			   The + 0.5px disables this branch for zero-gap grids (items touching)
 			   where gap/2 - max(gap,--_gm)/2 would incorrectly shift left by 8px. */
 			calc(
-				anchor(var(--_p) right)
-				+ (max(0px, anchor(var(--_s) left) - anchor(var(--_f) right))) / 2
-				- max(
-					max(0px, anchor(var(--_s) left) - anchor(var(--_f) right)),
-					var(--_gm)
-				) / 2
-				+ max(0px, anchor(var(--_n) left) - anchor(var(--_p) right)) * 9999
-				+ max(0px, anchor(var(--_f) right) - anchor(var(--_s) left) + 0.5px) * 9999
-				+ var(--_C) * 9999999px
-			),
+					anchor(var(--_p) right) + (max(0px, anchor(var(--_s) left) - anchor(var(--_f) right))) /
+						2 - max(max(0px, anchor(var(--_s) left) - anchor(var(--_f) right)), var(--_gm)) / 2 +
+						max(0px, anchor(var(--_n) left) - anchor(var(--_p) right)) * 9999 +
+						max(0px, anchor(var(--_f) right) - anchor(var(--_s) left) + 0.5px) * 9999 + var(--_C) *
+						9999999px
+				),
 			/* Safety clamp for wrap: pins marker inside CB when prev/next wrap
 			   across rows (so the marker ends at the right edge of row 1).
 			   Disabled in nowrap/horizontal-scroll where p and n are
@@ -350,22 +342,18 @@
 			   position correctly and this clamp would wrongly force the
 			   marker to the CB right. */
 			calc(
-				100% - var(--_gm)
-				+ max(0px, anchor(var(--_n) left) - anchor(var(--_p) right) + 0.5px) * 9999
-				+ var(--_C) * 9999999px
-			),
+					100% - var(--_gm) + max(0px, anchor(var(--_n) left) - anchor(var(--_p) right) + 0.5px) *
+						9999 + var(--_C) * 9999999px
+				),
 			calc(
-				100% - max(
-					max(0px, anchor(var(--_s) left) - anchor(var(--_f) right)),
-					var(--_gm)
-				)
-				+ max(0px,
-					(max(0px, anchor(var(--_s) left) - anchor(var(--_f) right)))
-					- (anchor(var(--_c) right) - anchor(var(--_p) right))
-					- 0.5px
-				) * 9999
-				+ max(0px, anchor(var(--_n) left) - anchor(var(--_p) right)) * 9999
-				+ var(--_C) * 9999999px
+				100% - max(max(0px, anchor(var(--_s) left) - anchor(var(--_f) right)), var(--_gm)) +
+					max(
+						0px,
+						(max(0px, anchor(var(--_s) left) - anchor(var(--_f) right))) -
+							(anchor(var(--_c) right) - anchor(var(--_p) right)) - 0.5px
+					) *
+					9999 + max(0px, anchor(var(--_n) left) - anchor(var(--_p) right)) * 9999 + var(--_C) *
+					9999999px
 			)
 		);
 		right: max(
@@ -375,52 +363,45 @@
 			   case the marker must extend past CB right to reach the gap,
 			   so right must be allowed to go negative. */
 			calc(
-				0px + var(--_C) * -9999999px
-				- max(0px, anchor(var(--_p) right) - anchor(var(--_n) left) + 0.5px) * 9999
-			),
+					0px + var(--_C) * -9999999px -
+						max(0px, anchor(var(--_p) right) - anchor(var(--_n) left) + 0.5px) * 9999
+				),
 			min(
 				calc(anchor(var(--_p) right) + var(--_R) * 9999999px),
+				calc(anchor(var(--_n) left) + var(--_C) * 9999999px),
 				calc(
-					anchor(var(--_n) left) + var(--_C) * 9999999px
-				),
-				calc(
-					(anchor(var(--_p) right) + anchor(var(--_n) left)) / 2
-					- var(--_gm) / 2
-					+ var(--_C) * 9999999px
+					(anchor(var(--_p) right) + anchor(var(--_n) left)) / 2 - var(--_gm) / 2 + var(--_C) *
+						9999999px
 				),
 				max(
 					/* Symmetric right-side narrowing. The + 0.5px mirrors the left
 					   fix: disables for zero-gap grids to prevent 8px inward shift. */
 					calc(
-						anchor(var(--_p) right)
-						- (
-							max(0px, anchor(var(--_f) right) - anchor(var(--_s) left))
-							+ max(
-								max(0px, anchor(var(--_f) right) - anchor(var(--_s) left)),
-								var(--_gm)
-							)
-						) / 2
-						- max(0px, anchor(var(--_s) left) - anchor(var(--_f) right) + 0.5px) * 9999
-						+ var(--_C) * 9999999px
+							anchor(var(--_p) right) -
+								(
+									max(0px, anchor(var(--_f) right) - anchor(var(--_s) left)) +
+										max(max(0px, anchor(var(--_f) right) - anchor(var(--_s) left)), var(--_gm))
+								) /
+								2 - max(0px, anchor(var(--_s) left) - anchor(var(--_f) right) + 0.5px) * 9999 +
+								var(--_C) * 9999999px
+						),
+					calc(
+						anchor(var(--_p) right) - var(--_gm) -
+							max(
+								0px,
+								(anchor(var(--_p) right) - anchor(var(--_c) right)) -
+									(max(0px, anchor(var(--_f) right) - anchor(var(--_s) left))) + 0.5px
+							) *
+							9999 + var(--_C) * 9999999px
 					),
 					calc(
-						anchor(var(--_p) right) - var(--_gm)
-						- max(0px,
-							(anchor(var(--_p) right) - anchor(var(--_c) right))
-							- (max(0px, anchor(var(--_f) right) - anchor(var(--_s) left)))
-							+ 0.5px
-						) * 9999
-						+ var(--_C) * 9999999px
+						anchor(var(--_p) right) - var(--_gm) -
+							max(0px, anchor(var(--_f) right) - anchor(var(--_s) left)) * 9999 + var(--_C) *
+							9999999px
 					),
 					calc(
-						anchor(var(--_p) right) - var(--_gm)
-						- max(0px, anchor(var(--_f) right) - anchor(var(--_s) left)) * 9999
-						+ var(--_C) * 9999999px
-					),
-					calc(
-						anchor(var(--_p) right)
-						- (anchor(var(--_n) left) - anchor(var(--_p) right)) * 9999
-						+ var(--_C) * 9999999px
+						anchor(var(--_p) right) - (anchor(var(--_n) left) - anchor(var(--_p) right)) * 9999 +
+							var(--_C) * 9999999px
 					),
 					min(
 						calc(anchor(var(--_c) right) + var(--_C) * 9999999px),
@@ -442,8 +423,14 @@
 
 	/* Edge first: column = above first node, row = left of first node */
 	.gap-edge.first {
-		--_b-t: anchor(var(--node-caret-boundary-y, var(--node-caret-boundary, --_no-boundary)) top, 0px);
-		--_b-l: anchor(var(--node-caret-boundary-x, var(--node-caret-boundary, --_no-boundary)) left, 0px);
+		--_b-t: anchor(
+			var(--node-caret-boundary-y, var(--node-caret-boundary, --_no-boundary)) top,
+			0px
+		);
+		--_b-l: anchor(
+			var(--node-caret-boundary-x, var(--node-caret-boundary, --_no-boundary)) left,
+			0px
+		);
 		top: min(
 			calc(anchor(var(--_a) top) + var(--_C) * 9999999px),
 			calc(max(var(--_b-t), calc(anchor(var(--_a) top) - var(--_gm))) + var(--_R) * 9999999px)
@@ -467,18 +454,25 @@
 	   (which win over bottom/right in overconstrained abs-pos) cannot
 	   push the element past the boundary. */
 	.gap-edge.last {
-		--_b-b: anchor(var(--node-caret-boundary-y, var(--node-caret-boundary, --_no-boundary)) bottom, 0px);
-		--_b-r: anchor(var(--node-caret-boundary-x, var(--node-caret-boundary, --_no-boundary)) right, 0px);
-		--_b-bt: anchor(var(--node-caret-boundary-y, var(--node-caret-boundary, --_no-boundary)) bottom, 9999999px);
-		--_b-rl: anchor(var(--node-caret-boundary-x, var(--node-caret-boundary, --_no-boundary)) right, 9999999px);
+		--_b-b: anchor(
+			var(--node-caret-boundary-y, var(--node-caret-boundary, --_no-boundary)) bottom,
+			0px
+		);
+		--_b-r: anchor(
+			var(--node-caret-boundary-x, var(--node-caret-boundary, --_no-boundary)) right,
+			0px
+		);
+		--_b-bt: anchor(
+			var(--node-caret-boundary-y, var(--node-caret-boundary, --_no-boundary)) bottom,
+			9999999px
+		);
+		--_b-rl: anchor(
+			var(--node-caret-boundary-x, var(--node-caret-boundary, --_no-boundary)) right,
+			9999999px
+		);
 		top: min(
 			calc(anchor(var(--_a) top) + var(--_C) * 9999999px),
-			calc(
-				min(
-					anchor(var(--_a) bottom),
-					calc(var(--_b-bt) - var(--_gm))
-				) + var(--_R) * 9999999px
-			)
+			calc(min(anchor(var(--_a) bottom), calc(var(--_b-bt) - var(--_gm))) + var(--_R) * 9999999px)
 		);
 		bottom: min(
 			calc(anchor(var(--_a) bottom) + var(--_C) * 9999999px),
@@ -486,12 +480,7 @@
 		);
 		left: min(
 			calc(anchor(var(--_a) left) + var(--_R) * 9999999px),
-			calc(
-				min(
-					anchor(var(--_a) right),
-					calc(var(--_b-rl) - var(--_gm))
-				) + var(--_C) * 9999999px
-			),
+			calc(min(anchor(var(--_a) right), calc(var(--_b-rl) - var(--_gm))) + var(--_C) * 9999999px),
 			calc(100% - var(--_gm) + var(--_C) * 9999999px)
 		);
 		right: max(
@@ -521,15 +510,11 @@
 			calc(anchor(var(--_a) right) + var(--_C) * 9999999px),
 			calc(var(--_b-rl) - var(--_gm) + var(--_C) * 9999999px),
 			calc(
-				anchor(var(--_a) right)
-				+ (max(0px, anchor(var(--_s) left) - anchor(var(--_f) right))) / 2
-				- max(
-					max(0px, anchor(var(--_s) left) - anchor(var(--_f) right)),
-					var(--_gm)
-				) / 2
-				+ max(0px, anchor(var(--_f) right) - anchor(var(--_s) left)) * 9999
-				+ max(0px, anchor(var(--_a) right) - anchor(var(--_c) right) + 0.5px) * 9999
-				+ var(--_C) * 9999999px
+				anchor(var(--_a) right) + (max(0px, anchor(var(--_s) left) - anchor(var(--_f) right))) / 2 -
+					max(max(0px, anchor(var(--_s) left) - anchor(var(--_f) right)), var(--_gm)) / 2 +
+					max(0px, anchor(var(--_f) right) - anchor(var(--_s) left)) * 9999 +
+					max(0px, anchor(var(--_a) right) - anchor(var(--_c) right) + 0.5px) * 9999 + var(--_C) *
+					9999999px
 			),
 			/* Safety clamp for wrap: pins marker inside CB when items 0 and 1
 			   wrap across rows. Disabled in nowrap/horizontal-scroll where
@@ -537,52 +522,44 @@
 			   anchor-based branches position correctly and this clamp would
 			   wrongly force the marker to the CB right. */
 			calc(
-				100% - var(--_gm)
-				+ max(0px, anchor(var(--_s) left) - anchor(var(--_f) right) + 0.5px) * 9999
-				+ var(--_C) * 9999999px
-			),
+					100% - var(--_gm) + max(0px, anchor(var(--_s) left) - anchor(var(--_f) right) + 0.5px) *
+						9999 + var(--_C) * 9999999px
+				),
 			calc(
-				100% - max(
-					max(0px, anchor(var(--_s) left) - anchor(var(--_f) right)),
-					var(--_gm)
-				)
-				+ max(0px,
-					(max(0px, anchor(var(--_s) left) - anchor(var(--_f) right)))
-					- (anchor(var(--_c) right) - anchor(var(--_a) right))
-					- 0.5px
-				) * 9999
-				+ var(--_C) * 9999999px
+				100% - max(max(0px, anchor(var(--_s) left) - anchor(var(--_f) right)), var(--_gm)) +
+					max(
+						0px,
+						(max(0px, anchor(var(--_s) left) - anchor(var(--_f) right))) -
+							(anchor(var(--_c) right) - anchor(var(--_a) right)) - 0.5px
+					) *
+					9999 + var(--_C) * 9999999px
 			)
 		);
 		right: max(
 			calc(anchor(var(--_a) right) + var(--_R) * -9999999px),
 			calc(var(--_b-r) + var(--_C) * -9999999px),
 			calc(
-				anchor(var(--_a) right)
-				- (
-					max(0px, anchor(var(--_f) right) - anchor(var(--_s) left))
-					+ max(
-						max(0px, anchor(var(--_f) right) - anchor(var(--_s) left)),
-						var(--_gm)
-					)
-				) / 2
-				- max(0px, anchor(var(--_s) left) - anchor(var(--_f) right)) * 9999
-				- max(0px, anchor(var(--_c) right) - anchor(var(--_a) right) + 0.5px) * 9999
-				+ var(--_C) * -9999999px
+				anchor(var(--_a) right) -
+					(
+						max(0px, anchor(var(--_f) right) - anchor(var(--_s) left)) +
+							max(max(0px, anchor(var(--_f) right) - anchor(var(--_s) left)), var(--_gm))
+					) /
+					2 - max(0px, anchor(var(--_s) left) - anchor(var(--_f) right)) * 9999 -
+					max(0px, anchor(var(--_c) right) - anchor(var(--_a) right) + 0.5px) * 9999 + var(--_C) *
+					-9999999px
 			),
 			calc(
-				anchor(var(--_a) right) - var(--_gm)
-				- max(0px,
-					(anchor(var(--_a) right) - anchor(var(--_c) right))
-					- (max(0px, anchor(var(--_f) right) - anchor(var(--_s) left)))
-					+ 0.5px
-				) * 9999
-				+ var(--_C) * -9999999px
+				anchor(var(--_a) right) - var(--_gm) -
+					max(
+						0px,
+						(anchor(var(--_a) right) - anchor(var(--_c) right)) -
+							(max(0px, anchor(var(--_f) right) - anchor(var(--_s) left))) + 0.5px
+					) *
+					9999 + var(--_C) * -9999999px
 			),
 			calc(
-				anchor(var(--_a) right) - var(--_gm)
-				- max(0px, anchor(var(--_f) right) - anchor(var(--_s) left)) * 9999
-				+ var(--_C) * -9999999px
+				anchor(var(--_a) right) - var(--_gm) -
+					max(0px, anchor(var(--_f) right) - anchor(var(--_s) left)) * 9999 + var(--_C) * -9999999px
 			),
 			min(
 				calc(anchor(var(--_c) right) + var(--_C) * -9999999px),
@@ -599,7 +576,9 @@
 		&::before {
 			content: '';
 			position: absolute;
-			--gap-center: calc( var(--node-caret-symbol-size, 6px) / 2 + var(--node-caret-symbol-gap, 4px) );
+			--gap-center: calc(
+				var(--node-caret-symbol-size, 6px) / 2 + var(--node-caret-symbol-gap, 4px)
+			);
 		}
 
 		/* Dashed line: horizontal (column) or vertical (row).
@@ -608,27 +587,13 @@
 		   No explicit height/width — inset pairs control dimensions. */
 		&:not(.gap-empty)::before {
 			--_mi: var(--node-caret-marker-inset, 2px);
-			top: min(
-				calc(50% + var(--_R) * 9999999px),
-				calc(var(--_mi) + var(--_C) * 9999999px)
-			);
-			bottom: min(
-				calc(50% + var(--_R) * 9999999px),
-				calc(var(--_mi) + var(--_C) * 9999999px)
-			);
-			left: min(
-				calc(var(--_mi) + var(--_R) * 9999999px),
-				calc(50% + var(--_C) * 9999999px)
-			);
-			right: min(
-				calc(var(--_mi) + var(--_R) * 9999999px),
-				calc(50% + var(--_C) * 9999999px)
-			);
+			top: min(calc(50% + var(--_R) * 9999999px), calc(var(--_mi) + var(--_C) * 9999999px));
+			bottom: min(calc(50% + var(--_R) * 9999999px), calc(var(--_mi) + var(--_C) * 9999999px));
+			left: min(calc(var(--_mi) + var(--_R) * 9999999px), calc(50% + var(--_C) * 9999999px));
+			right: min(calc(var(--_mi) + var(--_R) * 9999999px), calc(50% + var(--_C) * 9999999px));
 			border-top: calc(var(--_C) * 1px) dashed var(--node-caret-gap-color, var(--editing-stroke));
 			border-left: calc(var(--_R) * 1px) dashed var(--node-caret-gap-color, var(--editing-stroke));
-			transform:
-				translateY(calc(var(--_C) * -0.5px))
-				translateX(calc(var(--_R) * -0.5px));
+			transform: translateY(calc(var(--_C) * -0.5px)) translateX(calc(var(--_R) * -0.5px));
 			mask-image: radial-gradient(
 				circle at center,
 				transparent calc(var(--gap-center) - 0.5px),
@@ -639,7 +604,10 @@
 		/* Empty array marker (dashed outline for discoverability). */
 		&.gap-empty::before {
 			inset: 0px;
-			border: var(--node-caret-empty-border, 1px dashed var(--node-caret-gap-color, var(--editing-stroke)));
+			border: var(
+				--node-caret-empty-border,
+				1px dashed var(--node-caret-gap-color, var(--editing-stroke))
+			);
 			border-radius: var(--node-caret-empty-border-radius, 3px);
 		}
 
@@ -653,7 +621,8 @@
 			left: 50%;
 			transform: translate(-50%, -50%);
 			background: var(--node-caret-symbol-bg, var(--node-caret-gap-color, var(--editing-stroke)));
-			mask: var(--node-caret-symbol-mask,
+			mask: var(
+				--node-caret-symbol-mask,
 				linear-gradient(black, black) center / 100% var(--node-caret-symbol-stroke, 1px) no-repeat,
 				linear-gradient(black, black) center / var(--node-caret-symbol-stroke, 1px) 100% no-repeat
 			);

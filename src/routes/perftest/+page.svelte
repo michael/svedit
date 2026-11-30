@@ -536,9 +536,9 @@
 	<div class="control-row">
 		<span class="label">Nodes:</span>
 		{#each PRESETS as n (n)}
-			<button class:active={node_count === n} onclick={() => (node_count = n)} data-node-count={n}
-				>{n}</button
-			>
+			<button class:active={node_count === n} onclick={() => (node_count = n)} data-node-count={n}>
+				{n}
+			</button>
 		{/each}
 	</div>
 	<div class="control-row">

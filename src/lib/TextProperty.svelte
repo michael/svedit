@@ -142,8 +142,10 @@
 	{#each fragments as fragment, index (index)}
 		{#if typeof fragment === 'string'}{fragment}{:else if fragment.type === 'selection_highlight'}<span
 				class="selection-highlight"
-				style="anchor-name: --selection-highlight;">{fragment.content}</span
-			>{:else if fragment.type === 'mark'}
+				style="anchor-name: --selection-highlight;"
+			>
+				{fragment.content}
+			</span>{:else if fragment.type === 'mark'}
 			{@const MarkComponent = svedit.session.config.node_components[fragment.node.type]}
 			{#if MarkComponent}
 				<MarkComponent

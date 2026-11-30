@@ -26,12 +26,16 @@
 	target={(node as any)?.target || '_self'}
 	title={svedit.editable && node?.href !== '' ? '⌘-click to open' : undefined}
 	onclick={handle_click}
-	style="anchor-name: --{serialize_path(path)};">{content}</a
+	style="anchor-name: --{serialize_path(path)};"
 >
+	{content}
+</a>
 
 <style>
 	/* Style empty links as wavy (like grammar mistakes) */
-	a:not([href]), a[href=""], a[href=" "] {
+	a:not([href]),
+	a[href=''],
+	a[href=' '] {
 		text-decoration-style: wavy;
 	}
 </style>

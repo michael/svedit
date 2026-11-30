@@ -147,8 +147,7 @@
 
 	.github-star-count {
 		margin-inline-start: 0.1em;
-		border-inline-start: 1px solid
-			color-mix(in oklch, var(--background) 82%, var(--foreground));
+		border-inline-start: 1px solid color-mix(in oklch, var(--background) 82%, var(--foreground));
 		padding-inline-start: 0.6em;
 		font-variant-numeric: tabular-nums;
 		opacity: 0.75;

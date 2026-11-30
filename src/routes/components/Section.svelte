@@ -5,11 +5,8 @@
 	import type { Nodes } from '../demo_schema.js';
 
 	const svedit = get_svedit_context();
-	let {
-		path,
-		content,
-		children
-	}: { path: DocumentPath; content?: string; children?: Snippet } = $props();
+	let { path, content, children }: { path: DocumentPath; content?: string; children?: Snippet } =
+		$props();
 	let node: Nodes['section'] = $derived(svedit.session.get(path));
 </script>
 

@@ -2,9 +2,15 @@
 	import { serialize_path } from './utils.js';
 	import type { CustomPropertyProps } from './types.js';
 
-	let { path, tag = 'div', class: css_class, children, style, ...rest }: CustomPropertyProps = $props();
+	let {
+		path,
+		tag = 'div',
+		class: css_class,
+		children,
+		style,
+		...rest
+	}: CustomPropertyProps = $props();
 	let path_str = $derived(serialize_path(path));
-
 </script>
 
 <svelte:element

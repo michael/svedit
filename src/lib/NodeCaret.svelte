@@ -41,24 +41,16 @@
 		 * Row: vertical line at --_cp — left=cp, right=100%-cp-thickness.
 		 * No explicit height/width — inset pairs control dimensions.
 		 */
-		top: min(
-			calc(50% + var(--_R) * 99999px),
-			calc(var(--_ci) + var(--_C) * 99999px)
-		);
+		top: min(calc(50% + var(--_R) * 99999px), calc(var(--_ci) + var(--_C) * 99999px));
 		bottom: min(
 			calc(50% - var(--_ct) + var(--_R) * 99999px),
 			calc(var(--_ci) + var(--_C) * 99999px)
 		);
-		left: min(
-			calc(var(--_ci) + var(--_R) * 99999px),
-			calc(var(--_cp) + var(--_C) * 99999px)
-		);
+		left: min(calc(var(--_ci) + var(--_R) * 99999px), calc(var(--_cp) + var(--_C) * 99999px));
 		right: min(
 			calc(var(--_ci) + var(--_R) * 99999px),
 			calc(100% - var(--_cp) - var(--_ct) + var(--_C) * 99999px)
 		);
-		transform:
-			translateY(calc(var(--_C) * -0.5px))
-			translateX(calc(var(--_R) * -0.5px));
+		transform: translateY(calc(var(--_C) * -0.5px)) translateX(calc(var(--_R) * -0.5px));
 	}
 </style>

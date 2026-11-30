@@ -36,7 +36,9 @@ export function is_virtual_keyboard_active(): boolean {
 		return false;
 	}
 
-	return visual_viewport.height < document.documentElement.clientHeight - VIRTUAL_KEYBOARD_MIN_HEIGHT;
+	return (
+		visual_viewport.height < document.documentElement.clientHeight - VIRTUAL_KEYBOARD_MIN_HEIGHT
+	);
 }
 
 /**

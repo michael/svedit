@@ -38,7 +38,11 @@ export function install_instrumentation() {
 	wrap_method(Session.prototype, 'get', 'session.get');
 	wrap_method(Session.prototype, 'inspect', 'session.inspect');
 	wrap_method(Session.prototype, 'apply', 'session.apply');
-	wrap_method(Session.prototype, 'validate_transaction_result', 'session.validate_transaction_result');
+	wrap_method(
+		Session.prototype,
+		'validate_transaction_result',
+		'session.validate_transaction_result'
+	);
 	wrap_method(Session.prototype, 'traverse', 'session.traverse');
 	wrap_method(Session.prototype, 'undo', 'session.undo');
 	wrap_method(Transaction.prototype, '_apply_op', 'tr._apply_op');
@@ -54,7 +58,6 @@ export function timings_reset() {
 }
 
 export function timings_get() {
-	
 	const out = {};
 	for (const [key, value] of Object.entries(timings)) {
 		out[key] = { calls: value.calls, ms: Math.round(value.ms * 100) / 100 };
@@ -94,8 +97,7 @@ function stats(values: number[]) {
 	if (values.length === 0) return { avg: 0, p50: 0, p95: 0, max: 0 };
 	const sorted = [...values].sort((a, b) => a - b);
 	const sum = sorted.reduce((acc, value) => acc + value, 0);
-	const pick = (q: number) =>
-		sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * q))];
+	const pick = (q: number) => sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * q))];
 	const round = (value: number) => Math.round(value * 100) / 100;
 	return {
 		avg: round(sum / sorted.length),
@@ -229,7 +231,11 @@ function make_paste_payload(m: number) {
  * (tr.build per node + insert_nodes + apply).
  *
  */
-export async function bench_paste(ctx: { session: any; focus: () => void }, m = 100, mode = 'append') {
+export async function bench_paste(
+	ctx: { session: any; focus: () => void },
+	m = 100,
+	mode = 'append'
+) {
 	const { session } = ctx;
 	ctx.focus();
 	const body_path = [session.document_id, 'body'];
@@ -360,7 +366,8 @@ export async function bench_undo(ctx: { session: any; focus: () => void }) {
  */
 export async function profile(fn: () => Promise<any>, top = 30) {
 	const ProfilerCtor = (window as any).Profiler;
-	if (!ProfilerCtor) return { error: 'Profiler API unavailable (missing js-profiling document policy?)' };
+	if (!ProfilerCtor)
+		return { error: 'Profiler API unavailable (missing js-profiling document policy?)' };
 	const profiler = new ProfilerCtor({ sampleInterval: 1, maxBufferSize: 1_000_000 });
 	const result = await fn();
 	const trace = await profiler.stop();

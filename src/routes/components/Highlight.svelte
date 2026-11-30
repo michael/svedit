@@ -9,9 +9,9 @@
 	let node: Nodes['highlight'] = $derived(svedit.session.get(path));
 </script>
 
-<mark id={node.id} data-node-id={node.id} style="anchor-name: --{serialize_path(path)};"
-	>{content}</mark
->
+<mark id={node.id} data-node-id={node.id} style="anchor-name: --{serialize_path(path)};">
+	{content}
+</mark>
 
 <style>
 	mark {
