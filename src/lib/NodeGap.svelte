@@ -359,14 +359,14 @@
 	   scroll (where --_s-r > 100% — the trailing node has overflowed
 	   the CB and the gap is expected to follow it).
 
-	   right's `min(--_c-r - --_eg, --_s-r - --_eg)` is what fills the
-	   gap into the whitespace between the last node and the container
-	   in non-overflow layouts. In non-overflow, --_c-r < --_s-r in the
-	   `right` axis (container right is further left than node right
-	   from the CB right edge), so min picks --_c-r - --_eg and the gap
-	   ends at container.right + --_eg (the MUST-RULE overshoot). In
-	   overflow, --_s-r < --_c-r and min picks --_s-r - --_eg — the gap
-	   follows the node out past the container. */
+	   right's `--_s-r - --_eg` ends the gap --_eg past the last node's
+	   right edge, the same size as the gap before the first node and
+	   the column gap below the last node. It does not fill the
+	   whitespace up to the container: in layouts where nodes overlap
+	   vertically across columns (e.g. a staggered two-column grid),
+	   that whitespace holds earlier nodes, and the gap would cover them
+	   (MUST RULE 2). In overflow, the gap follows the node out past the
+	   container. */
 	:global(.node-gap.positioned.gap-after.last .svedit-selectable) {
 		top: min(
 			calc(min(var(--_s-b), calc(var(--_b-bt) - var(--_eg))) + var(--_R) * 9999999px),
@@ -383,10 +383,7 @@
 		);
 		right: min(
 			calc(var(--_s-r) + var(--_R) * 9999999px),
-			calc(
-				max(var(--_b-r), min(calc(var(--_c-r) - var(--_eg)), calc(var(--_s-r) - var(--_eg)))) +
-					var(--_C) * 9999999px
-			)
+			calc(max(var(--_b-r), calc(var(--_s-r) - var(--_eg))) + var(--_C) * 9999999px)
 		);
 		min-height: calc(var(--_eg) * var(--_C));
 		min-width: calc(var(--_eg) * var(--_R));
