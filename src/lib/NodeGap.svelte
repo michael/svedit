@@ -107,7 +107,10 @@
 			: `--${serialize_path([...array_path, prev_idx])}`;
 		const next = `--${serialize_path([...array_path, offset])}`;
 		const container = `--${serialize_path(array_path)}`;
-		return `--_pa:${pa};--_next:${next};--_container:${container}`;
+		// The last gap also needs the node before the last one, which it must not cover.
+		const before_last =
+			is_last && count >= 2 ? `;--_bl:--${serialize_path([...array_path, count - 2])}` : '';
+		return `--_pa:${pa};--_next:${next};--_container:${container}${before_last}`;
 	});
 
 	let anchor_name = $derived.by(() => {
@@ -261,6 +264,7 @@
 			var(--node-caret-boundary-x, var(--node-caret-boundary, --_no-boundary)) right,
 			9999999px
 		);
+		--_bl-l: anchor(var(--_bl, --_no-before-last) left, 9999999px);
 	}
 
 	:global(.node-gap.positioned .svedit-selectable) {
@@ -359,14 +363,15 @@
 	   scroll (where --_s-r > 100% — the trailing node has overflowed
 	   the CB and the gap is expected to follow it).
 
-	   right's `--_s-r - --_eg` ends the gap --_eg past the last node's
-	   right edge, the same size as the gap before the first node and
-	   the column gap below the last node. It does not fill the
-	   whitespace up to the container: in layouts where nodes overlap
-	   vertically across columns (e.g. a staggered two-column grid),
-	   that whitespace holds earlier nodes, and the gap would cover them
-	   (MUST RULE 2). In overflow, the gap follows the node out past the
-	   container. */
+	   right fills the whitespace up to --_eg past the container's right
+	   edge, or --_eg past the last node's in overflow, where the gap
+	   follows the node out past the container. When the node before the
+	   last one starts right of the last node, the gap stops at its left
+	   edge instead: in layouts where nodes overlap vertically across
+	   columns (e.g. a staggered two-column grid), that node can sit in
+	   the whitespace, and the gap would cover it (MUST RULE 2). The
+	   * 9999 multiplier disables that clamp when the node starts left of
+	   the last node's right edge, as it does in a single row. */
 	:global(.node-gap.positioned.gap-after.last .svedit-selectable) {
 		top: min(
 			calc(min(var(--_s-b), calc(var(--_b-bt) - var(--_eg))) + var(--_R) * 9999999px),
@@ -383,7 +388,14 @@
 		);
 		right: min(
 			calc(var(--_s-r) + var(--_R) * 9999999px),
-			calc(max(var(--_b-r), calc(var(--_s-r) - var(--_eg))) + var(--_C) * 9999999px)
+			calc(
+				max(
+						var(--_b-r),
+						min(calc(var(--_c-r) - var(--_eg)), calc(var(--_s-r) - var(--_eg))),
+						calc(var(--_bl-l) - max(0px, var(--_bl-l) - var(--_s-r) + 0.5px) * 9999)
+					) +
+					var(--_C) * 9999999px
+			)
 		);
 		min-height: calc(var(--_eg) * var(--_C));
 		min-width: calc(var(--_eg) * var(--_R));
