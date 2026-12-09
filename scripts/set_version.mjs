@@ -25,14 +25,20 @@ const manifests = [
 		.filter((file) => fs.existsSync(file))
 ];
 
-for (const file of manifests) {
+// Check every manifest before writing any, so a failure never leaves the
+// packages on different versions
+const updates = manifests.map((file) => {
 	const source = fs.readFileSync(file, 'utf8');
 	// Replace only the top-level version field, keeping the file's formatting
-	const updated = source.replace(/^(\t"version": )"[^"]*"/m, `$1"${version}"`);
-	if (updated === source && !source.includes(`\t"version": "${version}"`)) {
+	const pattern = /^(\t"version": )"[^"]*"/m;
+	if (!pattern.test(source)) {
 		console.error(`No top-level version field found in ${path.relative(root, file)}`);
 		process.exit(1);
 	}
+	return { file, updated: source.replace(pattern, `$1"${version}"`) };
+});
+
+for (const { file, updated } of updates) {
 	fs.writeFileSync(file, updated);
 	console.log(`${path.relative(root, file)}: ${version}`);
 }
