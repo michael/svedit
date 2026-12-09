@@ -1,9 +1,8 @@
 # Svedit
 
-One editor, three frameworks. Svedit offers structured, full-canvas content editing: model content in JSON, render it with your own components, and **edit it directly in the layout**. The editor core is framework-free, and thin bindings make it feel native in Svelte 5, React 19 and Vue 3.
+Svedit offers structured, full-canvas content editing: model content in JSON, render it with your own components, and **edit it directly in the layout**. It's available for Svelte 5, React 19 and Vue 3.
 
-- Try the [Svedit demo](https://svedit.dev) (Svelte), [svedit.dev/react](https://svedit.dev/react) and [svedit.dev/vue](https://svedit.dev/vue) — watch the debug output at the bottom of the page
-- Try [Editable](https://editable.website) — build Svelte websites you can edit on the page
+Try the [Svedit demo](https://svedit.dev).
 
 | Package                              | npm name        | What it is                                                                             |
 | ------------------------------------ | --------------- | -------------------------------------------------------------------------------------- |
@@ -17,7 +16,7 @@ Each binding re-exports everything from the core, so `import { Session, Transact
 
 ## Why Svedit?
 
-Because a modern component framework's reactivity is **the perfect fit** for building super-lightweight content editing experiences. In fact, they're so lightweight, **your content is your editor** — no context switching between a backend and the live site. Svedit just gives you the gluing pieces around **defining a custom document model** and **mapping DOM selections** to the internal model and vice versa.
+Because there's currently no editor lightweight enough to ship with your website. Svedit fills that gap: **your content is your editor**, with no context switching between a backend and the live site. Svedit just gives you the gluing pieces around **defining a custom document model** and **mapping DOM selections** to the internal model and vice versa.
 
 ## Principles
 
