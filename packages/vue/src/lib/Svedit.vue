@@ -142,7 +142,6 @@ function onbeforeinput(event: InputEvent) {
  * This occurs when user starts typing a composed character (e.g., backtick for accents)
  */
 function oncompositionstart(/*event*/) {
-	// console.log('DEBUG: oncompositionstart', event.data);
 	if (props.session.selection?.type !== 'text') {
 		// Remove all ranges - completely clears the selection
 		window.getSelection()?.removeAllRanges();
@@ -166,7 +165,6 @@ function oncompositionstart(/*event*/) {
  * This occurs when composition is complete (e.g., after typing 'a' following backtick to get 'à')
  */
 function oncompositionend(event: CompositionEvent) {
-	// console.log('DEBUG: oncompositionend, insert:', event.data, event);
 	const session = props.session;
 	if (!canvas_el.value?.contains(document.activeElement)) return;
 	if (session.selection?.type === 'text') {

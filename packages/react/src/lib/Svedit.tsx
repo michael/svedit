@@ -215,7 +215,6 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 	 * This occurs when user starts typing a composed character (e.g., backtick for accents)
 	 */
 	function oncompositionstart(/*event*/) {
-		// console.log('DEBUG: oncompositionstart', event.data);
 		if (session.selection?.type !== 'text') {
 			// Remove all ranges - completely clears the selection
 			window.getSelection()?.removeAllRanges();
@@ -239,7 +238,6 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 	 * This occurs when composition is complete (e.g., after typing 'a' following backtick to get 'à')
 	 */
 	function oncompositionend(event: CompositionEvent) {
-		// console.log('DEBUG: oncompositionend, insert:', event.data, event);
 		if (!state.canvas_el?.contains(document.activeElement)) return;
 		if (session.selection?.type === 'text') {
 			apply_composition(session, state.canvas_el, locals.before_composition_selection, event.data);
