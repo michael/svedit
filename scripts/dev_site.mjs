@@ -58,26 +58,44 @@ const children = servers.map((server) => {
 		}
 	);
 	const prefix = `${server.color}[${server.name}]\x1b[0m `;
-	const forward = (stream) => (chunk) => {
-		// Once shutting down, pnpm reports the SIGTERM we sent as a failure: not worth showing
-		if (shutting_down) return;
-		for (const line of chunk.toString().split('\n')) {
-			if (!line.trim()) continue;
-			stream.write(prefix + line + '\n');
-			if (!ready.has(server.name) && /(^|\s)ready in \d/.test(strip_ansi(line))) {
-				ready.add(server.name);
-				if (ready.size === servers.length) print_links();
-			}
+	const write_line = (stream, line) => {
+		if (!line.trim()) return;
+		stream.write(prefix + line + '\n');
+		if (!ready.has(server.name) && /(^|\s)ready in \d/.test(strip_ansi(line))) {
+			ready.add(server.name);
+			if (ready.size === servers.length) print_links();
 		}
 	};
-	child.stdout.on('data', forward(process.stdout));
-	child.stderr.on('data', forward(process.stderr));
-	child.on('exit', (code) => {
+	const forward = (stream) => {
+		// A chunk can end mid-line: keep the rest until the line is complete
+		let pending = '';
+		stream.flush_pending = () => {
+			if (!shutting_down) write_line(stream, pending);
+			pending = '';
+		};
+		return (chunk) => {
+			// Once shutting down, pnpm reports the SIGTERM we sent as a failure: not worth showing
+			if (shutting_down) return;
+			const lines = (pending + chunk.toString()).split('\n');
+			pending = lines.pop();
+			for (const line of lines) write_line(stream, line);
+		};
+	};
+	const out = { write: (text) => process.stdout.write(text) };
+	const err = { write: (text) => process.stderr.write(text) };
+	child.stdout.on('data', forward(out));
+	child.stderr.on('data', forward(err));
+	// 'close' fires once the output streams ended too, so nothing is lost
+	child.on('close', (code, signal) => {
 		if (shutting_down) return;
-		if (code !== null && code !== 0) {
-			console.error(`${prefix}exited with code ${code}`);
-			shutdown(code);
-		}
+		out.flush_pending();
+		err.flush_pending();
+		// Any exit while running is unexpected: the other servers would keep
+		// going with a part of the site missing
+		console.error(
+			`${prefix}exited ${signal ? `on ${signal}` : `with code ${code}`}, stopping the other servers`
+		);
+		shutdown(code || 1);
 	});
 	return child;
 });
