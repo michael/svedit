@@ -1,5 +1,5 @@
-import { define_document_schema } from 'svedit';
-import type { NodeMap } from 'svedit';
+import { define_document_schema } from '@svedit/core';
+import type { NodeMap } from '@svedit/core';
 
 const ALL_MARKS = ['strong', 'emphasis', 'code', 'highlight', 'link'];
 const TITLE_MARKS = ['emphasis', 'highlight'];

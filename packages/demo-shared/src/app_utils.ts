@@ -1,12 +1,17 @@
-import { get_property_default } from 'svedit';
+import { get_property_default } from '@svedit/core';
 import type {
 	NodeArray,
 	DocumentNode,
 	DocumentPath,
 	DocumentSchema,
-	PropertyDefinition
-} from 'svedit';
-import type { AppSession } from './demo_session.js';
+	PropertyDefinition,
+	Session
+} from '@svedit/core';
+import type { document_schema } from './demo_schema.js';
+
+// The demos pass their binding's Session subclass, which extends the core
+// Session, so the framework-free core type is enough here.
+type AppSession = Session<typeof document_schema>;
 
 /**
  * Build the full path (including selected node index) and the starting
