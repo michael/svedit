@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import Session from '../lib/Session.svelte.js';
+import Session from '../lib/Session.js';
 import { parse_html_paste, map_html_text, map_html_blocks } from '../lib/html_paste.js';
 import type { HtmlPasteConfig } from '../lib/html_paste.js';
 import type { DocumentNode, DocumentSchema, PropertyDefinition } from '../lib/types.js';

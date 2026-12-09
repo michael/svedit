@@ -1,12 +1,4 @@
-import type Session from './Session.svelte.js';
-import type { VisibilityRegistryApi } from './node_visibility.svelte.js';
-
-// ===== SVELTE TYPE IMPORTS =====
-
-/**
- * Import Svelte's Snippet type for properly typing children in components
- */
-import type { Snippet } from 'svelte';
+import type Session from './Session.js';
 
 // ===== SELECTION TYPE DEFINITIONS =====
 
@@ -425,123 +417,16 @@ export type NodeHtmlExporter<S extends DocumentSchema = DocumentSchema> = (
 ) => string;
 
 /**
- * Props for the TextProperty component
+ * Context an editor component provides to commands: the session plus the
+ * state of the editing canvas.
  */
-export type TextPropertyProps = {
-	/** The full path to the property */
-	path: DocumentPath;
-	/** Optional custom HTML tag */
-	tag?: string;
-	/** The `class` attribute on the content element */
-	class?: string;
-	/** A placeholder to be rendered for empty content */
-	placeholder?: string;
-	/** Rest props to spread onto the rendered element (e.g. href, target, etc.) */
-	[key: string]: unknown;
-};
-
-/**
- * Props for the CustomProperty component
- */
-export type CustomPropertyProps = {
-	/** The full path to the property */
-	path: DocumentPath;
-	/** Optional custom HTML tag */
-	tag?: string;
-	/** The `class` attribute on the content element */
-	class?: string;
-	/** The content of the custom property (e.g. an image) */
-	children: Snippet;
-	/** Rest props to spread onto the rendered element */
-	[key: string]: unknown;
-};
-
-/**
- * Props for the NodeArray component
- */
-export type NodeArrayPropertyProps = {
-	/** The full path to the property */
-	path: DocumentPath;
-	/** Optional custom HTML tag */
-	tag?: string;
-	/** The `class` attribute on the container element */
-	class?: string;
-	/** Rest props to spread onto the rendered element (e.g. href, target, etc.) */
-	[key: string]: unknown;
-};
-
-/**
- * Props passed to the consumer's `system_components.node_gap_tools`
- * component. It renders inside the active node gap marker (the one carrying
- * the caret), so it inherits the `--row` orientation variable and
- * appears/disappears together with the caret. The marker has
- * pointer-events: none — interactive tools must set pointer-events: auto.
- */
-export type NodeGapToolsProps = {
-	/** The full path to the node_array the gap belongs to */
-	path: DocumentPath;
-	/** The insertion offset of the gap (0..count) */
-	offset: number;
-	/** True for the gap before the first node */
-	is_first: boolean;
-	/** True for the gap after the last node */
-	is_last: boolean;
-};
-
-/**
- * Props for the Node component
- */
-export type NodeProps = {
-	/** The full path to the node */
-	path: DocumentPath;
-	/** The single node-array mark wrapping this node, if any */
-	mark?: NodeArrayAttachmentContext | null;
-	/** All node-array annotations covering this node */
-	annotations?: Array<NodeArrayAttachmentContext>;
-	/** Optional custom HTML tag */
-	tag?: string;
-	/** Optional string of CSS classes */
-	class?: string;
-	/** The type-specific content of the node */
-	children: Snippet;
-	/** Rest props to spread onto the rendered element (e.g. href, target, etc.) */
-	[key: string]: unknown;
-};
-
-/**
- * Props for the Svedit component
- */
-export type SveditProps<S extends DocumentSchema = DocumentSchema> = {
-	/** The schema-typed session instance */
-	session: Session<S>;
-	/** Determines wether the document should be editable or read-only. */
-	editable?: boolean;
-	/** The path to the root element (e.g. ['page_1']) */
-	path: DocumentPath;
-	/** The `class` attribute on the canvas element */
-	class?: string;
-	/** The `autocapitalize` attribute on the canvas element */
-	autocapitalize?: 'on' | 'off';
-	/** The `spellcheck` attribute on the canvas element */
-	spellcheck?: 'true' | 'false';
-};
-
-/**
- * Context provided by the Svedit component to commands and descendant components.
- */
-export type SveditContext<S extends DocumentSchema = DocumentSchema> = {
+export type EditorContext<S extends DocumentSchema = DocumentSchema> = {
 	session: Session<S>;
 	editable: boolean;
 	is_composing: boolean;
 	canvas_el: HTMLElement | undefined;
 	canvas_focused: boolean;
 	focus_canvas: () => void;
-	visibility_registry?: VisibilityRegistryApi;
-};
-
-/** Internal descendant context after Svedit's visibility registry is installed. */
-export type SveditRenderContext<S extends DocumentSchema = DocumentSchema> = SveditContext<S> & {
-	visibility_registry: VisibilityRegistryApi;
 };
 
 /**
@@ -600,13 +485,6 @@ export type NodeArrayAttachmentContext = {
 	is_end: boolean;
 };
 
-/** Internal context shared by a node array and its rendered child nodes. */
-export type NodeArrayRenderContext = {
-	length: number;
-	mark_for: (node_index: number) => NodeArrayAttachmentContext | null;
-	annotations_for: (node_index: number) => NodeArrayAttachmentContext[];
-};
-
 /**
  * Represents a selection highlight fragment for unmarked text selections
  */
@@ -661,3 +539,21 @@ export type NodeArrayMarkFragment = {
  * Represents a fragment of node array content
  */
 export type NodeArrayFragment = NodeArrayPlainFragment | NodeArrayMarkFragment;
+
+/**
+ * Props passed to the consumer's `system_components.node_gap_tools`
+ * component. It renders inside the active node gap marker (the one carrying
+ * the caret), so it inherits the `--row` orientation variable and
+ * appears/disappears together with the caret. The marker has
+ * pointer-events: none — interactive tools must set pointer-events: auto.
+ */
+export type NodeGapToolsProps = {
+	/** The full path to the node_array the gap belongs to */
+	path: DocumentPath;
+	/** The insertion offset of the gap (0..count) */
+	offset: number;
+	/** True for the gap before the first node */
+	is_first: boolean;
+	/** True for the gap after the last node */
+	is_last: boolean;
+};

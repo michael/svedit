@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import Session from '../lib/Session.svelte.js';
+import Session from '../lib/Session.js';
 import { define_document_schema } from '../lib/doc_utils.js';
-import { break_text_node } from '../lib/transforms.svelte.js';
+import { break_text_node } from '../lib/transforms.js';
 import type { Document, DocumentNode, Text } from '../lib/types.js';
 
 const schema = define_document_schema({

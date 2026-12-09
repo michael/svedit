@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import Session from '../lib/Session.svelte.js';
+import Session from '../lib/Session.js';
 import {
 	count_references,
 	define_document_schema,
@@ -132,7 +132,7 @@ describe('Session.svelte.js', () => {
 
 		// Resolve string_array
 		const keywords = session.get(['page_1', 'keywords']);
-		expect(keywords).toEqual(['svelte', 'editor', 'rich content']);
+		expect(keywords).toEqual(['svedit', 'editor', 'rich content']);
 
 		// Resolve string_array element
 		const first_keyword = session.get(['page_1', 'keywords', 2]);

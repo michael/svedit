@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import Session from '../lib/Session.svelte.js';
+import Session from '../lib/Session.js';
 import { define_document_schema, fill_document_defaults } from '../lib/doc_utils.js';
 import type { Selection } from '../lib/types.js';
 

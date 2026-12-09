@@ -1,0 +1,60 @@
+{
+	"name": "@svedit/core",
+	"version": "0.16.0",
+	"description": "Framework-free core of Svedit: document model, Session, Transaction, commands, transforms, paste and export utilities and all types.",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/michael/svedit.git",
+		"directory": "packages/core"
+	},
+	"homepage": "https://svedit.dev",
+	"license": "MIT",
+	"type": "module",
+	"main": "./dist/index.js",
+	"types": "./dist/index.d.ts",
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"development": "./src/lib/index.ts",
+			"import": "./dist/index.js"
+		},
+		"./src/lib/*": "./src/lib/*",
+		"./package.json": "./package.json"
+	},
+	"files": [
+		"dist",
+		"src/lib"
+	],
+	"sideEffects": false,
+	"scripts": {
+		"build": "pnpm build:lib",
+		"build:lib": "rm -rf dist && tsc -p tsconfig.lib.json && publint",
+		"prepack": "pnpm build:lib && node ../../scripts/npm_readme.mjs use-full",
+		"postpack": "node ../../scripts/npm_readme.mjs restore",
+		"check": "tsc --noEmit -p tsconfig.json",
+		"check:strict": "tsc --noEmit -p tsconfig.strict.json",
+		"format": "prettier --write .",
+		"lint": "prettier --check . && eslint .",
+		"test:unit": "vitest",
+		"test": "pnpm test:unit --run"
+	},
+	"devDependencies": {
+		"@eslint/compat": "^2.1.1",
+		"@eslint/js": "^10.0.1",
+		"@types/node": "^26.6.11",
+		"@typescript-eslint/eslint-plugin": "^8.74.0",
+		"@typescript-eslint/parser": "^8.74.0",
+		"@vitest/browser-playwright": "^5.1.2",
+		"@vitest/browser-preview": "^5.1.2",
+		"eslint": "^10.16.0",
+		"eslint-config-prettier": "^10.1.9",
+		"globals": "^17.14.0",
+		"nanoid": "^6.0.2",
+		"playwright": "^1.65.2",
+		"prettier": "^3.10.1",
+		"publint": "^0.3.25",
+		"typescript": "^6.0.3",
+		"vite": "^8.4.1",
+		"vitest": "^5.1.2"
+	}
+}
