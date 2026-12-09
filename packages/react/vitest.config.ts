@@ -4,11 +4,11 @@ import { playwright } from '@vitest/browser-playwright';
 import { preview } from '@vitest/browser-preview';
 import vite_config from './vite.config.js';
 
-// Locally the suites run in the browser you have open (preview provider). On
-// CI there is no display and the preview provider refuses headless mode, so
-// the same suites run in a headless Chromium driven by Playwright instead
-// (the browser is installed with `playwright install chromium`, see
-// .github/workflows/ci.yml).
+// Locally the suites run in the browser you have open (preview provider).
+// With CI set (`CI=1 pnpm test`, or on a machine without a display, where the
+// preview provider refuses headless mode) the same suites run in a headless
+// Chromium driven by Playwright instead (install the browser once with
+// `pnpm exec playwright install chromium`).
 const is_ci = Boolean(env.CI);
 
 export default mergeConfig(
