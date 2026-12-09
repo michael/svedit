@@ -1,0 +1,330 @@
+<script lang="ts" generics="S extends DocumentSchema">
+	import { flushSync, getContext, onDestroy, setContext, untrack } from 'svelte';
+	import { copy_selection, paste } from '@svedit/core';
+	import {
+		read_selection,
+		read_target_selection,
+		render_selection,
+		selections_equal,
+		apply_composition,
+		apply_input,
+		park_dom_selection,
+		warn_duplicate_paths
+	} from '@svedit/core';
+	import { create_node_visibility } from './node_visibility.svelte.js';
+	import { paths_equal } from '@svedit/core';
+	import DefaultNodeSelectionMarkers from './NodeSelectionMarkers.svelte';
+	import './styles/svedit-colors.css';
+	import './styles/svedit-animations.css';
+	import type { DocumentPath, DocumentSchema, SveditProps, TextSelection } from './types.js';
+	import type { KeyMapper, Keymap } from '@svedit/core';
+
+	let {
+		session,
+		editable = $bindable(false),
+		path,
+		class: css_class,
+		autocapitalize = 'on',
+		spellcheck = 'true'
+	}: SveditProps<S> = $props();
+
+	let canvas_el: HTMLElement | undefined;
+	// Every node path derives from the root path, so it lives in its own state,
+	// updated only when its segments change. Apps may pass an expression that
+	// depends on the whole document (e.g. `path={[session.doc.document_id]}`),
+	// which would otherwise make every node's path re-check on every edit.
+	let root_path: DocumentPath = $state.raw(untrack(() => path));
+	$effect.pre(() => {
+		const current = untrack(() => root_path);
+		if (!paths_equal(current, path)) root_path = path;
+	});
+	let root_node = $derived(session.get(root_path));
+	let RootComponent = $derived(session.config.node_components[root_node.type]);
+	let Overlays = $derived(session.config.system_components?.overlays);
+	let NodeSelectionMarkers = $derived(
+		session.config.system_components?.node_selection_markers ?? DefaultNodeSelectionMarkers
+	);
+	let is_composing = $state(false);
+	let canvas_focused = $state(false);
+	let before_composition_selection: TextSelection | null = null;
+	// Rebuilding the native selection (e.g. after toggling an annotation)
+	// must not move the viewport unless the logical selection moved.
+	let last_rendered_selection: string | null = null;
+	// Set when a selection change comes from the DOM, which is already in place
+	let selection_source_is_dom = false;
+
+	/** Expose function so parent can call it */
+	export { focus_canvas };
+
+	const context = {
+		get session() {
+			return session;
+		},
+		get editable() {
+			return editable;
+		},
+		set editable(value) {
+			editable = value;
+		},
+		get is_composing() {
+			return is_composing;
+		},
+		get canvas_el() {
+			return canvas_el;
+		},
+		get canvas_focused() {
+			return canvas_focused;
+		},
+		focus_canvas
+	};
+	setContext('svedit', context);
+	create_node_visibility(context);
+
+	// Optional, provided by the app
+	const key_mapper = getContext<KeyMapper | undefined>('key_mapper');
+	// The session keymap pushed on focus, removed again on blur
+	let pushed_keymap: Keymap | null = null;
+
+	$effect(() => {
+		session.initialize_commands(context);
+	});
+
+	// Each path may be mounted once per document
+	$effect(() => warn_duplicate_paths(canvas_el));
+
+	const is_focus_inside = () => !!canvas_el?.contains(document.activeElement);
+
+	function onbeforeinput(event: InputEvent) {
+		// Let the native undo through that oncompositionend triggers
+		if (event.inputType === 'historyUndo' && is_composing) return;
+		// While composing, only remember where the composition started;
+		// oncompositionend makes the final replacement
+		if (event.isComposing) {
+			before_composition_selection ??= read_target_selection(event);
+			return;
+		}
+		apply_input(session, event, canvas_el);
+	}
+
+	/** Composition (e.g. dead keys for accents) starts */
+	function oncompositionstart() {
+		if (session.selection?.type !== 'text') {
+			window.getSelection()?.removeAllRanges();
+			setTimeout(() => render_selection(session, canvas_el), 0);
+			return;
+		}
+		// So Enter can confirm a composition without breaking the line
+		if (key_mapper) key_mapper.skip_onkeydown = true;
+		is_composing = true;
+	}
+
+	/** Composition (e.g. 'à' after a backtick) is complete */
+	function oncompositionend(event: CompositionEvent) {
+		if (!is_focus_inside()) return;
+		if (session.selection?.type === 'text' && canvas_el) {
+			apply_composition(session, canvas_el, before_composition_selection, event.data);
+			// A little timeout keeps Safari from handling the Enter that confirmed a diacritic
+			setTimeout(() => {
+				if (key_mapper) key_mapper.skip_onkeydown = false;
+				is_composing = false;
+			}, 100);
+		}
+		before_composition_selection = null;
+	}
+
+	/** Map the DOM selection to the model */
+	function onselectionchange() {
+		if (!editable || !canvas_focused || is_composing || !canvas_el) return;
+		const dom_selection = window.getSelection();
+		if (
+			!dom_selection?.rangeCount ||
+			!canvas_el.contains(dom_selection.getRangeAt(0).commonAncestorContainer)
+		)
+			return;
+		const selection = read_selection(session, canvas_el);
+		// An unchanged selection is not reassigned, to avoid a needless rerender
+		if (!selection || selections_equal(selection, session.selection)) return;
+		selection_source_is_dom = true;
+		session.selection = selection;
+	}
+
+	function oncopy(event: ClipboardEvent, delete_selection = false) {
+		if (!editable || !is_focus_inside()) return;
+		event.preventDefault();
+		event.stopPropagation();
+		copy_selection(session, event.clipboardData);
+		if (delete_selection) session.apply(session.tr.delete_selection());
+	}
+
+	function oncut(event: ClipboardEvent) {
+		oncopy(event, true);
+	}
+
+	function onpaste(event: ClipboardEvent) {
+		if (!editable || !is_focus_inside()) return;
+		event.preventDefault();
+		paste(session, event.clipboardData, root_path);
+	}
+
+	// flushSync removes or renders selection highlight spans immediately:
+	// before the browser processes a click's selection on focus, and before a
+	// popover anchors itself to the highlight on blur.
+	function handle_canvas_focus() {
+		flushSync(() => (canvas_focused = true));
+		if (key_mapper && !pushed_keymap) {
+			pushed_keymap = session.keymap;
+			key_mapper.push_scope(pushed_keymap);
+		}
+	}
+
+	function handle_canvas_blur() {
+		flushSync(() => (canvas_focused = false));
+		remove_keymap();
+	}
+
+	// Removes the pushed keymap wherever it is on the stack, since a modal
+	// may have pushed its own scope on top in between
+	function remove_keymap() {
+		if (key_mapper && pushed_keymap) {
+			key_mapper.remove_scope(pushed_keymap);
+			pushed_keymap = null;
+		}
+	}
+
+	// Destroying the editor while focused (route change, {#key} remount) must
+	// not leave the session keymap on the app's KeyMapper stack
+	onDestroy(remove_keymap);
+
+	function focus_canvas() {
+		flushSync(() => (canvas_focused = true));
+		canvas_el?.focus();
+	}
+
+	// Parks the native selection while the document rerenders, see park_dom_selection.
+	// The effect below renders it again afterwards.
+	$effect.pre(() => {
+		void session.doc;
+		untrack(() => {
+			if (canvas_focused && !is_composing && session.selection && canvas_el)
+				park_dom_selection(session, canvas_el);
+		});
+	});
+
+	// Render the model selection whenever it (or the document) changes. Not
+	// while blurred, which would steal focus back (e.g. from a dialog).
+	$effect(() => {
+		const selection = session.selection;
+		void session.doc;
+		const dom_driven = selection_source_is_dom;
+		selection_source_is_dom = false;
+		if (!canvas_focused) return;
+		const snapshot = JSON.stringify(selection);
+		untrack(() =>
+			render_selection(
+				session,
+				canvas_el,
+				dom_driven,
+				!dom_driven && snapshot !== last_rendered_selection
+			)
+		);
+		last_rendered_selection = snapshot;
+	});
+</script>
+
+<!-- TODO: Global handlers can conflict with app-specific event handling -->
+<svelte:document {onselectionchange} {oncut} {oncopy} {onpaste} />
+
+<div class="svedit" class:editable>
+	<!-- Overlays must be before canvas so they initialize first. -->
+	{#if editable}<NodeSelectionMarkers />{/if}
+	{#if Overlays}<Overlays />{/if}
+	<!--
+		inputmode follows the model selection: for custom property and node
+		gap selections it is "none", so iOS does not open the virtual
+		keyboard. With a text selection, or no selection yet, it is "text":
+		iOS 27 Safari decides on the keyboard from the inputmode at the time
+		the tap focuses the canvas, so a fresh document needs "text" for the
+		first tap into text to open the keyboard.
+	-->
+	<div
+		class="svedit-canvas {css_class}"
+		class:hide-selection={editable && session.selection?.type === 'node'}
+		class:node-caret={session.selection?.type === 'node' &&
+			session.selection.anchor_offset === session.selection.focus_offset}
+		class:property-selection={session.selection?.type === 'property'}
+		bind:this={canvas_el}
+		{onbeforeinput}
+		{oncompositionstart}
+		{oncompositionend}
+		onfocus={handle_canvas_focus}
+		onblur={handle_canvas_blur}
+		inputmode={session.selection && session.selection.type !== 'text' ? 'none' : 'text'}
+		contenteditable={editable ? 'true' : 'false'}
+		tabindex="-1"
+		{autocapitalize}
+		{spellcheck}
+	>
+		<RootComponent path={root_path} />
+	</div>
+</div>
+
+<style>
+	.svedit-canvas {
+		caret-color: var(--editing);
+		caret-shape: bar;
+		/* Default to vertical/ column flow with: --row: 0; (the most common case)
+		Prevents silent failures when developers forget to set the row property in their top level node component.
+		TODO: Warn developers in dev mode via console if they forget to set the --row property and use a different flow.*/
+		--row: 0;
+		&:focus {
+			outline: none;
+		}
+	}
+
+	/* Selection paint — wrapped in :where() so consumers can override with
+	   a plain `::selection` rule. Svelte still adds the scope hash inside
+	   the :where(), but the wrapper zeroes its specificity contribution.
+	   Final specificity is just (0,0,1), trivially beatable. */
+	:where(.svedit-canvas) :global(::selection) {
+		background: var(--editing-muted);
+	}
+
+	/* The canvas's children take their caret color from --editing instead of
+	   inheriting the canvas's, so the selection state classes below restyle
+	   the canvas alone, not the whole document. The canvas's own caret color
+	   still follows them, which is the one iOS Safari uses. Elsewhere, the
+	   caret can only be in the selectables of node gaps and properties, or
+	   in unfocused texts, in those states, which hide it on their own. */
+	:where(.svedit-canvas) > :global(*) {
+		caret-color: var(--editing);
+	}
+	:where(.svedit-canvas :global(.svedit-selectable:not(.text))) {
+		caret-color: transparent;
+	}
+
+	@media not (pointer: coarse) {
+		.svedit-canvas.hide-selection {
+			caret-color: transparent;
+		}
+	}
+
+	/* When the caret is in a node gap we never want to see the caret */
+	.svedit-canvas.node-caret,
+	.svedit-canvas.property-selection {
+		caret-color: transparent;
+	}
+
+	/* A node selection only spans the selected nodes and the gaps between
+	   them, so hiding its native highlight there, rather than everywhere in
+	   the canvas, keeps a selection change from restyling the document. */
+	@media not (pointer: coarse) {
+		@supports (anchor-name: --test) {
+			.svedit-canvas :global([data-selected])::selection,
+			.svedit-canvas :global([data-selected] ::selection),
+			.svedit-canvas :global(.svedit-selectable:not(.text))::selection,
+			.svedit-canvas :global(.svedit-selectable:not(.text) ::selection) {
+				background: transparent;
+			}
+		}
+	}
+</style>
