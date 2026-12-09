@@ -15,31 +15,31 @@
  * by viewport visibility. Off-screen NodeGaps remain as zero-size
  * absolute elements with no anchor cost.
  *
- * ## Element registration via attachments
+ * ## Element registration via the attach directive
  *
- * Node elements (Node.svelte and the empty-array placeholder) register
- * themselves with `{@attach registry.track_node(path)}`; node-array
- * containers use `{@attach registry.track_array(path)}`. Attachments
- * re-run whenever Svelte recreates the element or its path changes, so
- * observation and per-path state follow the DOM's actual lifecycle —
- * including DOM recreation without a document change (e.g. dev-mode
- * HMR component swaps), which a document-driven reconciliation pass
- * would miss.
+ * Node elements (Node.vue and the empty-array placeholder) register
+ * themselves with `v-attach` + `registry.track_node(path)`; node-array
+ * containers use `registry.track_array(path)`. The directive re-runs the
+ * attachment whenever Vue recreates the element or its path (the
+ * attachment key) changes, so observation and per-path state follow the
+ * DOM's actual lifecycle — including DOM recreation without a document
+ * change (e.g. dev-mode HMR component swaps), which a document-driven
+ * reconciliation pass would miss.
  *
  * During keyed updates several elements can change paths at once
- * (e.g. 0→1 while a new element claims 0), and Svelte doesn't
- * guarantee attachment ordering across elements. Per-path ownership
- * maps make unregistration collision-safe: a teardown only clears a
- * path's state if that element still owns the path.
+ * (e.g. 0→1 while a new element claims 0), and Vue doesn't guarantee
+ * directive hook ordering across elements. Per-path ownership maps make
+ * unregistration collision-safe: a teardown only clears a path's state
+ * if that element still owns the path.
  *
  * ## Two observers
  *
  * **Overscan IO** (`rootMargin: 500px`, threshold `0`) — fills the
  * per-array `array_indices` sets. NodeGap derives its `.positioned`
- * class reactively from them. Registration seeds
- * the state synchronously from one getBoundingClientRect (so there's
- * no unpositioned flash on mount); the IO owns subsequent viewport
- * transitions, including layout-shift-induced ones.
+ * class reactively from them. Registration seeds the state synchronously
+ * from one getBoundingClientRect (so there's no unpositioned flash on
+ * mount); the IO owns subsequent viewport transitions, including
+ * layout-shift-induced ones.
  *
  * **Viewport IO** (`rootMargin: 0`, threshold `[0, 1]`) — toggles
  * view classes (`.in-view`, `.fully-in-view`, …) on node elements.
@@ -59,9 +59,8 @@
  * clientWidth on the dirty array.
  *
  * **Document changes** — content changes alter an array's scroll
- * extent without recreating the array element, so after Svelte
- * updates the DOM all registered arrays re-sync their edge state in
- * one batch.
+ * extent without recreating the array element, so after Vue updates
+ * the DOM all registered arrays re-sync their edge state in one batch.
  *
  * **Array ResizeObserver** — box-size changes (window resize, sidebar
  * toggle, responsive breakpoint) can flip an array between fitting
@@ -70,24 +69,23 @@
  *
  * ## Reactivity
  *
- * State lives in per-array SvelteSets (array_indices, the single
- * source of truth for node nearness) and a SvelteMap (edge_map).
- * Consumers (NodeGap and NodeGapMarkers, both via
- * $derived) read via .has()/.get() — Svelte's runtime tracks at
- * per-key granularity, so only consumers whose specific dependencies
- * changed re-evaluate. Because the `.positioned` class is applied
- * declaratively by NodeGap, it survives DOM recreation that happens
- * without a document change (e.g. dev-mode HMR component swaps).
+ * State lives in per-array shallow-reactive Sets (array_indices, the
+ * single source of truth for node nearness) and a shallow-reactive Map
+ * (edge_map). Consumers (NodeGap and NodeGapMarkers, both via computed)
+ * read via .has()/.get() — Vue's collection handlers track at per-key
+ * granularity, so only consumers whose specific dependencies changed
+ * re-evaluate. Because the `.positioned` class is applied declaratively
+ * by NodeGap, it survives DOM recreation that happens without a document
+ * change (e.g. dev-mode HMR component swaps).
  *
- * View classes are toggled imperatively (no Svelte consumers — they're
+ * View classes are toggled imperatively (no Vue consumers — they're
  * pure CSS hooks for app code).
  *
  * @module
  */
 
-import { SvelteMap, SvelteSet } from 'svelte/reactivity';
-import { tick, untrack } from 'svelte';
-import { PATH_SEPARATOR } from './utils.js';
+import { markRaw, nextTick, onBeforeUnmount, onMounted, shallowReactive, toRaw, watch } from 'vue';
+import { PATH_SEPARATOR } from '@svedit/core';
 
 /**
  * Overscan margin around the viewport (px). Nodes within this distance
@@ -117,11 +115,10 @@ class VisibilityRegistry {
 	 * Per-array set of near ("in overscan zone") child indices — the
 	 * single source of truth for node nearness. NodeGap reads via
 	 * `.has(index)`, NodeGapMarkers iterates the set for its array.
-	 * Stable references — once a SvelteSet is created for an array path
+	 * Stable references — once a reactive Set is created for an array path
 	 * it survives re-renders so consumers stay subscribed.
-	 *
 	 */
-	#array_indices: Map<string, SvelteSet<number>> = new Map();
+	#array_indices: Map<string, Set<number>> = new Map();
 
 	/**
 	 * Per-array edge-proximity state. `first` is true when the first
@@ -136,9 +133,8 @@ class VisibilityRegistry {
 	 * NodeGap and NodeGapMarkers read this to gate edge gaps so they
 	 * only render when the edge node has actually reached the matching
 	 * end of its container.
-	 *
 	 */
-	edge_map: SvelteMap<string, { first: boolean; last: boolean }> = new SvelteMap();
+	edge_map: Map<string, { first: boolean; last: boolean }> = shallowReactive(new Map());
 
 	#io: IntersectionObserver | null = null;
 
@@ -151,22 +147,23 @@ class VisibilityRegistry {
 	 * and overflowing without firing a scroll event or a document
 	 * change, so neither of the other two triggers would catch them.
 	 * Writes are change-detected, so redundant firings are no-ops.
-	 *
 	 */
 	#array_ro: ResizeObserver | null = null;
+
+	/** Arrays resized since the last frame, synced together in the next one. */
+	#resized_arrays: Set<Element> = new Set();
+	#resize_raf = 0;
 
 	/**
 	 * Registered node elements and the path each was registered under.
 	 * The attachment closure carries the path, so a stale data-path
 	 * attribute can never desync state.
-	 *
 	 */
 	#registered_paths: Map<HTMLElement, string> = new Map();
 
 	/**
 	 * Which element currently owns a node path. Guards unregistration
 	 * against keyed-update collisions (see module doc).
-	 *
 	 */
 	#path_owners: Map<string, HTMLElement> = new Map();
 
@@ -177,10 +174,6 @@ class VisibilityRegistry {
 
 	/** Which element currently owns an array path. */
 	#array_owners: Map<string, Element> = new Map();
-
-	/** Arrays resized since the last frame, synced together in the next one. */
-	#resized_arrays: Set<Element> = new Set();
-	#resize_raf = 0;
 
 	/**
 	 * When true, a second IO (rootMargin 0, actual viewport) toggles
@@ -211,6 +204,11 @@ class VisibilityRegistry {
 	 * Opt out via `session.config.visibility_culling = false`.
 	 */
 	visibility_culling = true;
+
+	constructor() {
+		// Private fields must never be accessed through a reactive proxy.
+		markRaw(this);
+	}
 
 	start() {
 		if (typeof window === 'undefined') return;
@@ -266,36 +264,27 @@ class VisibilityRegistry {
 	}
 
 	/**
-	 * Returns the (lazily created, stable) SvelteSet for an array path.
+	 * Returns the (lazily created, stable) reactive Set for an array path.
 	 * Callers should hold the returned reference for the lifetime of the
 	 * subscription — the same set is returned on subsequent calls so
-	 * Svelte's per-set tracking remains intact across re-evaluations.
-	 *
-	 * IMPORTANT: hold the returned set in its own $derived and read
-	 * membership from a different one (see NodeGap / NodeGapMarkers).
-	 * Svelte does not track dependencies on state created inside the
-	 * currently-evaluating reaction, so a consumer that lazily creates
-	 * the set and reads `.has()` in the same derived never subscribes
-	 * and never re-evaluates.
-	 *
+	 * Vue's per-key tracking remains intact across re-evaluations.
 	 */
-	get_array_indices(array_path_str: string): SvelteSet<number> {
+	get_array_indices(array_path_str: string): Set<number> {
 		let set = this.#array_indices.get(array_path_str);
 		if (!set) {
-			set = new SvelteSet();
+			set = shallowReactive(new Set<number>());
 			this.#array_indices.set(array_path_str, set);
 		}
 		return set;
 	}
 
 	/**
-	 * Attachment factory for node elements (Node.svelte and the
+	 * Attachment factory for node elements (Node.vue and the
 	 * empty-array placeholder). Registers the element under `path`,
 	 * seeds its near / view-class state synchronously from one BCR, and
 	 * hands the element to the IntersectionObservers for subsequent
 	 * viewport transitions. Re-runs when the element is recreated or
 	 * its path changes; the teardown unregisters collision-safely.
-	 *
 	 */
 	track_node(path: string) {
 		return (el: HTMLElement) => {
@@ -308,7 +297,6 @@ class VisibilityRegistry {
 	 * Attachment factory for node-array container elements. Registered
 	 * arrays get their edge state synced on mount, on scroll (via the
 	 * document scroll listener) and after document changes.
-	 *
 	 */
 	track_array(path: string) {
 		return (el: Element) => {
@@ -322,12 +310,10 @@ class VisibilityRegistry {
 			return () => {
 				this.#array_els.delete(el);
 				this.#array_ro?.unobserve(el);
-				untrack(() => {
-					if (this.#array_owners.get(path) === el) {
-						this.#array_owners.delete(path);
-						this.edge_map.delete(path);
-					}
-				});
+				if (this.#array_owners.get(path) === el) {
+					this.#array_owners.delete(path);
+					this.edge_map.delete(path);
+				}
 			};
 		};
 	}
@@ -336,7 +322,6 @@ class VisibilityRegistry {
 	 * Whether an element is a registered node-array container of this
 	 * registry instance. Scopes the document-level scroll listener to
 	 * this editor without any DOM traversal.
-	 *
 	 */
 	has_array(el: Element): boolean {
 		return this.#array_els.has(el);
@@ -355,33 +340,31 @@ class VisibilityRegistry {
 
 	#register_node(el: HTMLElement, path: string): void {
 		this.start();
-		untrack(() => {
-			this.#registered_paths.set(el, path);
-			this.#path_owners.set(path, el);
-			this.#io?.observe(el);
-			this.#view_io?.observe(el);
+		this.#registered_paths.set(el, path);
+		this.#path_owners.set(path, el);
+		this.#io?.observe(el);
+		this.#view_io?.observe(el);
 
-			// Seed state synchronously so freshly mounted (or recreated)
-			// elements don't wait a frame for the IO's initial callback —
-			// that would flash gaps un-positioned. The IO owns all later
-			// transitions.
-			const needs_rect = this.visibility_culling || this.view_classes;
-			const bcr = needs_rect ? el.getBoundingClientRect() : null;
-			const vh = window.innerHeight;
-			const vw = window.innerWidth;
-			const is_near =
-				!this.visibility_culling ||
-				(bcr!.bottom > -OVERSCAN_PX &&
-					bcr!.top < vh + OVERSCAN_PX &&
-					bcr!.right > -OVERSCAN_PX &&
-					bcr!.left < vw + OVERSCAN_PX);
-			if (is_near) this.#add_near_node(el, path);
+		// Seed state synchronously so freshly mounted (or recreated)
+		// elements don't wait a frame for the IO's initial callback —
+		// that would flash gaps un-positioned. The IO owns all later
+		// transitions.
+		const needs_rect = this.visibility_culling || this.view_classes;
+		const bcr = needs_rect ? el.getBoundingClientRect() : null;
+		const vh = window.innerHeight;
+		const vw = window.innerWidth;
+		const is_near =
+			!this.visibility_culling ||
+			(bcr!.bottom > -OVERSCAN_PX &&
+				bcr!.top < vh + OVERSCAN_PX &&
+				bcr!.right > -OVERSCAN_PX &&
+				bcr!.left < vw + OVERSCAN_PX);
+		if (is_near) this.#add_near_node(el, path);
 
-			if (this.view_classes) {
-				const in_viewport = bcr!.bottom > 0 && bcr!.top < vh && bcr!.right > 0 && bcr!.left < vw;
-				this.#apply_view_classes(el, in_viewport, bcr!, vh);
-			}
-		});
+		if (this.view_classes) {
+			const in_viewport = bcr!.bottom > 0 && bcr!.top < vh && bcr!.right > 0 && bcr!.left < vw;
+			this.#apply_view_classes(el, in_viewport, bcr!, vh);
+		}
 	}
 
 	#unregister_node(el: HTMLElement, path: string): void {
@@ -389,15 +372,13 @@ class VisibilityRegistry {
 		this.#near_nodes.delete(el);
 		this.#io?.unobserve(el);
 		this.#view_io?.unobserve(el);
-		untrack(() => {
-			// Ownership guard: during keyed updates another element may
-			// have already claimed this path — its state must survive.
-			if (this.#path_owners.get(path) === el) {
-				this.#path_owners.delete(path);
-				const split = this.#split_path(path);
-				if (split) this.#array_indices.get(split.array_path)?.delete(split.index);
-			}
-		});
+		// Ownership guard: during keyed updates another element may
+		// have already claimed this path — its state must survive.
+		if (this.#path_owners.get(path) === el) {
+			this.#path_owners.delete(path);
+			const split = this.#split_path(path);
+			if (split) this.#array_indices.get(split.array_path)?.delete(split.index);
+		}
 	}
 
 	#add_near_node(el: HTMLElement, path: string): void {
@@ -427,10 +408,9 @@ class VisibilityRegistry {
 	 * the start and last only when scrolled to the end (within
 	 * EDGE_TOLERANCE_PX).
 	 *
-	 * Writes to edge_map are wrapped in untrack() so this can be
-	 * called transitively from $effect contexts without self-
-	 * invalidation.
-	 *
+	 * The previous state is read from the raw (untracked) map so this can
+	 * be called transitively from reactive contexts without subscribing
+	 * them to edge_map.
 	 */
 	sync_edge_state(array_el: Element): boolean {
 		if (!array_el) return false;
@@ -463,12 +443,10 @@ class VisibilityRegistry {
 			last = last && st + array_el.clientHeight >= array_el.scrollHeight - EDGE_TOLERANCE_PX;
 		}
 
-		return untrack(() => {
-			const prev = this.edge_map.get(path);
-			if (prev && prev.first === first && prev.last === last) return false;
-			this.edge_map.set(path, { first, last });
-			return true;
-		});
+		const prev = toRaw(this.edge_map).get(path);
+		if (prev && prev.first === first && prev.last === last) return false;
+		this.edge_map.set(path, { first, last });
+		return true;
 	}
 
 	#apply_view_classes(
@@ -501,8 +479,7 @@ class VisibilityRegistry {
 
 	/**
 	 * Overscan IO callback. Manages the array_indices sets; NodeGap
-	 * reacts to the map writes and updates .positioned declaratively.
-	 *
+	 * reacts to the set writes and updates .positioned declaratively.
 	 */
 	#process_near(entries: IntersectionObserverEntry[]): void {
 		for (const entry of entries) {
@@ -521,7 +498,6 @@ class VisibilityRegistry {
 	 * Viewport IO callback. Toggles view classes on node elements.
 	 * Runs on a separate observer with rootMargin 0 so thresholds
 	 * fire at actual viewport edges, not the overscan boundary.
-	 *
 	 */
 	#process_view(entries: IntersectionObserverEntry[]): void {
 		const vh = window.innerHeight;
@@ -535,6 +511,9 @@ class VisibilityRegistry {
 
 /**
  * Install the visibility registry on the svedit context.
+ *
+ * Must be called during the Svedit component's setup: it registers
+ * lifecycle hooks on the current component instance.
  *
  * Elements register themselves via the track_node / track_array
  * attachments, so registration follows the DOM's actual lifecycle.
@@ -556,91 +535,89 @@ export function create_node_visibility(svedit: {
 	registry.visibility_culling = svedit.session?.config?.visibility_culling !== false;
 	svedit.visibility_registry = registry;
 
-	$effect(() => {
+	/**
+	 * Scroll listener for nested scroll containers. IntersectionObserver
+	 * doesn't reliably re-fire when the user scrolls inside a non-root
+	 * scrollable element (Chrome's IO samples on viewport scroll, not on
+	 * intermediate scroll-container scrolls), so we listen for scroll
+	 * events on the document in capture phase. The handler is hot but
+	 * cheap: a single `.closest()` check exits in O(1) for the common
+	 * case (page scroll → target is document/body, not an array) and
+	 * coalesces array scrolls into one RAF that reads only scrollLeft /
+	 * scrollWidth / clientWidth — no per-node BCRs.
+	 */
+	const pending_scroll_arrays: Set<Element> = new Set();
+	let scroll_raf = 0;
+	function flush_scroll_sync() {
+		scroll_raf = 0;
+		for (const arr of pending_scroll_arrays) {
+			if (arr.isConnected) registry.sync_edge_state(arr);
+		}
+		pending_scroll_arrays.clear();
+	}
+	function on_scroll(event: Event) {
+		const target = event.target as Element | null;
+		const arr = target?.closest?.('[data-type="node_array"]');
+		if (!arr || !registry.has_array(arr)) return;
+		pending_scroll_arrays.add(arr);
+		if (!scroll_raf) scroll_raf = requestAnimationFrame(flush_scroll_sync);
+	}
+
+	onMounted(() => {
 		if (typeof window === 'undefined') return;
 		registry.start();
-
-		/**
-		 * Scroll listener for nested scroll containers. IntersectionObserver
-		 * doesn't reliably re-fire when the user scrolls inside a non-root
-		 * scrollable element (Chrome's IO samples on viewport scroll, not on
-		 * intermediate scroll-container scrolls), so we listen for scroll
-		 * events on the document in capture phase. The handler is hot but
-		 * cheap: a single `.closest()` check exits in O(1) for the common
-		 * case (page scroll → target is document/body, not an array) and
-		 * coalesces array scrolls into one RAF that reads only scrollLeft /
-		 * scrollWidth / clientWidth — no per-node BCRs.
-		 */
-		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- Non-reactive RAF queue.
-		const pending_scroll_arrays: Set<Element> = new Set();
-		let scroll_raf = 0;
-		function flush_scroll_sync() {
-			scroll_raf = 0;
-			for (const arr of pending_scroll_arrays) {
-				if (arr.isConnected) registry.sync_edge_state(arr);
-			}
-			pending_scroll_arrays.clear();
-		}
-		function on_scroll(event: Event) {
-			const target = event.target as Element | null;
-			const arr = target?.closest?.('[data-type="node_array"]');
-			if (!arr || !registry.has_array(arr)) return;
-			pending_scroll_arrays.add(arr);
-			if (!scroll_raf) scroll_raf = requestAnimationFrame(flush_scroll_sync);
-		}
 		document.addEventListener('scroll', on_scroll, { capture: true, passive: true });
 
-		return () => {
-			document.removeEventListener('scroll', on_scroll, true);
-			cancelAnimationFrame(scroll_raf);
-			pending_scroll_arrays.clear();
-			registry.stop();
-		};
+		// Initial edge-state sync once the DOM has settled.
+		nextTick().then(() => registry.sync_all_edge_states());
 	});
 
-	$effect(() => {
+	onBeforeUnmount(() => {
 		if (typeof window === 'undefined') return;
-
-		// Structural inputs whose changes can alter array scroll extents
-		// without recreating array elements. Selection intentionally does
-		// not participate; NodeGapMarkers tracks it directly for caret state.
-		svedit.session.doc;
-		svedit.editable;
-
-		let cancelled = false;
-		tick().then(() => {
-			if (!cancelled) registry.sync_all_edge_states();
-		});
-
-		return () => {
-			cancelled = true;
-		};
+		document.removeEventListener('scroll', on_scroll, true);
+		cancelAnimationFrame(scroll_raf);
+		pending_scroll_arrays.clear();
+		registry.stop();
 	});
+
+	// Structural inputs whose changes can alter array scroll extents
+	// without recreating array elements. Selection intentionally does
+	// not participate; NodeGapMarkers tracks it directly for caret state.
+	watch(
+		() => [svedit.session.doc, svedit.editable],
+		(_value, _previous, on_cleanup) => {
+			if (typeof window === 'undefined') return;
+			let cancelled = false;
+			nextTick().then(() => {
+				if (!cancelled) registry.sync_all_edge_states();
+			});
+			on_cleanup(() => {
+				cancelled = true;
+			});
+		},
+		{ flush: 'post' }
+	);
 }
 
 export type VisibilityRegistryApi = {
-	edge_map: SvelteMap<string, { first: boolean; last: boolean }>;
-	get_array_indices(array_path_str: string): SvelteSet<number>;
+	edge_map: Map<string, { first: boolean; last: boolean }>;
+	get_array_indices(array_path_str: string): Set<number>;
 	track_node(path: string): (el: HTMLElement) => () => void;
 	track_array(path: string): (el: Element) => () => void;
 };
 
 /**
  * Pure visibility check for a gap's `.positioned` class. NodeGap calls
- * this from a $derived, so the `near.has()` reads are tracked at
+ * this from a computed, so the `near.has()` reads are tracked at
  * per-key granularity — a gap re-evaluates only when its own
  * dependencies change. Applying the class declaratively means it
  * survives DOM recreation without a document change (e.g. dev-mode
  * HMR component swaps).
  *
- * `near` must come from `get_array_indices` held in a SEPARATE
- * $derived (see the note there): membership reads on a set created
- * within the same derived are not tracked by Svelte.
- *
  * @param near - near child indices of the array
  */
 export function should_position_gap(
-	near: SvelteSet<number>,
+	near: Set<number>,
 	edge_state: { first: boolean; last: boolean } | undefined,
 	offset: number,
 	is_last: boolean,

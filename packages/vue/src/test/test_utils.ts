@@ -6,12 +6,12 @@
  * re-implementing the same scaffolding.
  */
 
-import { tick } from 'svelte';
-import Session from '../lib/Session.svelte.js';
+import { nextTick as tick } from 'vue';
+import Session from '../lib/Session.js';
 import { app_config } from '../routes/demo_config.js';
-import { document_schema } from '../routes/demo_schema.js';
+import { document_schema } from '@svedit/demo-shared/src/demo_schema.js';
 import type { Document } from '../lib/types.js';
-import SveditContextProbe from './testing_components/SveditContextProbe.svelte';
+import SveditContextProbe from './testing_components/SveditContextProbe.vue';
 
 function create_test_config() {
 	return {
@@ -37,7 +37,7 @@ export function raf(times = 1) {
 }
 
 /**
- * Let Svelte + IO + scroll-listener RAFs settle. Default values cover
+ * Let Vue + IO + scroll-listener RAFs settle. Default values cover
  * the row-buttons-array case. Grid / wrap-flow tests can pass a longer
  * RAF count and ms tail because grid layout settles a frame or two
  * later than a fixed-width row.
