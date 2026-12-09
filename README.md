@@ -11,7 +11,7 @@ Svedit offers structured, full-canvas content editing: model content in JSON, re
 | [`packages/svelte`](packages/svelte) | `svedit`        | Svelte 5 components and a Session with Svelte reactivity. Demo at `/`                  |
 | [`packages/react`](packages/react)   | `@svedit/react` | React 19 components, hooks and a snapshot-based store. Demo at `/react/`               |
 | [`packages/vue`](packages/vue)       | `@svedit/vue`   | Vue 3 components and a Session with Vue reactivity. Demo at `/vue/`                    |
-| `packages/demo-shared`               | private         | The framework switcher shown at the top of every demo                                  |
+| `packages/demo-shared`               | private         | Demo document, schema and styles, the framework switcher and the perftest suite        |
 
 Each binding re-exports everything from the core, so `import { Session, Transaction, define_document_schema } from 'svedit'` keeps working, and the React and Vue packages export the same names from `@svedit/react` and `@svedit/vue`. The document format, schema language, Session and Transaction API, transforms, commands, keymaps, clipboard payload and CSS tokens are identical across the three: a document edited in the Svelte version loads unchanged in the React or Vue version. Only the rendering layer differs, and this README calls out those differences where they matter.
 
@@ -44,7 +44,7 @@ import '@svedit/react/svedit.css'; // React
 import '@svedit/vue/svedit.css'; // Vue
 ```
 
-If you prefer to start from a running app, the [hello-svedit](https://github.com/michael/hello-svedit) template is a minimal SvelteKit project; for React and Vue, the demos in [`packages/react/src/routes`](packages/react/src/routes) and [`packages/vue/src/routes`](packages/vue/src/routes) are the reference. Each demo has a schema ([`demo_schema.ts`](packages/svelte/src/routes/demo_schema.ts)), a config ([`demo_config.ts`](packages/svelte/src/routes/demo_config.ts)), a toolbar and overlays you can copy and adapt.
+If you prefer to start from a running app, the [hello-svedit](https://github.com/michael/hello-svedit) template is a minimal SvelteKit project; for React and Vue, the demos in [`packages/react/src/routes`](packages/react/src/routes) and [`packages/vue/src/routes`](packages/vue/src/routes) are the reference. The demos share one schema ([`demo_schema.ts`](packages/demo-shared/src/demo_schema.ts)); each has its own config ([`demo_config.ts`](packages/svelte/src/routes/demo_config.ts)), toolbar and overlays you can copy and adapt.
 
 ## Quick start
 
@@ -439,7 +439,7 @@ const document_schema = {
 
 Mark types are defined as nodes with `kind: 'mark'`, annotation types as nodes with `kind: 'annotation'`. Simple marks like `strong` and `emphasis` have no properties, while marks like `link` can carry data (e.g. `href`). Each `text` or `node_array` property specifies which types are allowed via `mark_types` and `annotation_types` — this lets you control formatting per property (e.g. allow bold and links in body text, but only emphasis in titles). `mark_types` may only reference `kind: 'mark'` node types and `annotation_types` only `kind: 'annotation'` node types.
 
-Wrap the schema in `define_document_schema(...)` to get a schema-typed `Session<typeof document_schema>`, so `session.get(path)` results can be annotated with your own node types (see the `Nodes` helper type in the demos' `demo_schema.ts`).
+Wrap the schema in `define_document_schema(...)` to get a schema-typed `Session<typeof document_schema>`, so `session.get(path)` results can be annotated with your own node types (see the `Nodes` helper type in the shared `demo_schema.ts`).
 
 ## Document
 
@@ -2410,7 +2410,15 @@ focused window (install the browser once with `cd packages/core && pnpm exec pla
 
 ### Publishing
 
-The bindings depend on `@svedit/core` with `workspace:*`, which only pnpm rewrites to the real version when packing. Publish with pnpm, never with `npm publish`, and publish the core before the bindings: `pnpm publish:all` (`pnpm -r publish --access public`) builds each package through its `prepack` script and publishes the four packages in dependency order. Keep the versions in lockstep; a consumer that ends up with two copies of `@svedit/core` gets two `Store` classes, and `derived()` cannot tell them apart.
+The bindings depend on `@svedit/core` with `workspace:*`, which only pnpm rewrites to the real version when packing. Publish with pnpm, never with `npm publish`, and publish the core before the bindings. Keep the versions in lockstep; a consumer that ends up with two copies of `@svedit/core` gets two `Store` classes, and `derived()` cannot tell them apart.
+
+```bash
+pnpm version:set 0.16.0   # set one version on the root and every package
+pnpm publish:check        # pack the packages, install them into fresh Svelte, React and Vue apps, type-check, build and render
+pnpm publish:all          # pnpm -r publish --access public, in dependency order
+```
+
+Each package builds itself through its `prepack` script, which also swaps in this README (with relative links rewritten to GitHub URLs), so npm shows the full documentation for every package; `postpack` puts the short package README back. If a publish is interrupted between the two, `publish:all` and `publish:check` restore it first (`node scripts/npm_readme.mjs restore-all`).
 
 ### The demo site
 
