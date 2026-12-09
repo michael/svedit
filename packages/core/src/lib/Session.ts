@@ -328,6 +328,13 @@ export default class Session<S extends DocumentSchema = DocumentSchema> {
 					this.#cells.set(id, cell);
 				}
 				if (cell) this.#update_slots(id, cell, node);
+				// Drop the cell of a deleted node, so long sessions don't accumulate
+				// cells. Its readers were just notified; reading an unknown id tracks
+				// `doc`, so they still see the node again if it comes back (undo).
+				if (cell && !node) {
+					if (cell.focus) this.#changed(focus_key(id), cell.focus, null);
+					this.#cells.delete(id);
+				}
 			}
 		});
 	}
