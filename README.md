@@ -620,6 +620,23 @@ const session_config = {
 - **`create_commands_and_keymap`** - Factory function that creates commands and keybindings for an editor instance
 - **`handle_image_paste`** - Optional handler for image paste events
 - **`view_classes`** - Viewport visibility classes. Every node element gets `.in-view`, `.seen`, `.fully-in-view`, `.visible-top`, `.visible-bottom` toggled as it scrolls through the viewport. Useful for scrollytelling and reveal animations driven from CSS. **On by default**. Set `view_classes: false` to opt out — saves ~5 classList ops per IO entry (measurable scroll-FPS win at 200+ nodes) and narrows the IntersectionObserver thresholds from `[0, 0.98]` to `[0]` (halves callback frequency during scroll). Disable if your app doesn't read these classes from CSS.
+- **`node_gap_class(path, offset, session)`** - Optional. Returns extra classes for a node gap marker, so you can style some gaps differently, such as the ones at the boundaries of a range. Svedit calls it for every rendered marker with the node array's path and the gap's offset (`0` before the first node, the node count after the last). Session state it reads keeps the classes current. Style the marked gaps with CSS, for example with the `--node-caret-gap-color` variable:
+
+  ```js
+  // Mark the gaps where a node array mark, such as a section, starts or ends
+  node_gap_class: (path, offset, session) => {
+  	const { marks } = session.get(path);
+  	return marks.some((m) => m.start_offset === offset || m.end_offset === offset)
+  		? 'range-boundary'
+  		: undefined;
+  };
+  ```
+
+  ```css
+  .range-boundary {
+  	--node-caret-gap-color: var(--editing);
+  }
+  ```
 
 The config is accessible throughout your app via `session.config`.
 

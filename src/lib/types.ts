@@ -26,6 +26,13 @@ export type SessionConfig = DynamicRecord & {
 	mark_html_exporters?: Record<string, import('./html_export.js').MarkHtmlExporter>;
 	view_classes?: boolean;
 	visibility_culling?: boolean;
+	/**
+	 * Extra classes for a node gap marker, for example to style the gaps at
+	 * the boundaries of a range differently. Called for every rendered marker
+	 * with the node array's path and the gap's offset (0..count). Session
+	 * state it reads keeps the classes current.
+	 */
+	node_gap_class?: (path: DocumentPath, offset: number, session: Session) => string | undefined;
 };
 export type CommandRegistry = DynamicRecord;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any

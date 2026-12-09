@@ -41,6 +41,7 @@
 
 	const svedit = getContext<SveditRenderContext>('svedit');
 	let NodeGapTools = $derived(svedit.session.config.system_components?.node_gap_tools);
+	let node_gap_class = $derived(svedit.session.config.node_gap_class);
 	let path_str = $derived(serialize_path(path));
 	let visible = $derived(svedit.visibility_registry.get_array_indices(path_str));
 
@@ -160,7 +161,7 @@
 
 {#each my_gaps as gap (gap.key)}
 	<div
-		class="gap-marker {gap.type}"
+		class={['gap-marker', gap.type, node_gap_class?.(path, gap.offset, svedit.session)]}
 		class:active={gap.key === caret_gap_key}
 		class:first={gap.is_first}
 		class:last={gap.is_last}
