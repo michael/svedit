@@ -1,7 +1,7 @@
 {
 	"name": "svedit",
 	"version": "0.16.0",
-	"description": "Structured, full-canvas editing for Svelte",
+	"description": "Svedit, the rich content editor, for Svelte 5: editor components and a Session with Svelte reactivity on top of @svedit/core.",
 	"repository": {
 		"type": "git",
 		"url": "git+https://github.com/michael/svedit.git",
@@ -9,6 +9,18 @@
 	},
 	"homepage": "https://svedit.dev",
 	"license": "MIT",
+	"keywords": [
+		"svedit",
+		"svelte",
+		"svelte5",
+		"editor",
+		"rich-text-editor",
+		"rich-content",
+		"block-editor",
+		"contenteditable",
+		"wysiwyg",
+		"document-model"
+	],
 	"scripts": {
 		"dev": "vite dev",
 		"build": "vite build",
