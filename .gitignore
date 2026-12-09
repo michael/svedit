@@ -5,9 +5,10 @@ node_modules
 .vercel
 .netlify
 .wrangler
-/.svelte-kit
-/build
-/dist
+.svelte-kit
+build
+dist
+site
 
 # OS
 .DS_Store
@@ -26,3 +27,9 @@ vite.config.ts.timestamp-*
 # Development
 .cursor
 .claude
+
+# Vitest artifacts (failure screenshots from the headless Playwright runner)
+.vitest
+
+# Short package README, moved aside while packing (scripts/npm_readme.mjs)
+.README.package.md
