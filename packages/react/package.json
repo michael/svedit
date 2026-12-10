@@ -1,6 +1,6 @@
 {
 	"name": "@svedit/react",
-	"version": "0.16.0",
+	"version": "0.16.1",
 	"description": "Full page editing for React",
 	"keywords": [
 		"svedit",
