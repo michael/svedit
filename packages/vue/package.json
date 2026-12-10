@@ -47,7 +47,9 @@
 		"format": "prettier --write .",
 		"lint": "prettier --check . && eslint .",
 		"test:unit": "vitest",
-		"test": "pnpm test:unit --run"
+		"pretest": "playwright install chromium",
+		"test": "pnpm test:unit --run",
+		"test:headed": "pnpm test --browser.headless=false"
 	},
 	"files": [
 		"dist",
@@ -88,7 +90,6 @@
 		"@typescript-eslint/parser": "^8.71.0",
 		"@vitejs/plugin-vue": "^6.0.10",
 		"@vitest/browser-playwright": "^5.0.3",
-		"@vitest/browser-preview": "^5.0.3",
 		"eslint": "^10.11.0",
 		"eslint-config-prettier": "^10.1.8",
 		"eslint-plugin-vue": "^10.11.1",

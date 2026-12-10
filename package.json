@@ -22,6 +22,7 @@
 		"lint:styles": "node scripts/check_style_drift.mjs",
 		"format": "pnpm -r format",
 		"test": "pnpm -r --workspace-concurrency 1 test",
+		"test:headed": "pnpm -r --workspace-concurrency 1 test:headed",
 		"preview": "pnpm preview:site",
 		"preview:site": "node scripts/serve_site.mjs",
 		"perftest": "node scripts/perftest.mjs"

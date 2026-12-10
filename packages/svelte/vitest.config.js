@@ -1,21 +1,18 @@
-import { env } from 'node:process';
 import { defineConfig, mergeConfig } from 'vitest/config';
 import { playwright } from '@vitest/browser-playwright';
-import { preview } from '@vitest/browser-preview';
 import vite_config from './vite.config.js';
 
-// Locally the suites run in the browser you have open (preview provider). On
-// CI there is no display and the preview provider refuses headless mode, so
-// the same suites run in a headless Chromium driven by Playwright instead.
-const is_ci = Boolean(env.CI);
+// The suites run in a headless Chromium that Playwright launches and controls.
+// `pnpm test:headed` shows the browser window instead (`--browser.headless=false`).
+// The package's `pretest` script installs the browser when it's missing.
 
 export default mergeConfig(
 	vite_config,
 	defineConfig({
 		test: {
 			browser: {
-				provider: is_ci ? playwright() : preview(),
-				headless: is_ci,
+				provider: playwright(),
+				headless: true,
 				enabled: true,
 				// at least one instance is required
 				instances: [{ browser: 'chromium' }]

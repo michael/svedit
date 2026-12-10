@@ -190,9 +190,6 @@ importers:
       '@vitest/browser-playwright':
         specifier: ^5.1.2
         version: 5.1.2(playwright@1.65.2)(vite@8.4.1(@types/node@26.6.11))(vitest@5.1.2)
-      '@vitest/browser-preview':
-        specifier: ^5.1.2
-        version: 5.1.2(vite@8.4.1(@types/node@26.6.11))(vitest@5.1.2)
       eslint:
         specifier: ^10.16.0
         version: 10.16.0
@@ -269,9 +266,6 @@ importers:
       '@vitest/browser-playwright':
         specifier: ^5.0.3
         version: 5.1.2(playwright@1.65.2)(vite@8.4.0(@types/node@26.6.11))(vitest@5.1.2)
-      '@vitest/browser-preview':
-        specifier: ^5.0.3
-        version: 5.1.2(vite@8.4.0(@types/node@26.6.11))(vitest@5.1.2)
       eslint:
         specifier: ^10.11.0
         version: 10.16.0
@@ -363,9 +357,6 @@ importers:
       '@vitest/browser-playwright':
         specifier: ^5.1.2
         version: 5.1.2(playwright@1.65.2)(vite@8.4.0(@types/node@26.6.11))(vitest@5.1.2)
-      '@vitest/browser-preview':
-        specifier: ^5.1.2
-        version: 5.1.2(vite@8.4.0(@types/node@26.6.11))(vitest@5.1.2)
       eslint:
         specifier: ^10.16.0
         version: 10.16.0
@@ -442,9 +433,6 @@ importers:
       '@vitest/browser-playwright':
         specifier: ^5.0.3
         version: 5.1.2(playwright@1.65.2)(vite@8.4.0(@types/node@26.6.11))(vitest@5.1.2)
-      '@vitest/browser-preview':
-        specifier: ^5.0.3
-        version: 5.1.2(vite@8.4.0(@types/node@26.6.11))(vitest@5.1.2)
       eslint:
         specifier: ^10.11.0
         version: 10.16.0
@@ -2460,7 +2448,8 @@ snapshots:
     dependencies:
       '@babel/types': 8.1.5
 
-  '@babel/runtime@7.29.10': {}
+  '@babel/runtime@7.29.10':
+    optional: true
 
   '@babel/template@7.29.17':
     dependencies:
@@ -2711,6 +2700,7 @@ snapshots:
       lz-string: 1.5.0
       picocolors: 1.1.1
       pretty-format: 27.5.1
+    optional: true
 
   '@testing-library/svelte-core@1.1.3(svelte@5.59.2(@typescript-eslint/types@8.72.1))':
     dependencies:
@@ -2719,8 +2709,10 @@ snapshots:
   '@testing-library/user-event@14.6.13(@testing-library/dom@10.4.2)':
     dependencies:
       '@testing-library/dom': 10.4.2
+    optional: true
 
-  '@types/aria-query@5.0.4': {}
+  '@types/aria-query@5.0.4':
+    optional: true
 
   '@types/chai@5.2.3':
     dependencies:
@@ -2893,6 +2885,7 @@ snapshots:
       - msw
       - utf-8-validate
       - vite
+    optional: true
 
   '@vitest/browser-preview@5.1.2(vite@8.4.1(@types/node@26.6.11))(vitest@5.1.2)':
     dependencies:
@@ -2905,6 +2898,7 @@ snapshots:
       - msw
       - utf-8-validate
       - vite
+    optional: true
 
   '@vitest/browser@5.1.2(vite@8.4.0(@types/node@26.6.11))(vitest@5.1.2)':
     dependencies:
@@ -3119,13 +3113,16 @@ snapshots:
 
   alien-signals@3.2.1: {}
 
-  ansi-regex@5.0.1: {}
+  ansi-regex@5.0.1:
+    optional: true
 
-  ansi-styles@5.2.0: {}
+  ansi-styles@5.2.0:
+    optional: true
 
   aria-query@5.3.0:
     dependencies:
       dequal: 2.0.3
+    optional: true
 
   aria-query@5.3.1: {}
 
@@ -3229,7 +3226,8 @@ snapshots:
 
   deepmerge@4.3.1: {}
 
-  dequal@2.0.3: {}
+  dequal@2.0.3:
+    optional: true
 
   detect-libc@2.1.2: {}
 
@@ -3237,7 +3235,8 @@ snapshots:
 
   devalue@6.0.4: {}
 
-  dom-accessibility-api@0.5.16: {}
+  dom-accessibility-api@0.5.16:
+    optional: true
 
   editorconfig@3.0.2:
     dependencies:
@@ -3591,7 +3590,8 @@ snapshots:
     dependencies:
       yallist: 3.1.1
 
-  lz-string@1.5.0: {}
+  lz-string@1.5.0:
+    optional: true
 
   magic-string-ast@1.0.3:
     dependencies:
@@ -3754,6 +3754,7 @@ snapshots:
       ansi-regex: 5.0.1
       ansi-styles: 5.2.0
       react-is: 17.0.2
+    optional: true
 
   proto-list@1.2.4: {}
 
@@ -3779,7 +3780,8 @@ snapshots:
       react: 19.3.1
       scheduler: 0.28.0
 
-  react-is@17.0.2: {}
+  react-is@17.0.2:
+    optional: true
 
   react-router@8.5.3(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
     dependencies:

@@ -2384,7 +2384,8 @@ pnpm dev:vue        # http://localhost:5173/vue/
 pnpm check          # type-check all packages
 pnpm lint           # prettier + eslint, all packages, plus pnpm lint:styles
 pnpm lint:styles    # fails if a component's styles drifted apart between the bindings
-pnpm test           # the core and the three binding suites in the browser, one package at a time
+pnpm test           # the core and the three binding suites in headless Chromium, one package at a time
+pnpm test:headed    # the same with the browser window visible
 pnpm build:lib      # publishable builds into each package's dist/
 pnpm build:site     # the demos, assembled into site/ (see below)
 pnpm preview        # serve site/ the way Vercel does
@@ -2396,17 +2397,17 @@ pnpm perftest       # headless Svelte vs React vs Vue benchmark, prints a table
 
 ### Running tests
 
-The browser tests exercise real browser focus, selection, and keyboard behavior. Keep the
-browser runner tab and window focused and let each run finish uninterrupted.
-Do not switch tabs or applications, open DevTools, or click inside the runner
-while tests are running. Losing focus can cause selection and keyboard tests to
-fail even when the editor works correctly.
+The browser tests exercise real browser focus, selection, and keyboard behavior. `pnpm test` runs them in a
+headless Chromium that Playwright launches and controls, so you can keep working while they run. Each package's
+`pretest` script installs that browser the first time (`playwright install chromium`, about 150 MB) and is a
+quick no-op afterwards.
 
-If a run was interrupted, return focus to the runner and rerun the tests. Failures
-that persist during a focused, uninterrupted run should be investigated.
+`pnpm test:headed` runs the same suites with the browser window visible, which helps when debugging a failing
+test. Don't click inside that window or open its DevTools while the tests run, as that can move focus away from
+the editor under test. Both commands also work inside a single package.
 
-`CI=1 pnpm test` runs the same suites in headless Chromium driven by Playwright instead, which needs no
-focused window (install the browser once with `cd packages/core && pnpm exec playwright install chromium`). When changing core behaviour, run all four test suites: a change that is fine for one framework's reactivity can break another's.
+When changing core behaviour, run all four test suites: a change that is fine for one framework's reactivity
+can break another's.
 
 ### Publishing
 
