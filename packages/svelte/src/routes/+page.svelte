@@ -74,7 +74,7 @@
 </script>
 
 <svelte:head>
-	<title>Svedit - Editing for Svelte</title>
+	<title>Svedit - Full page editing for Svelte</title>
 </svelte:head>
 
 <div class="demo-wrapper" bind:this={app_el}>

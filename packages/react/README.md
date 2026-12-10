@@ -1,6 +1,6 @@
 # @svedit/react
 
-Svedit is Editing for React 19. It offers structured, full page content editing: model content in JSON, render it with your own React components, and **edit it directly in the layout**. This package contains the React components, hooks (`useSvedit`, `useNode`, `useSveditContext`, `useSnapshot`, `useVersion`, `useAttach`) and a snapshot-based store on top of the framework-free [`@svedit/core`](https://github.com/michael/svedit/tree/main/packages/core), which it re-exports in full. Documents, schemas, commands and keymaps are identical to the Svelte and Vue versions. Try the demo at [svedit.dev/react](https://svedit.dev/react).
+Svedit offers structured, full page editing for React 19: model content in JSON, render it with your own React components, and **edit it directly in the layout**. This package contains the React components, hooks (`useSvedit`, `useNode`, `useSveditContext`, `useSnapshot`, `useVersion`, `useAttach`) and a snapshot-based store on top of the framework-free [`@svedit/core`](https://github.com/michael/svedit/tree/main/packages/core), which it re-exports in full. Documents, schemas, commands and keymaps are identical to the Svelte and Vue versions. Try the demo at [svedit.dev/react](https://svedit.dev/react).
 
 ## Installation
 
