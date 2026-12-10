@@ -105,6 +105,13 @@ export const config = {
 			const id = tr.generate_id();
 			tr.create({ id, type: 'paragraph', content });
 			tr.insert_nodes([id]);
+			// insert_nodes leaves a node selection after the new node: put the caret into it
+			tr.set_selection({
+				type: 'text',
+				path: [...tr.selection.path, tr.selection.focus_offset - 1, 'content'],
+				anchor_offset: 0,
+				focus_offset: 0
+			});
 		}
 	},
 	create_commands_and_keymap: (context) => {
@@ -670,6 +677,13 @@ const session_config = {
 			const paragraph_id = tr.generate_id();
 			tr.create({ id: paragraph_id, type: 'paragraph', content });
 			tr.insert_nodes([paragraph_id]);
+			// insert_nodes leaves a node selection after the new node: put the caret into it
+			tr.set_selection({
+				type: 'text',
+				path: [...tr.selection.path, tr.selection.focus_offset - 1, 'content'],
+				anchor_offset: 0,
+				focus_offset: 0
+			});
 		}
 	},
 
@@ -687,7 +701,7 @@ const session_config = {
 - **`node_components`** - Maps each node type from your schema to a component (a Svelte component, a React component or a Vue component, depending on the binding)
 - **`system_components`** - Optional overrides for internal editor components and a slot for your own overlays:
   - `overlays` — A component rendered inside `<Svedit>` but outside the content canvas. Use it to add floating UI like link editors, image toolbars, or annotation popovers that appear near the current selection. Nodes and their properties carry `anchor-name: --<serialized path>` while they hold or contain the selection, or are near the viewport, so overlays can attach to the selection with CSS anchor positioning. See `Overlays` in the demos ([Svelte](packages/svelte/src/routes/components/Overlays.svelte), [React](packages/react/src/routes/components/Overlays.tsx), [Vue](packages/vue/src/routes/components/Overlays.vue)).
-  - `node_gap`, `node_gap_markers`, `node_selection_markers` — Override the default system components if you need custom visuals for node gaps or selection indicators.
+  - `node_gap`, `node_gap_markers`, `node_selection_markers` — Override the default system components if you need custom visuals for node gaps or selection indicators. See also [Mastering contenteditable](#mastering-contenteditable).
   - `node_gap_tools` — A component rendered inside the active node gap marker, next to the caret. Use it for gap-scoped tools like an insert button: it inherits the `--row` orientation variable from the node array, and it appears and disappears together with the caret. Receives `{ path, offset, is_first, is_last }` (see the `NodeGapToolsProps` type). The marker has `pointer-events: none`, so interactive tools must set `pointer-events: auto`. See `GapInsertTool` in the demos.
 - **`inserters`** - Functions that create blank nodes of each type and set up the selection. `insert_default_node` and the split/join transforms call the inserter of the target node type with `(tr, content?)`.
 - **`create_commands_and_keymap`** - Factory function that creates commands and keybindings for an editor instance
@@ -2170,6 +2184,7 @@ Further things to consider:
 
 - If you make a sub-tree `contenteditable="false"`, be aware that you can't create a `contenteditable="true"` segment somewhere inside it. Svedit can only work reliably when there's one contenteditable="true" at root (it's set by `<Svedit>`)
 - `<TextProperty>` and `<CustomProperty>` must not be wrapped in `contenteditable="false"` to work properly.
+- Never leave a `contenteditable="false"` element completely empty. Chrome treats an empty non-editable element as a caret stop, so the arrow keys can move the caret onto it, where no selection maps. An empty child element is enough: the default `NodeGapMarkers` put an empty `<span class="gap-marker-anchor">` into every marker for this reason.
 - Never apply `position: relative` to the direct parent of `<TextProperty>`, it will cause a [weird Safari bug](https://bsky.app/profile/michaelaufreiter.com/post/3lxvdqyxc622s) to destroy the DOM.
 - Never apply `position: relative`, `position: absolute`, `position: fixed` to `<Node>` (data-type="node") in edit mode. Only `position: static` is permitted to allow css anchor positioning queries to resolve correctly.
 - Never use an `<a>` tag inside a `contenteditable="true"` element, as it will cause unexpected behavior. Make it a `<div>` while editing, and an `<a>` in read-only mode (when `svedit.editable` is `false` ).

@@ -131,6 +131,9 @@
 		data-gap-offset={gap.offset}
 		contenteditable="false"
 	>
+		<!-- A marker must never be empty: Chrome treats an empty non-editable element as a caret
+		stop, so ArrowRight in the last gap would move the caret into the node array -->
+		<span class="gap-marker-anchor"></span>
 		{#if gap.key === caret_gap_key}
 			<NodeCaret />
 			{#if NodeGapTools}

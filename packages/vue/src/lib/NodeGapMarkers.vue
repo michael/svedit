@@ -173,7 +173,9 @@ export default defineComponent({
 		return () =>
 			my_gaps.value.map((gap) => {
 				const is_active = gap.key === caret_gap_key.value;
-				const children: VNode[] = [];
+				// A marker must never be empty: Chrome treats an empty non-editable element as a
+				// caret stop, so ArrowRight in the last gap would move the caret into the node array
+				const children: VNode[] = [h('span', { class: 'gap-marker-anchor' })];
 				if (is_active) {
 					children.push(h(NodeCaret));
 					if (NodeGapTools.value) {

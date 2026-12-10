@@ -201,7 +201,9 @@ export default function NodeGapMarkers({ path, count }: NodeGapMarkersProps) {
 		<>
 			{my_gaps.map((gap, index) => {
 				const is_active = gap.key === caret_gap_key;
-				const children: ReactNode[] = [];
+				// A marker must never be empty: Chrome treats an empty non-editable element as a
+				// caret stop, so ArrowRight in the last gap would move the caret into the node array
+				const children: ReactNode[] = [<span key="anchor" className="gap-marker-anchor" />];
 				if (is_active) {
 					children.push(<NodeCaret key="caret" />);
 					if (NodeGapTools) {
