@@ -1,6 +1,6 @@
 {
 	"name": "svedit",
-	"version": "0.16.2",
+	"version": "0.16.3",
 	"description": "Full page editing for Svelte",
 	"repository": {
 		"type": "git",

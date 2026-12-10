@@ -1,6 +1,6 @@
 {
 	"name": "@svedit/demo-shared",
-	"version": "0.16.2",
+	"version": "0.16.3",
 	"private": true,
 	"description": "Bits shared by the Svelte, React and Vue versions of the Svedit demo site (framework switcher, demo schema, demo document, stylesheets, performance benchmark suite).",
 	"license": "MIT",
