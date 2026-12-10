@@ -1,0 +1,57 @@
+.svedit-canvas {
+	caret-color: var(--editing);
+	caret-shape: bar;
+	/* Default to vertical/ column flow with: --row: 0; (the most common case)
+		Prevents silent failures when developers forget to set the row property in their top level node component.
+		TODO: Warn developers in dev mode via console if they forget to set the --row property and use a different flow.*/
+	--row: 0;
+}
+.svedit-canvas:focus {
+	outline: none;
+}
+
+@media not (pointer: coarse) {
+	.svedit-canvas.hide-selection {
+		caret-color: transparent;
+	}
+}
+
+/* When the caret is in a node gap we never want to see the caret */
+.svedit-canvas.node-caret,
+.svedit-canvas.property-selection {
+	caret-color: transparent;
+}
+
+/* Selection paint — wrapped in :where() so consumers can override with
+	   a plain `::selection` rule. Final specificity is just (0,0,1),
+	   trivially beatable. */
+:where(.svedit-canvas) ::selection {
+	background: var(--editing-muted);
+}
+
+/* The canvas's children take their caret color from --editing instead of
+   inheriting the canvas's, so the selection state classes restyle the
+   canvas alone, not the whole document. The canvas's own caret color still
+   follows them, which is the one iOS Safari uses. Elsewhere, the caret can
+   only be in the selectables of node gaps and properties, or in unfocused
+   texts, in those states, which hide it on their own. */
+:where(.svedit-canvas) > * {
+	caret-color: var(--editing);
+}
+:where(.svedit-canvas .svedit-selectable:not(.text)) {
+	caret-color: transparent;
+}
+
+/* A node selection only spans the selected nodes and the gaps between
+   them, so hiding its native highlight there, rather than everywhere in
+   the canvas, keeps a selection change from restyling the document. */
+@media not (pointer: coarse) {
+	@supports (anchor-name: --test) {
+		.svedit-canvas [data-selected]::selection,
+		.svedit-canvas [data-selected] ::selection,
+		.svedit-canvas .svedit-selectable:not(.text)::selection,
+		.svedit-canvas .svedit-selectable:not(.text) ::selection {
+			background: transparent;
+		}
+	}
+}
