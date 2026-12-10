@@ -1,6 +1,6 @@
 {
 	"name": "@svedit/core",
-	"version": "0.16.1",
+	"version": "0.16.2",
 	"description": "Framework agnostic core of Svedit, used by svedit, @svedit/react and @svedit/vue",
 	"repository": {
 		"type": "git",
