@@ -25,15 +25,15 @@ the Session subclass with this framework's reactivity, node visibility and eleme
 
 **Testing:**
 
-- `pnpm test:unit` - Run browser tests with Vitest in watch mode
-- `pnpm test` - Run the browser tests once (`CI=1 pnpm test` runs them in headless Chromium)
+- `pnpm test:unit` - Run browser tests with Vitest in watch mode (headless)
+- `pnpm test` - Run the browser tests once in headless Chromium (`pnpm test:headed` shows the browser window)
 - `pnpm check` - Type-check with svelte-check
 
 **Testing Guidelines:**
 
-- DO NOT run tests automatically (test:unit, test:e2e, test, etc.)
-- The user prefers to run all tests manually
-- Focus on implementing code changes and let the user handle testing
+- `pnpm test` (headless Chromium) may be run to verify changes, in the package you changed or at the root
+- Never run `pnpm test:headed` (it opens browser windows on the user's screen) or the watch mode `pnpm test:unit` (it never exits)
+- A change to core behavior needs all four suites (`pnpm test` at the root)
 - DO NOT start the dev server or drive the app in a browser (preview tools, screenshots, etc.) to verify changes — in-browser verification is done manually by the user
 - Static checks are fine: `pnpm build` and `pnpm check` may be used to verify that changes compile
 

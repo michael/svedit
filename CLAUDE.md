@@ -34,16 +34,16 @@ with the conventions for that framework; read the one for the package you are ed
 - `pnpm dev` (alias of `pnpm dev:site`) runs the whole site in dev mode on one origin: the SvelteKit dev server proxies `/react`
   and `/vue` to the other two Vite servers (ports passed through `SVEDIT_REACT_PORT` / `SVEDIT_VUE_PORT`), websockets included.
 - `pnpm check`, `pnpm lint`, `pnpm build`, `pnpm build:lib` run across all packages.
-- `pnpm test` runs the core and binding test suites in the browser, one package at a time (`CI=1` for headless Chromium).
+- `pnpm test` runs the core and binding test suites in headless Chromium, one package at a time; `pnpm test:headed` shows the browser window.
 - `pnpm build:site` builds the three demos into `site/` (`/`, `/react/`, `/vue/`); `pnpm preview` serves it like Vercel.
 - `pnpm perftest` builds the site and runs the Svelte/React/Vue benchmark headless (the `/perftest` page). The suite is
   `packages/demo-shared/src/perftest`; each demo only has a harness route (`perftest/harness`).
 
 **Testing Guidelines:**
 
-- DO NOT run tests automatically (test:unit, test:e2e, test, etc.)
-- The user prefers to run all tests manually
-- Focus on implementing code changes and let the user handle testing
+- `pnpm test` (headless Chromium) may be run to verify changes, in the package you changed or at the root
+- Never run `pnpm test:headed` (it opens browser windows on the user's screen) or the watch mode `pnpm test:unit` (it never exits)
+- A change to core behavior needs all four suites (`pnpm test` at the root)
 - DO NOT start the dev server or drive the app in a browser (preview tools, screenshots, etc.) to verify changes — in-browser verification is done manually by the user
 - Static checks are fine: `pnpm build` and `pnpm check` may be used to verify that changes compile
 

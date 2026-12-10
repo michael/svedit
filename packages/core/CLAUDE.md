@@ -8,7 +8,7 @@ See the root `CLAUDE.md` for the workspace layout. Never add a framework import 
 ## Commands
 
 - `pnpm check` type-checks, `pnpm lint` runs prettier and eslint.
-- `pnpm test` runs the suites in the browser you have open; `CI=1 pnpm test` runs them in headless Chromium.
+- `pnpm test` runs the suites in headless Chromium (Playwright); `pnpm test:headed` shows the browser window.
 - When changing `Session`, `Transaction` or `reactive.ts`, also run the Svelte, React and Vue suites: a
   change that is fine for one framework's reactivity can break another's.
 
