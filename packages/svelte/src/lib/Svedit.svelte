@@ -12,6 +12,7 @@
 		warn_duplicate_paths
 	} from '@svedit/core';
 	import { create_node_visibility } from './node_visibility.svelte.js';
+	import { hold_dev_reloads } from './dev_hold_reloads.js';
 	import { paths_equal } from '@svedit/core';
 	import DefaultNodeSelectionMarkers from './NodeSelectionMarkers.svelte';
 	import './styles/svedit-colors.css';
@@ -88,6 +89,9 @@
 	$effect(() => {
 		session.initialize_commands(context);
 	});
+
+	// In vite dev, hold code updates while this session has unsaved edits
+	$effect(() => hold_dev_reloads(session));
 
 	// Each path may be mounted once per document
 	$effect(() => warn_duplicate_paths(canvas_el));
