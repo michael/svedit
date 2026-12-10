@@ -7,25 +7,43 @@ alwaysApply: false
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+pnpm workspace with the framework-free editor core (`packages/core`, npm `@svedit/core`) and three bindings:
+`packages/svelte` (`svedit`), `packages/react` (`@svedit/react`), `packages/vue` (`@svedit/vue`), plus the private
+`packages/demo-shared` (demo document, schema, styles and the perftest suite). Each package keeps its own CLAUDE.md
+with the conventions for that framework; read the one for the package you are editing.
+
+## Where things live
+
+- Framework-free logic (Session, Transaction, Command, doc_utils, transforms, paste/export, DOM selection mapping, types):
+  `packages/core/src/lib`. Never add a framework import there. The bindings alias `@svedit/core` to this source in dev
+  and tests, so no build step is needed. The correctness properties the bindings rely on (immutable values, copy on
+  write, stale-transaction guard, untracked state transitions, …) and the per-node change keys are listed in
+  `packages/core/CLAUDE.md` and pinned by `packages/core/src/test/invariants.test.ts`.
+- Reactivity bridge: `packages/core/src/lib/reactive.ts` (`Store`, `derived`, `Tracker`). The Svelte and Vue bindings install a
+  tracker in their `Session` subclass (`packages/svelte/src/lib/reactivity.svelte.ts`, `packages/vue/src/lib/reactivity.ts`);
+  React subscribes through `useSvedit`. A tracker's `trigger` must only write, never read, or effects that write session state loop.
+- Components, node visibility and attachments are per binding and intentionally duplicated across the three. The Svelte
+  binding has the keyed node array rendering (`NodeArrayItem`, `Stable`, `PathTracker`) that React and Vue don't have yet.
+- Component styles are duplicated too (Svelte/Vue inline, React in `.css` files), so a copied component stays self-contained.
+  `pnpm lint:styles` (part of `pnpm lint`) fails when they drift apart: change a component's styles in all three bindings.
+- Binding `types.ts` files hold only component props and the editor context; everything else is `export type * from '@svedit/core'`.
+- The demo switcher at the top of every demo: `packages/demo-shared/framework-switcher.css`, one small component per demo.
+
 ## Commands
 
-**Development:**
-
-- `pnpm dev` - Start development server
-- `pnpm build` - Build for production
-- `pnpm preview` - Preview production build
-
-**Testing:**
-
-- `pnpm test:unit` - Run unit tests with Vitest
-- `pnpm test:e2e` - Run end-to-end tests with Playwright
-- `pnpm test` - Run both unit and e2e tests
+- `pnpm dev` (alias of `pnpm dev:site`) runs the whole site in dev mode on one origin: the SvelteKit dev server proxies `/react`
+  and `/vue` to the other two Vite servers (ports passed through `SVEDIT_REACT_PORT` / `SVEDIT_VUE_PORT`), websockets included.
+- `pnpm check`, `pnpm lint`, `pnpm build`, `pnpm build:lib` run across all packages.
+- `pnpm test` runs the core and binding test suites in headless Chromium, one package at a time; `pnpm test:headed` shows the browser window.
+- `pnpm build:site` builds the three demos into `site/` (`/`, `/react/`, `/vue/`); `pnpm preview` serves it like Vercel.
+- `pnpm perftest` builds the site and runs the Svelte/React/Vue benchmark headless (the `/perftest` page). The suite is
+  `packages/demo-shared/src/perftest`; each demo only has a harness route (`perftest/harness`).
 
 **Testing Guidelines:**
 
-- DO NOT run tests automatically (test:unit, test:e2e, test, etc.)
-- The user prefers to run all tests manually
-- Focus on implementing code changes and let the user handle testing
+- `pnpm test` (headless Chromium) may be run to verify changes, in the package you changed or at the root
+- Never run `pnpm test:headed` (it opens browser windows on the user's screen) or the watch mode `pnpm test:unit` (it never exits)
+- A change to core behavior needs all four suites (`pnpm test` at the root)
 - DO NOT start the dev server or drive the app in a browser (preview tools, screenshots, etc.) to verify changes — in-browser verification is done manually by the user
 - Static checks are fine: `pnpm build` and `pnpm check` may be used to verify that changes compile
 
@@ -81,44 +99,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
   - ✓ "API reference" (not "API Reference")
 - This applies to: markdown headings, JSDoc comments, inline comments, commit messages
 
-## Architecture
+**Workspace conventions:**
 
-Svedit is a rich content editor template built with Svelte 5 that uses a graph-based data model.
-
-### Core Components
-
-**Document Model:**
-
-- `Document` - Central document class with state management, transactions, and history
-- `Tras` - Handles atomic operations on the document
-- Documents are represented as graphs of nodes with properties and references
-
-**Selection System:**
-
-- Supports text, node, and property selections
-- Maps between internal selection model and DOM selection
-- Handles complex selection scenarios like backwards selections and multi-node selections
-
-**Key Components:**
-
-- `Svedit.svelte` - Main editor component with event handling and selection management
-- `NodeArrayProperty.svelte` - Renders containers that hold sequences of nodes
-- `Node.svelte` - Wrapper component for document nodes that handles node gap placement and viewport culling
-- `TextProperty.svelte` - Handles text rendering and editing with inline annotations
-- Node components (`Story`, `List`, etc.) - Render specific content types
-
-### Schema System
-
-Content is defined through schemas that specify:
-
-- Node types and their properties
-- Property types: `string`, `integer`, `boolean`, `string_array`, `text`, `node`, `node_array`
-- Reference relationships between nodes
-- Default types and optional annotation types for node arrays
-
-### Data Flow
-
-1. Raw document data is loaded into `Session`
-2. Changes are made through transactions for undo/redo support
-3. Selection state is synchronized between internal model and DOM
-4. Components render content based on document state and schema definitions
+- Versions of core and bindings move in lockstep; the bindings depend on `@svedit/core` via `workspace:*`.
+- A change to core behavior can be fine for one framework's reactivity and break another's: it needs all four test suites.
+- React hooks (`useSvedit`, `useNode`, …) are the one camelCase exception to snake_case, see `packages/react/CLAUDE.md`.
