@@ -38,8 +38,10 @@
 		const current = untrack(() => root_path);
 		if (!paths_equal(current, path)) root_path = path;
 	});
+	// A new session and path can arrive together, and in async mode blocks update
+	// before the effect above, so for one update the old path finds no node.
 	let root_node = $derived(session.get(root_path));
-	let RootComponent = $derived(session.config.node_components[root_node.type]);
+	let RootComponent = $derived(root_node && session.config.node_components[root_node.type]);
 	let Overlays = $derived(session.config.system_components?.overlays);
 	let NodeSelectionMarkers = $derived(
 		session.config.system_components?.node_selection_markers ?? DefaultNodeSelectionMarkers
@@ -264,7 +266,9 @@
 		{autocapitalize}
 		{spellcheck}
 	>
-		<RootComponent path={root_path} />
+		{#if RootComponent}
+			<RootComponent path={root_path} />
+		{/if}
 	</div>
 </div>
 
