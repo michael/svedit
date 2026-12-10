@@ -1,6 +1,6 @@
 # Svedit
 
-Svedit offers structured, full-canvas content editing: model content in JSON, render it with your own components, and **edit it directly in the layout**. It's available for Svelte 5, React 19 and Vue 3.
+Svedit offers structured, full page content editing: model content in JSON, render it with your own components, and **edit it directly in the layout**. It's available for Svelte 5, React 19 and Vue 3.
 
 - Try the [Svedit demo](https://svedit.dev)
 - Try [Editable](https://editable.website) — build Svelte websites you can edit on the page

@@ -91,7 +91,7 @@ export default function Home() {
 	}, [session]);
 
 	useEffect(() => {
-		document.title = 'Svedit - Full canvas editing for React';
+		document.title = 'Svedit - Full page editing for React';
 		const handle_keydown = (event: KeyboardEvent) => key_mapper.handle_keydown(event);
 		window.addEventListener('keydown', handle_keydown);
 		return () => window.removeEventListener('keydown', handle_keydown);

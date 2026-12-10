@@ -1,7 +1,7 @@
 {
 	"name": "svedit",
 	"version": "0.16.0",
-	"description": "Svedit, the rich content editor, for Svelte 5: editor components and a Session with Svelte reactivity on top of @svedit/core.",
+	"description": "Full page editing for Svelte",
 	"repository": {
 		"type": "git",
 		"url": "git+https://github.com/michael/svedit.git",

@@ -47,7 +47,7 @@ export function create_demo_doc(framework: DemoFramework, base: string): Documen
 					annotations: []
 				},
 				description: {
-					content: `Full canvas editing for ${framework.name}`,
+					content: `Full page editing for ${framework.name}`,
 					marks: [],
 					annotations: []
 				},
@@ -69,7 +69,7 @@ export function create_demo_doc(framework: DemoFramework, base: string): Documen
 				layout: 'image-left',
 				image: `${base}images/editable.svg`,
 				title: {
-					content: 'Structured, full-canvas content editing',
+					content: 'Structured, full page content editing',
 					marks: [],
 					annotations: []
 				},

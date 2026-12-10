@@ -74,7 +74,7 @@ key_mapper.push_scope(app_key_map);
 const handle_keydown = (event: KeyboardEvent) => key_mapper.handle_keydown(event);
 
 onMounted(() => {
-	document.title = 'Svedit - Full canvas editing for Vue';
+	document.title = 'Svedit - Full page editing for Vue';
 	window.addEventListener('keydown', handle_keydown);
 });
 

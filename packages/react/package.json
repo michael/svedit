@@ -1,7 +1,7 @@
 {
 	"name": "@svedit/react",
 	"version": "0.16.0",
-	"description": "Svedit, the rich content editor, for React 19: editor components, hooks and a Session store on top of @svedit/core.",
+	"description": "Full page editing for React",
 	"keywords": [
 		"svedit",
 		"react",

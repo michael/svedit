@@ -1,7 +1,7 @@
 {
 	"name": "@svedit/core",
 	"version": "0.16.0",
-	"description": "Svedit, the rich content editor, framework-free core: document model, Session, Transaction, commands, transforms, paste and export, shared by svedit, @svedit/react and @svedit/vue.",
+	"description": "Framework agnostic core of Svedit, used by svedit, @svedit/react and @svedit/vue",
 	"repository": {
 		"type": "git",
 		"url": "git+https://github.com/michael/svedit.git",

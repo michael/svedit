@@ -1,7 +1,7 @@
 {
 	"name": "@svedit/vue",
 	"version": "0.16.0",
-	"description": "Svedit, the rich content editor, for Vue 3: editor components and a Session with Vue reactivity on top of @svedit/core.",
+	"description": "Full page editing for Vue",
 	"keywords": [
 		"svedit",
 		"vue",
