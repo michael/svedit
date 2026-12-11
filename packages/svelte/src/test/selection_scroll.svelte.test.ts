@@ -476,6 +476,82 @@ describe('node-selection scroll-into-view (edge gaps of off-screen arrays)', () 
 			spacer_after.remove();
 		}
 	});
+	/** Renders a story whose only body node is three windows tall. */
+	async function render_tall_body_node() {
+		const session = make_story_session(3);
+		const { container } = await render(SveditTest, { session });
+		await settle();
+		const body = container.querySelector(
+			'[data-type="node_array"][data-path="page_1__body"]'
+		) as HTMLElement;
+		const node = body.querySelector(
+			'[data-path="page_1__body__0"][data-type="node"]'
+		) as HTMLElement;
+		node.style.minHeight = `${window.innerHeight * 3}px`;
+		await settle();
+		expect(node.getBoundingClientRect().height).toBeGreaterThan(window.innerHeight * 2);
+		focus_canvas(container);
+		return { session, body };
+	}
+
+	function expect_gap_in_window(gap: Element | null) {
+		expect(gap).not.toBeNull();
+		expect(gap!.classList.contains('positioned')).toBe(true);
+		const r = gap!.querySelector('.svedit-selectable')!.getBoundingClientRect();
+		expect(r.height).toBeGreaterThan(0);
+		expect(
+			r.top >= 0 && r.bottom <= window.innerHeight,
+			`gap rect=${JSON.stringify({ t: r.top, b: r.bottom, vh: window.innerHeight })}`
+		).toBe(true);
+	}
+
+	it('brings the caret gap below a last node taller than the window into the window', async () => {
+		const { session, body } = await render_tall_body_node();
+		const spacer = add_spacer('before');
+		const spacer_after = add_spacer('after');
+		try {
+			window.scrollTo(0, 0);
+			await settle();
+			expect(intersects_window(body)).toBe(false);
+
+			session.selection = {
+				type: 'node',
+				path: ['page_1', 'body'],
+				anchor_offset: 1,
+				focus_offset: 1
+			};
+			await settle();
+
+			expect_gap_in_window(find_last_gap(body));
+		} finally {
+			spacer.remove();
+			spacer_after.remove();
+		}
+	});
+
+	it('brings the caret gap above a first node taller than the window into the window', async () => {
+		const { session, body } = await render_tall_body_node();
+		const spacer = add_spacer('before');
+		const spacer_after = add_spacer('after');
+		try {
+			window.scrollTo(0, document.documentElement.scrollHeight);
+			await settle();
+			expect(intersects_window(body)).toBe(false);
+
+			session.selection = {
+				type: 'node',
+				path: ['page_1', 'body'],
+				anchor_offset: 0,
+				focus_offset: 0
+			};
+			await settle();
+
+			expect_gap_in_window(find_first_gap(body));
+		} finally {
+			spacer.remove();
+			spacer_after.remove();
+		}
+	});
 });
 
 describe('text caret reveal', () => {

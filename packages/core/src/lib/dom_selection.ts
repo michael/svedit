@@ -305,22 +305,65 @@ const scroll_into_view = (el: Element | null | undefined) =>
 	el?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 
 /**
- * Scrolls an edge node (or an empty array) into view together with the edge
- * gap beside it. Edge gaps extend `--node-caret-edge-gap` beyond the node,
- * so the node is revealed with that much scroll margin on every side.
+ * The size of the edge gap beside `el`: `--node-caret-edge-gap`, resolved
+ * to pixels through a scroll margin set and removed again right away.
  */
-function reveal_with_edge_gap(el: Element): void {
+function edge_gap_size(el: Element): number {
 	const style = (el as HTMLElement).style;
-	if (!style) return scroll_into_view(el);
+	if (!style) return 24;
 	const had_style = el.hasAttribute('style');
-	const previous = style.getPropertyValue('scroll-margin');
-	const priority = style.getPropertyPriority('scroll-margin');
-	style.setProperty('scroll-margin', 'var(--node-caret-edge-gap, 24px)');
-	scroll_into_view(el);
-	// Restored right away: the scroll target is computed synchronously
-	if (previous) style.setProperty('scroll-margin', previous, priority);
-	else style.removeProperty('scroll-margin');
+	const previous = style.getPropertyValue('scroll-margin-top');
+	const priority = style.getPropertyPriority('scroll-margin-top');
+	style.setProperty('scroll-margin-top', 'var(--node-caret-edge-gap, 24px)');
+	const size = parseFloat(getComputedStyle(el).scrollMarginTop) || 0;
+	if (previous) style.setProperty('scroll-margin-top', previous, priority);
+	else style.removeProperty('scroll-margin-top');
 	if (!had_style && !el.getAttribute('style')) el.removeAttribute('style');
+	return size;
+}
+
+/**
+ * Whether a row array runs right to left, read from its flow box, whose
+ * left edge sits one pixel along the flow from the array's centre.
+ */
+function is_reversed_row(array_el: Element): boolean {
+	const flow = array_el.querySelector(':scope > .svedit-array-flow');
+	if (!flow) return getComputedStyle(array_el).direction === 'rtl';
+	const array_rect = array_el.getBoundingClientRect();
+	return flow.getBoundingClientRect().left < array_rect.left + array_rect.width / 2;
+}
+
+/**
+ * Scrolls the edge gap beside an edge node (or an empty array) into view.
+ * The gap strip is measured, not the node: a node taller or wider than
+ * the scrollport already covers it, and revealing it would leave the gap
+ * off-screen. The strip is the edge gap's size (`--node-caret-edge-gap`)
+ * before the first node's leading edge or after the last node's trailing
+ * edge, along the array's flow. An empty array is revealed whole, with
+ * the edge gap around it.
+ */
+function reveal_edge_gap(
+	target: Element,
+	array_el: Element,
+	at_start: boolean,
+	is_empty: boolean
+): void {
+	const gap = edge_gap_size(target);
+	// Row flow unless --row says otherwise, as in the gap styles' var(--row, 1)
+	const row = getComputedStyle(array_el).getPropertyValue('--row').trim();
+	const is_row = row === '' || parseFloat(row) === 1;
+	const reversed = is_row && is_reversed_row(array_el);
+	const measure = () => {
+		if (!target.isConnected) return null;
+		const r = target.getBoundingClientRect();
+		if (is_empty)
+			return new DOMRect(r.left - gap, r.top - gap, r.width + 2 * gap, r.height + 2 * gap);
+		if (!is_row) return new DOMRect(r.left, at_start ? r.top - gap : r.bottom, r.width, gap);
+		// The leading edge is the left one unless the row runs right to left
+		const at_left = at_start !== reversed;
+		return new DOMRect(at_left ? r.left - gap : r.right, r.top, gap, r.height);
+	};
+	reveal_rect(measure, target);
 }
 
 function write_text_selection(
@@ -419,12 +462,12 @@ function write_node_selection(
 			};
 			align_array();
 			// Then scroll the ancestors, the document included, so the edge
-			// node and the gap beside it are in view. A no-op when they are.
+			// gap beside the edge node is in view. A no-op when it is.
 			const flank = at_start ? node_after : node_before;
 			const target = flank?.isConnected ? flank : array_el;
 			if (!target.isConnected) return;
-			reveal_with_edge_gap(target);
-			// Revealing the node can pull the array back from its end
+			reveal_edge_gap(target, array_el, at_start, length === 0);
+			// Revealing the gap can pull the array back from its end
 			align_array();
 			return;
 		}
