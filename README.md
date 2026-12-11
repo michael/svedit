@@ -475,6 +475,8 @@ Every editing operation checks the array's resulting length before it changes an
 - `break_text_node` and `join_text_node` return `false` before they split or merge; `insert_default_node` returns `false` without running the inserter.
 - `BreakTextNodeCommand` and `InsertDefaultNodeCommand` are disabled in a full array.
 - A node paste that does not fit falls back to the next ancestor insert caret, as it does for a node type the array does not allow. When no ancestor fits, nothing is pasted and no history entry is added.
+- A pasted node brings its own node arrays, and they must keep to their limits in the target schema too. A node whose nested arrays don't fit is not pasted (the ancestor carets are tried the same way).
+- Schema defaults leave node arrays empty, so a type with a `min_items` above 0 (such as `hero` above, through its `caption`) needs an inserter in `config.inserters`. `get_default_construction_error` reports it (and so does `check_config_completeness` when the type is the default node type of an array), and `insert_node_of_type` throws without one.
 - `tr.fits(path, length)` answers whether the node array at `path` may change to `length` nodes; `fits_cardinality(definition, length, current_length)` does the same for a property definition such as `session.inspect(path)`.
 
 The limits are not checked when a document is loaded, and `tr.set(path, { nodes })` bypasses them: only the editing operations above enforce them. An array that is already out of range can still be edited towards its limits: a change is refused only when it breaks a limit and moves no closer to it, so an empty array with `min_items: 2` can be filled one node at a time, and an array of five nodes with `max_items: 3` can be deleted down to three.

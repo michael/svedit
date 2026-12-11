@@ -176,6 +176,27 @@ function get_target_node_caret(session: AnySession, root_path: DocumentPath): No
 }
 
 /**
+ * Whether every node array reachable from a pasted node keeps to its
+ * min_items / max_items. The arrays are new, so any length out of range
+ * would be created by the paste.
+ */
+function nested_arrays_fit(
+	schema: AnySession['schema'],
+	node_id: string,
+	nodes: Record<string, DynamicRecord>
+): boolean {
+	return traverse_ids(node_id, schema, nodes as any).every((id) => {
+		const properties = schema[nodes[id].type]?.properties ?? {};
+		return Object.entries(properties).every(([name, definition]: [string, any]) => {
+			if (definition.type !== 'node_array') return true;
+			const length = nodes[id][name]?.nodes?.length ?? 0;
+			const { min_items = 0, max_items = Infinity } = definition;
+			return length >= min_items && length <= max_items;
+		});
+	});
+}
+
+/**
  * Paste a node payload at a node caret (or the current node selection).
  * Disallowed text-like nodes are converted to the default text node type.
  * If any node can't be inserted, or the array has no room for them
@@ -216,6 +237,8 @@ function try_node_paste(
 	for (const node_id of main_nodes) {
 		const node = nodes[node_id];
 		if (node && definition.node_types.includes(node.type)) {
+			// A pasted node creates its node arrays, so they must fit this schema's limits too
+			if (!nested_arrays_fit(session.schema, node_id, nodes)) return try_next_caret();
 			node_ids.push(tr.build(node_id, nodes, { preserve_ids }));
 		} else if (
 			node &&

@@ -1,8 +1,17 @@
 import { describe, it, expect } from 'vitest';
 import Session from '../lib/Session.js';
 import type Transaction from '../lib/Transaction.js';
-import { define_document_schema } from '../lib/doc_utils.js';
-import { break_text_node, join_text_node, insert_default_node } from '../lib/transforms.js';
+import {
+	define_document_schema,
+	get_default_construction_error,
+	is_node_type_insertable
+} from '../lib/doc_utils.js';
+import {
+	break_text_node,
+	join_text_node,
+	insert_default_node,
+	insert_node_of_type
+} from '../lib/transforms.js';
 import { BreakTextNodeCommand, InsertDefaultNodeCommand } from '../lib/Command.js';
 import { copy_selection, paste } from '../lib/clipboard.js';
 import type { DocumentNode, Selection } from '../lib/types.js';
@@ -424,6 +433,55 @@ describe('node array cardinality', () => {
 		expect(chips[0]).toBe('chip_a');
 		expect(chips[2]).toBe('chip_c');
 		expect(session.get(['page_1', 'chips', 1, 'content']).content).toBe('chip_a');
+	});
+
+	it('refuses a node paste whose nested node arrays break their limits', async () => {
+		// group_1 was loaded with three chips, one more than group.chips allows
+		const session = create_session(['chip_a'], 1, 3, {
+			groups: { group_1: ['chip_g1', 'chip_g2', 'chip_g3'] }
+		});
+		session.selection = {
+			type: 'node',
+			path: ['page_1', 'body'],
+			anchor_offset: 0,
+			focus_offset: 1
+		};
+		const clipboard = new DataTransfer();
+		copy_selection(session, clipboard);
+		session.selection = node_caret(['page_1', 'body'], 1);
+		const doc = session.doc;
+		await paste(session, clipboard, ['page_1']);
+		expect(session.doc).toBe(doc);
+		expect(session.get(['page_1', 'body']).nodes).toEqual(['group_1']);
+	});
+
+	it('pastes a node whose nested node arrays keep their limits', async () => {
+		const session = create_session(['chip_a'], 1, 3, {
+			groups: { group_1: ['chip_g1', 'chip_g2'] }
+		});
+		session.selection = {
+			type: 'node',
+			path: ['page_1', 'body'],
+			anchor_offset: 0,
+			focus_offset: 1
+		};
+		const clipboard = new DataTransfer();
+		copy_selection(session, clipboard);
+		session.selection = node_caret(['page_1', 'body'], 1);
+		await paste(session, clipboard, ['page_1']);
+		expect(session.get(['page_1', 'body']).nodes).toHaveLength(2);
+		expect(session.get(['page_1', 'body', 1, 'chips']).nodes).toHaveLength(2);
+	});
+
+	it('needs an inserter for a type with a required node array', () => {
+		const session = create_session(['chip_a']);
+		session.schema.group.properties.chips.min_items = 1;
+		expect(get_default_construction_error(session.schema, 'group')).toMatch(/min_items/);
+		expect(is_node_type_insertable(session.schema, session.config, 'group')).toBe(false);
+		const tr = session.tr;
+		tr.set_selection(node_caret(['page_1', 'body'], 0));
+		expect(() => insert_node_of_type(tr, 'group')).toThrow(/config.inserters\['group'\]/);
+		expect(tr.ops).toHaveLength(0);
 	});
 
 	// Documents are not validated at load, so an array can start out of range

@@ -511,7 +511,8 @@ export function validate_node(
  * Why schema defaults can't build a valid node of `node_type`, or null when
  * they can. A dry run of what `insert_node_of_type` does without a custom
  * inserter: fill the defaults, then validate the node (references are not
- * required, since a node built from defaults has none).
+ * required, since a node built from defaults has none). Defaults leave node
+ * arrays empty, so a node array with min_items above 0 is an error too.
  */
 export function get_default_construction_error(
 	schema: DocumentSchema,
@@ -521,6 +522,12 @@ export function get_default_construction_error(
 	if (!node_schema) return `unknown node type '${node_type}'`;
 	if (node_schema.kind === 'mark' || node_schema.kind === 'annotation') {
 		return `'${node_type}' is a ${node_schema.kind} type, which is never inserted as a node`;
+	}
+	// Defaults leave node arrays empty, so a required one needs an inserter
+	for (const [name, definition] of Object.entries(node_schema.properties)) {
+		if (definition.type === 'node_array' && (definition.min_items ?? 0) > 0) {
+			return `'${node_type}.${name}' needs at least ${definition.min_items} node(s) (min_items), which schema defaults leave empty`;
+		}
 	}
 	try {
 		validate_node(
