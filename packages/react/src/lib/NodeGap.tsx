@@ -123,6 +123,11 @@ export default function NodeGap({
 
 	if (!is_editable) return <div className="node-gap"></div>;
 
+	// Only gaps with a box need their anchor references and name. Leaving them
+	// out elsewhere spares off-screen gaps an anchor name, and a style change
+	// when indexes shift.
+	const has_box = positioned || is_selection_endpoint || empty;
+
 	const prev_idx = offset - 1;
 	const pa = is_first
 		? `--${serialize_path([...array_path, 0])}`
@@ -161,11 +166,11 @@ export default function NodeGap({
 			data-type={type}
 			data-gap-array-path={path_str}
 			data-gap-offset={offset}
-			style={gap_style}
+			style={has_box ? gap_style : undefined}
 		>
 			<div
 				className="svedit-selectable"
-				style={{ anchorName: anchor_name } as CSSProperties}
+				style={has_box ? ({ anchorName: anchor_name } as CSSProperties) : undefined}
 				onPointerDown={cycle_z_index}
 			>
 				<br />

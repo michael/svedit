@@ -135,8 +135,9 @@ describe('Anchor names', () => {
 		expect(far(node_el(container, last))).toBe(true);
 		expect(has_anchor(node_el(container, last))).toBe(false);
 		expect(has_anchor(text_el(container, last))).toBe(false);
-		// Gaps far from the viewport are not positioned
+		// Gaps far from the viewport have no anchor references
 		expect(gap_el(container, last)?.classList.contains('positioned')).toBe(false);
+		expect(gap_el(container, last)?.hasAttribute('style')).toBe(false);
 	});
 
 	it('follow the viewport while scrolling, except for the first two nodes', async () => {
