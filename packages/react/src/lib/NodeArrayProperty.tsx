@@ -9,10 +9,10 @@ import { useAttach } from './attach.js';
 import { NodeAnchorContext, NodeArrayMetaContext, useSveditContext } from './context.js';
 import { useSvedit } from './hooks.js';
 import { EMPTY_KEY, NodeArrayState, pin_scope_of, useOwnerAnchored } from './node_visibility.js';
-import { shallow_equal } from './reactive.js';
+import { Store, shallow_equal, useSnapshot } from './reactive.js';
 import { anchor_style, class_names } from './react_utils.js';
 import type { CSSProperties, ReactElement, ReactNode } from 'react';
-import type { Session } from '@svedit/core';
+import type { DocumentPath, Session, Subscribable } from '@svedit/core';
 import type {
 	AnyComponent,
 	NodeArray,
@@ -26,6 +26,19 @@ import type {
 	SveditRenderContext
 } from './types.js';
 import './NodeArrayProperty.css';
+
+const NO_STORES: Subscribable[] = [];
+const EMPTY_PATH: DocumentPath = [];
+
+/** Compares the owner's pin and path by content, see useSnapshot */
+function owner_equal(
+	a: { owner_pin: string | undefined; owner_path: DocumentPath },
+	b: { owner_pin: string | undefined; owner_path: DocumentPath }
+): boolean {
+	return (
+		a.owner_pin === b.owner_pin && serialize_path(a.owner_path) === serialize_path(b.owner_path)
+	);
+}
 
 function get_fragments(session: Session, node_ids: NodeId[], marks: Mark[]): NodeArrayFragment[] {
 	const ranges = calculate_fragment_ranges(node_ids.length, marks);
@@ -235,8 +248,11 @@ export default function NodeArrayProperty({
 	const keys = useMemo(() => item_keys(node_ids), [node_ids]);
 	// Identifies the items for pinning, see pin_scope_of. It continues the
 	// owning node's pin key, so the owner's index shifts don't reach it.
-	const owner_pin = owner?.pin;
-	const owner_path = owner?.path ?? [];
+	const { owner_pin, owner_path } = useSnapshot(
+		owner ? [owner.store] : NO_STORES,
+		() => ({ owner_pin: owner?.pin, owner_path: owner?.path ?? EMPTY_PATH }),
+		owner_equal
+	);
 	const owned =
 		owner_pin !== undefined &&
 		path.length > owner_path.length &&
@@ -246,9 +262,20 @@ export default function NodeArrayProperty({
 		(lookup_path) => session.get(lookup_path),
 		owned ? { pin: owner_pin, path: owner_path } : undefined
 	);
-	// Read by the child nodes while they render, see NodeArrayRenderContext
-	const rendered = useRef({ keys, pin_scope });
-	rendered.current = { keys, pin_scope };
+	// The keys and pin scope the child nodes read, kept current during
+	// render, so children rendering in the same pass read them; the store
+	// notifies the others after the commit.
+	const [published] = useState(() => ({ keys, pin_scope, store: new Store() }));
+	/* eslint-disable react-hooks/immutability -- the published object is mutable by design, see above */
+	published.keys = keys;
+	published.pin_scope = pin_scope;
+	/* eslint-enable react-hooks/immutability */
+	const notified = useRef({ keys, pin_scope });
+	useLayoutEffect(() => {
+		if (notified.current.keys === keys && notified.current.pin_scope === pin_scope) return;
+		notified.current = { keys, pin_scope };
+		published.store.notify();
+	}, [published, keys, pin_scope]);
 
 	// Publish the committed keys and path, which moves the near state of the
 	// gaps along when the array's path shifts
@@ -267,11 +294,12 @@ export default function NodeArrayProperty({
 			path_str,
 			items,
 			get keys() {
-				return rendered.current.keys;
+				return published.keys;
 			},
 			get pin_scope() {
-				return rendered.current.pin_scope;
+				return published.pin_scope;
 			},
+			store: published.store,
 			get length() {
 				return current().nodes.length;
 			},
@@ -286,7 +314,7 @@ export default function NodeArrayProperty({
 			}
 		};
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [session, path_str, items]);
+	}, [session, path_str, items, published]);
 
 	const cache = useRef<ElementCache>({ nodes: new Map(), gaps: new Map() });
 	const next_cache: ElementCache = { nodes: new Map(), gaps: new Map() };

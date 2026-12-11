@@ -190,6 +190,8 @@ export type NodeArrayRenderContext = {
 	keys: readonly string[];
 	/** The array's pin scope, see pin_scope_of */
 	pin_scope: string;
+	/** Notifies when `keys` or `pin_scope` change */
+	store: Store;
 	length: number;
 	mark_for: (node_index: number) => NodeArrayAttachmentContext | null;
 	annotations_for: (node_index: number) => NodeArrayAttachmentContext[];
@@ -198,7 +200,7 @@ export type NodeArrayRenderContext = {
 /**
  * Internal context a Node provides to the properties and node arrays inside
  * it. The fields are kept current by the Node; `store` notifies when
- * `anchored` changes.
+ * `anchored`, `pin` or `path` change.
  */
 export type NodeRenderContext = {
 	/** Whether the node carries its anchor name */

@@ -58,17 +58,28 @@ export default function Node({
 	const owner = useContext(NodeAnchorContext);
 
 	// The node array item this node renders (passed its item's path), by its
-	// item key, which stays put when the item's index shifts
+	// item key, which stays put when the item's index shifts. Identified for
+	// selection pins by its pin key, see pin_key.
 	const last_segment = path.at(-1);
-	const key =
-		node_array_meta &&
-		typeof last_segment === 'number' &&
-		path_str === `${node_array_meta.path_str}${PATH_SEPARATOR}${last_segment}`
-			? node_array_meta.keys[last_segment]
-			: undefined;
+	const { key, pin } = useSnapshot(
+		node_array_meta ? [node_array_meta.store] : NO_SOURCES,
+		() => {
+			if (
+				!node_array_meta ||
+				typeof last_segment !== 'number' ||
+				path_str !== `${node_array_meta.path_str}${PATH_SEPARATOR}${last_segment}`
+			) {
+				return { key: undefined, pin: undefined };
+			}
+			const key: string | undefined = node_array_meta.keys[last_segment];
+			return {
+				key,
+				pin: key === undefined ? undefined : pin_key(node_array_meta.pin_scope, key)
+			};
+		},
+		shallow_equal
+	);
 	const items = key === undefined ? null : node_array_meta!.items;
-	// Identifies the item for selection pins, see pin_key
-	const pin = key === undefined ? undefined : pin_key(node_array_meta!.pin_scope, key);
 
 	// Outside node arrays nodes always carry their anchor name, else while
 	// near the viewport, pinned by the selection, or as one of the first two
@@ -113,12 +124,13 @@ export default function Node({
 	anchor_context.pin = pin;
 	anchor_context.path = path;
 	/* eslint-enable react-hooks/immutability */
-	const notified_anchored = useRef(anchored);
+	const notified = useRef({ anchored, pin, path_str });
 	useLayoutEffect(() => {
-		if (notified_anchored.current === anchored) return;
-		notified_anchored.current = anchored;
+		const last = notified.current;
+		if (last.anchored === anchored && last.pin === pin && last.path_str === path_str) return;
+		notified.current = { anchored, pin, path_str };
 		anchor_context.store.notify();
-	}, [anchor_context, anchored]);
+	}, [anchor_context, anchored, pin, path_str]);
 
 	const { node, is_first, is_last, range_classes, selected, holds_path } = useSvedit((context) => {
 		const node = context.session.get(path);
