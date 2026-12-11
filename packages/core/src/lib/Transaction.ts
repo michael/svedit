@@ -813,21 +813,33 @@ export default class Transaction {
 		// edges merge with the clusters around it, map them through code units
 		// into the new content, as the splice did with the caret.
 		const length = caret - start;
+		const inserted_length = get_char_length(replaced_text);
 		const to_inserted = (ranges: Attachment[]): Attachment[] =>
 			!is_complex_text(text.content)
 				? ranges
-				: ranges.map((range) => {
-						const offset = (char_offset: number) =>
-							utf16_to_char_offset_up(
-								text.content,
-								unit_start + char_to_utf16_offset(replaced_text, char_offset)
-							) - start;
-						return {
-							...range,
-							start_offset: offset(range.start_offset),
-							end_offset: offset(range.end_offset)
-						};
-					});
+				: ranges
+						// Checked in the inserted text's own clusters first: the mapping
+						// below clamps, and would turn an invalid range into a valid one
+						.filter(
+							(range) =>
+								Number.isInteger(range.start_offset) &&
+								Number.isInteger(range.end_offset) &&
+								range.start_offset >= 0 &&
+								range.start_offset < range.end_offset &&
+								range.end_offset <= inserted_length
+						)
+						.map((range) => {
+							const offset = (char_offset: number) =>
+								utf16_to_char_offset_up(
+									text.content,
+									unit_start + char_to_utf16_offset(replaced_text, char_offset)
+								) - start;
+							return {
+								...range,
+								start_offset: offset(range.start_offset),
+								end_offset: offset(range.end_offset)
+							};
+						});
 
 		const definition = this.inspect(path);
 		const next_marks = this.#restore_marks(

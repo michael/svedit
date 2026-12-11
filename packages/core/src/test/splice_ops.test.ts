@@ -621,11 +621,16 @@ describe('insert_text with ranges, when the inserted text merges with its neighb
 	const strong = { pasted_strong: { id: 'pasted_strong', type: 'strong' } };
 
 	it('restores a range on the clusters it covered, not past them', () => {
-		const session = create_test_session();
+		const session = create_annotated_session();
 		set_caret(session, 5);
 		const tr = session.tr;
 		// The acute joins the 't' before it, so 'xy' starts at cluster 5
-		tr.insert_text('́xy', [{ start_offset: 1, end_offset: 3, node_id: 'pasted_strong' }], [], strong);
+		tr.insert_text(
+			'́xy',
+			[{ start_offset: 1, end_offset: 3, node_id: 'pasted_strong' }],
+			[],
+			strong
+		);
 		session.apply(tr);
 		const result = title(session);
 		expect(result.content).toBe('First́xy story');
@@ -634,10 +639,29 @@ describe('insert_text with ranges, when the inserted text merges with its neighb
 	});
 
 	it('drops a range that covered only the merged mark', () => {
-		const session = create_test_session();
+		const session = create_annotated_session();
 		set_caret(session, 5);
 		const tr = session.tr;
-		tr.insert_text('́xy', [{ start_offset: 0, end_offset: 1, node_id: 'pasted_strong' }], [], strong);
+		tr.insert_text(
+			'́xy',
+			[{ start_offset: 0, end_offset: 1, node_id: 'pasted_strong' }],
+			[],
+			strong
+		);
+		session.apply(tr);
+		expect(title(session).marks).toEqual([]);
+	});
+
+	it('still drops a range outside the inserted text', () => {
+		const session = create_annotated_session();
+		set_caret(session, 5);
+		const tr = session.tr;
+		tr.insert_text(
+			'\u0301xy',
+			[{ start_offset: 1, end_offset: 99, node_id: 'pasted_strong' }],
+			[],
+			strong
+		);
 		session.apply(tr);
 		expect(title(session).marks).toEqual([]);
 	});
