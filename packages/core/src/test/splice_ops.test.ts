@@ -409,6 +409,23 @@ describe('splices where grapheme clusters merge', () => {
 		session.undo();
 		expect(title(session).content).toBe('ab');
 	});
+
+	it('keeps marks on their characters when an ingested splice merges clusters', () => {
+		const session = create_annotated_session();
+		set_value(session, title_path, text('abcd'));
+		const strong = mark(session, 2, 3);
+		session.ingest([['splice', title_path, 1, 0, '\u0301']]);
+		expect(title(session).content).toBe('a\u0301bcd');
+		expect(title(session).marks).toEqual([{ ...strong, start_offset: 2, end_offset: 3 }]);
+	});
+
+	it('accepts an ingested merging splice in front of a mark at the end', () => {
+		const session = create_annotated_session();
+		set_value(session, title_path, text('abcd'));
+		const strong = mark(session, 3, 4);
+		session.ingest([['splice', title_path, 1, 0, '\u0301']]);
+		expect(title(session).marks).toEqual([{ ...strong, start_offset: 3, end_offset: 4 }]);
+	});
 });
 
 // Text that is complex but keeps its clusters apart is still a splice

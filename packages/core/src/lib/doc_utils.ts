@@ -16,7 +16,8 @@ import {
 	serialize_path,
 	are_ranges_exclusive,
 	for_each_reference,
-	snapshot
+	snapshot,
+	is_complex_text
 } from './utils.js';
 import type {
 	NodeId,
@@ -815,10 +816,48 @@ function apply_splice(draft: Document, op: DocumentOperation, copy: <T>(value: T
 		marks: copy(prior_ranges.marks),
 		annotations: copy(prior_ranges.annotations)
 	};
-	draft.nodes[node!.id] = {
-		...node!,
-		[path[1]]: splice_text(current, start, delete_count, text, prior).value
-	};
+	// Transactions only record splices whose clusters stay apart, but a
+	// foreign splice may merge clusters across its edges (a combining mark).
+	// Its grapheme counts would then shift ranges wrongly, so it is applied
+	// in code units, the way rebase.ts moves the selection through it.
+	let value: Text;
+	if (!prior && (is_complex_text(current.content) || is_complex_text(text))) {
+		const unit_start = char_to_utf16_offset(current.content, start);
+		const unit_end = char_to_utf16_offset(current.content, start + delete_count);
+		const next = current.content.slice(0, unit_start) + text + current.content.slice(unit_end);
+		value = is_splice_stable(current.content, start, delete_count, text, unit_start, unit_end, next)
+			? splice_text(current, start, delete_count, text).value
+			: splice_text_by_code_units(current, start, delete_count, text).value;
+	} else {
+		value = splice_text(current, start, delete_count, text, prior).value;
+	}
+	draft.nodes[node!.id] = { ...node!, [path[1]]: value };
+}
+
+/**
+ * Whether a splice of the content keeps every grapheme cluster outside the
+ * edit as it was: the cluster counts add up and the new content breaks
+ * clusters at both edges of the inserted text. Only then are the grapheme
+ * offsets of a splice op exact in both directions.
+ */
+export function is_splice_stable(
+	previous: string,
+	start: number,
+	delete_count: number,
+	text: string,
+	unit_start: number,
+	unit_end: number,
+	next: string
+): boolean {
+	const insert_length = get_char_length(text);
+	if (get_char_length(previous.slice(unit_start, unit_end)) !== delete_count) return false;
+	if (get_char_length(next) !== get_char_length(previous) - delete_count + insert_length) {
+		return false;
+	}
+	return (
+		char_to_utf16_offset(next, start) === unit_start &&
+		char_to_utf16_offset(next, start + insert_length) === unit_start + text.length
+	);
 }
 
 /** The ids of the nodes an operation touches. */

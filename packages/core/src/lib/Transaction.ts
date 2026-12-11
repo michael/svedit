@@ -28,7 +28,8 @@ import {
 	get_selected_range_types,
 	validate_selection,
 	adjust_ranges_for_splice,
-	splice_text_by_code_units
+	splice_text_by_code_units,
+	is_splice_stable
 } from './doc_utils.js';
 import type { SelectedAttachment } from './doc_utils.js';
 import type {
@@ -60,32 +61,6 @@ function ranges_equal(a: Attachment[], b: Attachment[]): boolean {
 				range.end_offset === b[index].end_offset &&
 				range.node_id === b[index].node_id
 		)
-	);
-}
-
-/**
- * Whether a splice of the content keeps every grapheme cluster outside the
- * edit as it was: the cluster counts add up and the new content breaks
- * clusters at both edges of the inserted text. Only then are the grapheme
- * offsets of a splice op exact in both directions.
- */
-function is_splice_stable(
-	previous: string,
-	start: number,
-	delete_count: number,
-	text: string,
-	unit_start: number,
-	unit_end: number,
-	next: string
-): boolean {
-	const insert_length = get_char_length(text);
-	if (get_char_length(previous.slice(unit_start, unit_end)) !== delete_count) return false;
-	if (get_char_length(next) !== get_char_length(previous) - delete_count + insert_length) {
-		return false;
-	}
-	return (
-		char_to_utf16_offset(next, start) === unit_start &&
-		char_to_utf16_offset(next, start + insert_length) === unit_start + text.length
 	);
 }
 
