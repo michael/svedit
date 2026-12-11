@@ -438,14 +438,18 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 	useEffect(() => hold_dev_reloads(session), [session]);
 
 	// Notes the selection each ingest leaves, see ingested_selection_version
-	useEffect(
-		() =>
-			session.on_change(({ origin }) => {
-				const local = origin === 'transaction' || origin === 'undo' || origin === 'redo';
-				locals.ingested_selection_version = local ? null : session.store.key_version('selection');
-			}),
-		[session, locals]
-	);
+	// An ingest that left the selection as it was records nothing, so a
+	// pending local move before it in the same task still scrolls.
+	useEffect(() => {
+		let seen_version = session.store.key_version('selection');
+		return session.on_change(({ origin }) => {
+			const local = origin === 'transaction' || origin === 'undo' || origin === 'redo';
+			const version = session.store.key_version('selection');
+			if (local) locals.ingested_selection_version = null;
+			else if (version !== seen_version) locals.ingested_selection_version = version;
+			seen_version = version;
+		});
+	}, [session, locals]);
 
 	// Native listeners delegate to the handlers of the latest render, so
 	// they always see the current session and props.

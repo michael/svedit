@@ -926,6 +926,28 @@ describe('text caret reveal', () => {
 			const caret = caret_rect(container, 1);
 			expect(in_window(caret), describe_rect(caret)).toBe(true);
 		});
+
+		it('reveals the caret when an ingest that keeps the selection follows a local change in the same task', async () => {
+			const session = long_text_session(150);
+			const { container } = await render(SveditTest, { props: { session } });
+			await settle();
+			focus_canvas(container);
+			add_page_spacer();
+			set_caret(session, 10);
+			await settle();
+			const r = text_el(container).getBoundingClientRect();
+			await scroll_window_by(r.top + r.height / 2 - window.innerHeight / 2);
+			expect(in_window(caret_rect(container, 0))).toBe(false);
+
+			// As a host flushing queued peer ops after the composed text applied
+			set_caret(session, 0);
+			session.apply(session.tr.insert_text('x'));
+			session.ingest([['set', ['story_1', 'title'], text('Remote title')]], { origin: 'peer' });
+			await settle();
+
+			const caret = caret_rect(container, 1);
+			expect(in_window(caret), describe_rect(caret)).toBe(true);
+		});
 	});
 });
 

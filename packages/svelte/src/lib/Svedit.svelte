@@ -112,12 +112,18 @@
 	$effect(() => hold_dev_reloads(session));
 
 	// Notes the selection each ingest leaves, see ingested_selection_version
-	$effect(() =>
-		session.on_change(({ origin }) => {
+	// An ingest that left the selection as it was records nothing, so a
+	// pending local move before it in the same task still scrolls.
+	$effect(() => {
+		let seen_version = session.store.key_version('selection');
+		return session.on_change(({ origin }) => {
 			const local = origin === 'transaction' || origin === 'undo' || origin === 'redo';
-			ingested_selection_version = local ? null : session.store.key_version('selection');
-		})
-	);
+			const version = session.store.key_version('selection');
+			if (local) ingested_selection_version = null;
+			else if (version !== seen_version) ingested_selection_version = version;
+			seen_version = version;
+		});
+	});
 
 	const is_focus_inside = () => !!canvas_el?.contains(document.activeElement);
 

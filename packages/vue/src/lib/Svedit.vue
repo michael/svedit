@@ -151,14 +151,20 @@ watchEffect(
 );
 
 // Notes the selection each ingest leaves, see ingested_selection_version
-// Post flush, so it never runs during server rendering.
+// Post flush, so it never runs during server rendering. An ingest that left
+// the selection as it was records nothing, so a pending local move before it
+// in the same task still scrolls.
 watchEffect(
 	(on_cleanup) => {
 		const session = props.session;
+		let seen_version = session.store.key_version('selection');
 		on_cleanup(
 			session.on_change(({ origin }) => {
 				const local = origin === 'transaction' || origin === 'undo' || origin === 'redo';
-				ingested_selection_version = local ? null : session.store.key_version('selection');
+				const version = session.store.key_version('selection');
+				if (local) ingested_selection_version = null;
+				else if (version !== seen_version) ingested_selection_version = version;
+				seen_version = version;
 			})
 		);
 	},
