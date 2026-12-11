@@ -1,7 +1,13 @@
 <script setup lang="ts">
 import { computed, h, onBeforeUnmount, onMounted, ref } from 'vue';
 import type { VNode } from 'vue';
-import { serialize_path, insert_node_of_type, is_node_type_insertable } from '@svedit/vue';
+import {
+	serialize_path,
+	insert_node_of_type,
+	is_node_type_insertable,
+	can_insert_nodes
+} from '@svedit/vue';
+import { can_delete_selection } from '@svedit/demo-shared/src/app_utils.js';
 import Icon from './Icon.vue';
 import NodeNavigator from './NodeNavigator.vue';
 import type { AppSession } from '../demo_session.js';
@@ -47,18 +53,19 @@ const default_node_type = computed(() => {
 	);
 });
 
-// Inserters are optional: a type without one is built from schema defaults
+// Inserters are optional: a type without one is built from schema
+// defaults. A full array (max_items) has no room for it.
 const can_insert_default = computed(() =>
 	Boolean(
 		is_node_caret.value &&
 		default_node_type.value &&
-		is_node_type_insertable(props.session.schema, props.session.config, default_node_type.value)
+		is_node_type_insertable(props.session.schema, props.session.config, default_node_type.value) &&
+		can_insert_nodes(props.session.tr)
 	)
 );
 
-const can_delete = computed(
-	() => selection_type.value === 'node' || selection_type.value === 'property'
-);
+// An array at its min_items refuses the delete
+const can_delete = computed(() => can_delete_selection(props.session));
 
 function insert_default_node(event: Event) {
 	event.preventDefault();
