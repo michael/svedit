@@ -22,7 +22,9 @@
  * Each PROPERTY is then expanded from that environment.
  *
  * Options:
- *   --max N             exit 1 when an expansion is longer than N characters
+ *   --max N             exit 1 when an expansion is longer than N characters,
+ *                       or when no matching rule declares a property (so a
+ *                       selector the script cannot match never passes)
  *   --define NAME=VALUE give a custom property a value, e.g. one the element
  *                       inherits from an ancestor (repeatable; rules win)
  *   --json              print one JSON object per property instead of a line
@@ -38,10 +40,13 @@
  * pass a line range when a file states a property once per condition; other
  * pseudo-classes than :not() are assumed to match; ancestor compounds count
  * as part of the element (pass their classes too, and --define what they
- * set). Unresolved names are listed in the output: each expands to its
- * fallback, or to `0` without one, so the counts can under-report.
+ * set). Selector lists inside :is(), :where(), :global() and :deep() are
+ * alternatives, like a top-level list. Unresolved names are listed in the
+ * output: each expands to its fallback, or to `0` without one, so the counts
+ * can under-report.
  *
- * Exit codes: 0 fine, 1 over --max, 2 usage error.
+ * Exit codes: 0 fine, 1 over --max (or not declared with --max), 2 usage
+ * error.
  */
 import { readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -186,19 +191,41 @@ export function parse_rules(css) {
 	return rules.filter((rule) => rule.selector && rule.declarations.length > 0);
 }
 
-/** Unwraps `:global(x)`, `:deep(x)`, `:where(x)` and `:is(x)` to `x`. */
-function unwrap(selector, names = [':global(', ':deep(', ':where(', ':is(']) {
-	let result = selector;
-	for (const fn of names) {
-		let index;
-		while ((index = result.indexOf(fn)) !== -1) {
-			const close = closing_paren(result, index + fn.length - 1);
-			if (close === -1) break;
-			result =
-				result.slice(0, index) + result.slice(index + fn.length, close) + result.slice(close + 1);
+/**
+ * Finds the first call of one of the functional pseudo-classes `names` that
+ * is not inside a `:not(...)`. Returns { name, index, close } or null.
+ */
+function find_call(selector, names) {
+	for (let i = 0; i < selector.length; i++) {
+		if (selector.startsWith(':not(', i)) {
+			const close = closing_paren(selector, i + 4);
+			if (close === -1) return null;
+			i = close;
+			continue;
+		}
+		const name = names.find((fn) => selector.startsWith(fn, i));
+		if (name) {
+			const close = closing_paren(selector, i + name.length - 1);
+			if (close === -1) return null;
+			return { name, index: i, close };
 		}
 	}
-	return result;
+	return null;
+}
+
+/**
+ * Expands the selector lists inside the given functional pseudo-classes into
+ * alternatives: `:where(.a, .b) .c` becomes `.a .c` and `.b .c`.
+ */
+function alternatives(selector, names) {
+	const call = find_call(selector, names);
+	if (!call) return [selector];
+	const before = selector.slice(0, call.index);
+	const after = selector.slice(call.close + 1);
+	const inner = selector.slice(call.index + call.name.length, call.close);
+	return split_top_level(inner).flatMap((part) =>
+		alternatives(`${before}${part.trim()}${after}`, names)
+	);
 }
 
 /** Removes every `:not(...)` from a selector. */
@@ -213,17 +240,30 @@ function strip_nots(selector) {
 	return result;
 }
 
-/** The [ids, classes, types] specificity of one complex selector. */
+function add(a, b) {
+	return a.map((value, i) => value + b[i]);
+}
+
+/**
+ * The [ids, classes, types] specificity of one complex selector: `:where()`
+ * counts nothing, `:is()`, `:not()` and `:has()` count their most specific
+ * argument, and `:global()` and `:deep()` are transparent.
+ */
 function specificity(selector) {
-	// :where() contributes nothing; :global() and :deep() are transparent.
 	let text = selector;
-	let index;
-	while ((index = text.indexOf(':where(')) !== -1) {
-		const close = closing_paren(text, index + 6);
-		if (close === -1) break;
-		text = text.slice(0, index) + text.slice(close + 1);
+	let total = [0, 0, 0];
+	const names = [':where(', ':is(', ':not(', ':has(', ':global(', ':deep('];
+	let call;
+	while ((call = find_any_call(text, names))) {
+		const inner = text.slice(call.index + call.name.length, call.close);
+		if (call.name !== ':where(') {
+			const best = split_top_level(inner)
+				.map((part) => specificity(part.trim()))
+				.reduce((a, b) => (compare(a, b) >= 0 ? a : b), [0, 0, 0]);
+			total = add(total, best);
+		}
+		text = `${text.slice(0, call.index)} ${text.slice(call.close + 1)}`;
 	}
-	text = unwrap(text, [':global(', ':deep(', ':is(', ':not(']);
 	const ids = (text.match(/#[\w-]+/g) ?? []).length;
 	const classes =
 		(text.match(/\.[\w-]+/g) ?? []).length +
@@ -235,25 +275,46 @@ function specificity(selector) {
 			.replace(/::?[\w-]+/g, ' ')
 			.match(/(?:^|[\s>+~(])([a-zA-Z][\w-]*)/g) ?? []
 	).length;
-	return [ids, classes, types];
+	return add(total, [ids, classes, types]);
+}
+
+/** The first call of one of `names` anywhere in a selector, :not() included. */
+function find_any_call(selector, names) {
+	let first = null;
+	for (const name of names) {
+		const index = selector.indexOf(name);
+		if (index !== -1 && (!first || index < first.index)) first = { name, index };
+	}
+	if (!first) return null;
+	const close = closing_paren(selector, first.index + first.name.length - 1);
+	return close === -1 ? null : { ...first, close };
+}
+
+/** Whether one compound-free alternative applies to an element with `classes`. */
+function applies(selector, classes) {
+	const nots = [...selector.matchAll(/:not\(([^)]*)\)/g)].flatMap((m) =>
+		[...m[1].matchAll(/\.([\w-]+)/g)].map((c) => c[1])
+	);
+	if (nots.some((name) => classes.has(name))) return false;
+	const required = [...strip_nots(selector).matchAll(/\.([\w-]+)/g)].map((m) => m[1]);
+	return required.length > 0 && required.every((name) => classes.has(name));
 }
 
 /**
  * The highest specificity among the selectors in `selector` that apply to an
- * element with every class in `classes`, or null. Pseudo-element rules never
- * apply.
+ * element with every class in `classes`, or null. Selector lists inside
+ * `:global()`, `:deep()`, `:is()` and `:where()` are alternatives, as in a
+ * top-level list. Pseudo-element rules never apply.
  */
 function match(selector, classes) {
 	let best = null;
-	for (const raw of split_top_level(selector)) {
-		const one = unwrap(raw.trim(), [':global(', ':deep(']);
+	const selectors = split_top_level(selector).flatMap((raw) =>
+		alternatives(raw.trim(), [':global(', ':deep('])
+	);
+	for (const one of selectors) {
 		if (one.includes('::')) continue;
-		const nots = [...one.matchAll(/:not\(([^)]*)\)/g)].flatMap((m) =>
-			[...m[1].matchAll(/\.([\w-]+)/g)].map((c) => c[1])
-		);
-		if (nots.some((name) => classes.has(name))) continue;
-		const required = [...unwrap(strip_nots(one)).matchAll(/\.([\w-]+)/g)].map((m) => m[1]);
-		if (required.length === 0 || !required.every((name) => classes.has(name))) continue;
+		const options = alternatives(one, [':is(', ':where(']);
+		if (!options.some((option) => applies(option, classes))) continue;
 		const value = specificity(one);
 		if (!best || compare(value, best) > 0) best = value;
 	}
@@ -428,7 +489,7 @@ function main(argv) {
 		const result = declared === undefined ? null : expand(declared, env, { wrap });
 		const chars = result ? result.text.length : 0;
 		const calls = count_calls(result ? result.text : '');
-		if (max !== null && chars > max) over = true;
+		if (max !== null && (chars > max || !result)) over = true;
 		if (json) {
 			console.log(
 				JSON.stringify({
@@ -443,7 +504,8 @@ function main(argv) {
 			continue;
 		}
 		if (!result) {
-			console.log(`${property}: not declared by any matching rule`);
+			const failing = max !== null ? ` FAILS --max ${max}` : '';
+			console.log(`${property}: not declared by any matching rule${failing}`);
 			continue;
 		}
 		const mark = max !== null && chars > max ? ` OVER --max ${max}` : '';
