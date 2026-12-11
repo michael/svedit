@@ -6,7 +6,8 @@ import type {
 	DocumentPath,
 	DocumentSchema,
 	Selection,
-	SessionConfig
+	SessionConfig,
+	SessionOptions
 } from '@svedit/core';
 import { create_tracker } from './reactivity.js';
 
@@ -81,13 +82,14 @@ export default class Session<S extends DocumentSchema = DocumentSchema> extends 
 	 * @param schema - The document schema
 	 * @param doc - The document
 	 * @param config - configuration object
-	 * @param options - Optional settings (e.g. initial selection state)
+	 * @param options - Optional settings: the initial selection, the history
+	 *   limit and spill callback (see `SessionOptions`)
 	 */
 	constructor(
 		schema: S,
 		doc: Document,
 		config: SessionConfig,
-		options: { selection?: Selection | null } = {}
+		options: Omit<SessionOptions, 'tracker'> = {}
 	) {
 		super(schema, doc, config, { ...options, tracker: create_tracker() });
 		// The session carries its own reactivity. Mark the instance raw so Vue

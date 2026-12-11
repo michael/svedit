@@ -1,20 +1,12 @@
 import Transaction from './Transaction.js';
 import { Store, derived } from './reactive.js';
-import type { Listener, Tracker } from './reactive.js';
-import {
-	char_slice,
-	traverse,
-	traverse_ids,
-	get_selection_range,
-	paths_equal,
-	snapshot
-} from './utils.js';
+import type { Listener } from './reactive.js';
+import { char_slice, traverse, traverse_ids, get_selection_range, paths_equal } from './utils.js';
 import {
 	resolve,
 	property_type,
 	kind,
 	inspect,
-	apply_op,
 	op_node_id,
 	count_references,
 	validate_document_schema,
@@ -26,6 +18,7 @@ import {
 	get_selected_attachments,
 	validate_selection
 } from './doc_utils.js';
+import { apply_ops } from './ops.js';
 import type { ResolveTracker, SelectedAttachment } from './doc_utils.js';
 import type {
 	NodeId,
@@ -42,18 +35,18 @@ import type {
 	CommandRegistry,
 	Inspection,
 	SessionConfig,
-	EditorContext
+	SessionOptions,
+	EditorContext,
+	HistoryEntry,
+	DocumentChange
 } from './types.js';
 import type { Keymap } from './KeyMapper.js';
 
 const BATCH_WINDOW_MS = 1000;
 
-type HistoryEntry = {
-	ops: Transaction['ops'];
-	inverse_ops: Transaction['inverse_ops'];
-	selection_before: Selection | null;
-	selection_after: Selection | null;
-};
+/** Work delivered after a transition: change events and spilled history entries. */
+type PendingDelivery =
+	{ kind: 'change'; change: DocumentChange } | { kind: 'spill'; entries: HistoryEntry[] };
 
 /**
  * State of a single node. Reading a node through Session.get only tracks the
@@ -100,6 +93,14 @@ export default class Session<S extends DocumentSchema = DocumentSchema> {
 	#cells = new Map<NodeId, NodeCell>();
 	#focus_owner: NodeId | null = null;
 
+	#history_limit = Infinity;
+	#on_history_spill: ((entries: HistoryEntry[]) => void) | undefined = undefined;
+	#change_listeners = new Set<(change: DocumentChange) => void>();
+	// Change events and spills wait here until the transition that produced
+	// them has flushed (see #deliver)
+	#pending: PendingDelivery[] = [];
+	#delivering = false;
+
 	#can_undo = derived(this.#store, () => this.history_index >= 0);
 	#can_redo = derived(this.#store, () => this.history_index < this.history.length - 1);
 	// Typed without S, so Session<S> stays assignable to Session<any>
@@ -122,16 +123,24 @@ export default class Session<S extends DocumentSchema = DocumentSchema> {
 	 * @param schema - The document schema
 	 * @param doc - The document
 	 * @param config - configuration object
-	 * @param options - Optional settings: the initial selection, and the
-	 *   tracker a framework binding installs (see `Tracker`)
+	 * @param options - Optional settings: the initial selection, the history
+	 *   limit and spill callback, and the tracker a framework binding installs
+	 *   (see `SessionOptions`)
+	 * @throws {Error} Throws if `history_limit` is not a positive integer or Infinity
 	 */
-	constructor(
-		schema: S,
-		doc: Document,
-		config: SessionConfig,
-		options: { selection?: Selection | null; tracker?: Tracker } = {}
-	) {
+	constructor(schema: S, doc: Document, config: SessionConfig, options: SessionOptions = {}) {
+		const history_limit = options.history_limit ?? Infinity;
+		if (history_limit !== Infinity && !(Number.isInteger(history_limit) && history_limit >= 1)) {
+			throw new Error(
+				`history_limit must be a positive integer or Infinity, got ${String(history_limit)}`
+			);
+		}
+		this.#history_limit = history_limit;
+		this.#on_history_spill = options.on_history_spill;
 		this.#store.tracker = options.tracker;
+		// Registered first, so pending deliveries run after the tracker was
+		// triggered and before any other subscriber
+		this.#store.subscribe(this.#deliver);
 		validate_document_schema(schema);
 		this.schema = schema;
 		this.config = config;
@@ -143,6 +152,62 @@ export default class Session<S extends DocumentSchema = DocumentSchema> {
 
 	/** Subscribes to every change of the session (React's useSyncExternalStore). */
 	subscribe = (listener: Listener): (() => void) => this.#store.subscribe(listener);
+
+	/**
+	 * Calls `listener` with every committed document change: the ops of an
+	 * applied transaction, undo or redo, their inverse ops and the origin.
+	 * Transactions without ops and `session.doc = ...` send no event.
+	 *
+	 * Listeners run synchronously after the change is fully applied (document,
+	 * selection, history and framework state are current), in commit order,
+	 * also when a listener applies a transaction itself. A throwing listener is
+	 * logged and doesn't affect the change or other listeners. The event is
+	 * shared with the history: treat it as read-only.
+	 *
+	 * @returns A function that removes the listener
+	 */
+	on_change(listener: (change: DocumentChange) => void): () => void {
+		this.#change_listeners.add(listener);
+		return () => {
+			this.#change_listeners.delete(listener);
+		};
+	}
+
+	#emit_change(change: DocumentChange): void {
+		if (this.#change_listeners.size === 0 || change.ops.length === 0) return;
+		this.#pending.push({ kind: 'change', change });
+	}
+
+	/**
+	 * Delivers pending change events and spills once the store has flushed,
+	 * that is after the outermost batch. A delivery that commits again queues
+	 * behind the running one, so every listener sees changes in commit order.
+	 */
+	#deliver = (): void => {
+		if (this.#delivering || this.#pending.length === 0) return;
+		this.#delivering = true;
+		try {
+			for (let item = this.#pending.shift(); item; item = this.#pending.shift()) {
+				if (item.kind === 'spill') {
+					try {
+						this.#on_history_spill?.(item.entries);
+					} catch (error) {
+						console.error('on_history_spill callback failed', error);
+					}
+					continue;
+				}
+				for (const listener of [...this.#change_listeners]) {
+					try {
+						listener(item.change);
+					} catch (error) {
+						console.error('on_change listener failed', error);
+					}
+				}
+			}
+		} finally {
+			this.#delivering = false;
+		}
+	};
 
 	/** Incremented on every change, for snapshot comparisons. */
 	get version(): number {
@@ -546,8 +611,16 @@ export default class Session<S extends DocumentSchema = DocumentSchema> {
 		validate_selection(transaction.selection, transaction);
 		// From here on the transaction's draft is session state
 		transaction.applied = true;
-		// One notification for the document, selection and history changes
-		this.#store.batch(() => this.#apply(transaction, batch));
+		// One notification for the document, selection and history changes.
+		// Change events and spills are delivered after it (see #deliver).
+		this.#store.batch(() => {
+			this.#apply(transaction, batch);
+			this.#emit_change({
+				ops: transaction.ops,
+				inverse_ops: transaction.inverse_ops,
+				origin: 'transaction'
+			});
+		});
 		return this;
 	}
 
@@ -593,6 +666,13 @@ export default class Session<S extends DocumentSchema = DocumentSchema> {
 				selection_before: transaction.selection_before,
 				selection_after: this.#selection
 			});
+			// Only a new entry can exceed the limit. The redo tail is already
+			// cut off, so the spilled entries are applied steps undo can no
+			// longer reach.
+			if (history.length > this.#history_limit) {
+				const entries = history.splice(0, history.length - this.#history_limit);
+				if (this.#on_history_spill) this.#pending.push({ kind: 'spill', entries });
+			}
 			this.history_index = history.length - 1;
 			this.last_batch_started = batch ? now : undefined;
 		}
@@ -600,8 +680,7 @@ export default class Session<S extends DocumentSchema = DocumentSchema> {
 	}
 
 	#replay(ops: Transaction['ops'], selection: Selection | null): void {
-		const draft = { ...this.#current, nodes: { ...this.#current.nodes } };
-		for (const op of ops) apply_op(draft, op, snapshot);
+		const draft = apply_ops(this.#current, ops);
 		this.#store.batch(() => {
 			this.#commit(draft, ops.map(op_node_id));
 			this.selection = selection;
@@ -614,9 +693,11 @@ export default class Session<S extends DocumentSchema = DocumentSchema> {
 	undo(): this | undefined {
 		if (this.#history_index < 0) return;
 		const entry = this.#history[this.#history_index];
+		const ops = [...entry.inverse_ops].reverse();
 		this.#store.batch(() => {
-			this.#replay([...entry.inverse_ops].reverse(), entry.selection_before);
+			this.#replay(ops, entry.selection_before);
 			this.history_index = this.#history_index - 1;
+			this.#emit_change({ ops, inverse_ops: [...entry.ops].reverse(), origin: 'undo' });
 		});
 		return this;
 	}
@@ -627,6 +708,7 @@ export default class Session<S extends DocumentSchema = DocumentSchema> {
 		this.#store.batch(() => {
 			this.history_index = this.#history_index + 1;
 			this.#replay(entry.ops, entry.selection_after);
+			this.#emit_change({ ops: entry.ops, inverse_ops: entry.inverse_ops, origin: 'redo' });
 		});
 		return this;
 	}

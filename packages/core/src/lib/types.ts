@@ -569,3 +569,51 @@ export type NodeGapToolsProps = {
 	/** True for the gap after the last node */
 	is_last: boolean;
 };
+
+// ===== HISTORY AND CHANGE EVENTS =====
+
+/**
+ * One undo step in `session.history`. Entries are never mutated: a batched
+ * apply replaces the newest entry with a merged copy. Treat them as
+ * read-only, also when they are handed out by `on_history_spill`.
+ */
+export type HistoryEntry = {
+	/** The ops of the step, in application order */
+	ops: DocumentOperation[];
+	/** inverse_ops[i] reverts ops[i]; apply them in reverse order to undo the step */
+	inverse_ops: DocumentOperation[];
+	selection_before: Selection | null;
+	selection_after: Selection | null;
+};
+
+/**
+ * A committed document change, as delivered to `session.on_change`
+ * listeners. Read-only: the arrays and op values are shared with the history.
+ */
+export type DocumentChange = {
+	/** The ops applied to the document, in application order */
+	readonly ops: readonly DocumentOperation[];
+	/** inverse_ops[i] reverts ops[i]; apply them in reverse order to revert the change */
+	readonly inverse_ops: readonly DocumentOperation[];
+	/** 'transaction', 'undo', 'redo', or an origin named by the host */
+	readonly origin: 'transaction' | 'undo' | 'redo' | (string & {});
+};
+
+/** The optional fourth argument of the Session constructor. */
+export type SessionOptions = {
+	/** The initial selection */
+	selection?: Selection | null;
+	/** The tracker a framework binding installs (see `Tracker`) */
+	tracker?: import('./reactive.js').Tracker;
+	/**
+	 * The most history entries kept for undo: a positive integer, or
+	 * Infinity (the default). Older entries are removed and handed to
+	 * `on_history_spill`.
+	 */
+	history_limit?: number;
+	/**
+	 * Receives the entries removed by `history_limit`, oldest first. Called
+	 * after the apply that removed them has finished.
+	 */
+	on_history_spill?: (entries: HistoryEntry[]) => void;
+};

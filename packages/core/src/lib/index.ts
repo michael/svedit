@@ -26,8 +26,10 @@ export {
 	validate_document,
 	validate_node,
 	get_referencing_node_ids,
+	op_node_id,
 	root_path
 } from './doc_utils.js';
+export { apply_ops } from './ops.js';
 
 // Command system
 export { default as Command } from './Command.js';
