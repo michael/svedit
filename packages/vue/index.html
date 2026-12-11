@@ -3,20 +3,22 @@
 	<head>
 		<meta charset="utf-8" />
 		<link rel="icon" href="/favicon.png" />
-		<!-- interactive-widget=resizes-content makes Chromium and Firefox on Android
-		     resize the layout viewport when the virtual keyboard opens, so the
-		     fixed bottom toolbar stays above the keyboard without JS. iOS Safari
-		     ignores it and is handled via visualViewport in Toolbar.vue.
+		<!-- No interactive-widget: iOS 26 Safari half-engages
+		     interactive-widget=resizes-content on refocus taps, resizing the layout
+		     viewport mid-gesture and blurring the canvas, which closes the keyboard.
+		     Without it every browser uses its default: Chromium on Android has
+		     defaulted to resizes-visual since Chrome 108, like iOS Safari, so the
+		     keyboard overlays the layout viewport and only the visual viewport
+		     shrinks. The bottom toolbar follows the visual viewport in Toolbar.vue
+		     on all platforms, and is_virtual_keyboard_active() sees the keyboard
+		     on Android too. Never re-add the token.
 		     No viewport-fit=cover: it makes env(safe-area-inset-bottom) span
 		     Safari's floating tab bar, pushing the bottom toolbar too far up.
 		     maximum-scale=1 suppresses iOS Safari's auto-zoom when focusing
 		     inputs with a font size below 16px; since iOS 10 Safari ignores it
 		     for user pinch gestures, so zooming stays possible there. Trade-off:
 		     Android honors it and blocks pinch zoom. -->
-		<meta
-			name="viewport"
-			content="width=device-width, initial-scale=1, maximum-scale=1, interactive-widget=resizes-content"
-		/>
+		<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
 		<title>Svedit - Full page editing for Vue</title>
 	</head>
 	<body>
