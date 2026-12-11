@@ -27,8 +27,8 @@ with the conventions for that framework; read the one for the package you are ed
 - Components, node visibility and attachments are per binding and intentionally duplicated across the three. All three
   key node array items as `id:occurrence`, give nodes, properties and node arrays their anchor names only near the
   viewport, around the selection or in one of the first two nodes of an array, and register nodes with the
-  visibility registry by item key. Only the Svelte binding has the per-item components that absorb index shifts without re-rendering (`NodeArrayItem`, `Stable`,
-  `PathTracker`).
+  visibility registry by item key. Only the Svelte binding has the per-item components that absorb index shifts
+  without re-rendering (`NodeArrayItem`, `Stable`, `PathTracker`).
 - Component styles are duplicated too (Svelte/Vue inline, React in `.css` files), so a copied component stays self-contained.
   `pnpm lint:styles` (part of `pnpm lint`) fails when they drift apart, including a dropped selector qualifier: change a
   component's styles in all three bindings. `pnpm lint:css-values` (also part of `pnpm lint`) fails on a comment inside
