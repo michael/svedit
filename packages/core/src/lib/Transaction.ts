@@ -588,6 +588,11 @@ export default class Transaction {
 	 * deletes the previous (backward) or next (forward) character or node,
 	 * and joins text nodes at their boundaries. Property selections are
 	 * delegated to config.handle_property_deletion.
+	 *
+	 * A deletion the array's min_items refuses leaves the transaction
+	 * untouched. Unlike insert_nodes it still returns the transaction, so
+	 * `session.apply(tr.delete_selection())` keeps working; applying the
+	 * untouched transaction changes nothing.
 	 */
 	delete_selection(direction: 'backward' | 'forward' = 'backward'): this {
 		const selection = this.selection;
