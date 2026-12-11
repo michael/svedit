@@ -50,5 +50,5 @@
 	});
 </script>
 
-<node_array.NodeGap {array_path} offset={index} {count} />
+<node_array.NodeGap {array_path} offset={index} {count} full={node_array.full} />
 <Component {path} {mark} {annotations} />

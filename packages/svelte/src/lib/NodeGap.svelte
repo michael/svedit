@@ -55,7 +55,9 @@
 	 * on each layout pass. Row/column flow is detected with var(--row, 1).
 	 *
 	 * If you override this component via `system_components.node_gap`, also
-	 * handle read-only mode by rendering a plain `.node-gap` placeholder.
+	 * handle read-only mode by rendering a plain `.node-gap` placeholder, and
+	 * honour `full`: a full array (schema max_items) offers no insertion
+	 * point, except at a gap holding a node selection endpoint.
 	 */
 	const svedit = getContext<SveditRenderContext>('svedit');
 	// The array's path, items and node selection, shared by its gaps
@@ -65,8 +67,16 @@
 	let {
 		offset,
 		count,
-		empty = false
-	}: { array_path: DocumentPath; offset: number; count: number; empty?: boolean } = $props();
+		empty = false,
+		full = false
+	}: {
+		array_path: DocumentPath;
+		offset: number;
+		count: number;
+		empty?: boolean;
+		/** Whether the array holds its schema's max_items, so the gap offers no insertion point */
+		full?: boolean;
+	} = $props();
 
 	let is_last = $derived(!item && offset === count);
 	// Mid gaps need both adjacent nodes near; edge gaps need their edge node
@@ -110,6 +120,7 @@
 		class:empty
 		class:last={is_last}
 		class:positioned
+		class:full
 		class:selection-endpoint={is_selection_endpoint}
 		data-type={offset === 0 ? 'gap-before' : 'gap-after'}
 		data-gap-array-path={node_array.path_str}
@@ -166,6 +177,16 @@
 	 * moves the selection out of them.
 	 */
 	:global(.node-gap:not(.positioned):not(.empty):not(.selection-endpoint) .svedit-selectable) {
+		display: none;
+	}
+
+	/*
+	 * A full array (schema max_items) has no room, so it offers no
+	 * insertion point. Decided per gap, because gaps inside a mark wrapper
+	 * are not the array's direct children. A gap holding a node selection
+	 * endpoint keeps its box, for the reason above.
+	 */
+	:global(.node-gap.full:not(.selection-endpoint) .svedit-selectable) {
 		display: none;
 	}
 

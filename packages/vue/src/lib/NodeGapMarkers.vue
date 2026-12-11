@@ -47,6 +47,9 @@ import type { DocumentPath, SveditRenderContext } from './types.js';
  * The marker has pointer-events: none — interactive tools must set
  * pointer-events: auto themselves.
  *
+ * In a full array (`full`, schema max_items) the markers are hidden,
+ * except the active one, so the caret stays visible.
+ *
  * Rendered with a render function so the markers are inserted as a flat
  * list. The component root is a fragment, so Vue adds two empty text
  * nodes as anchors next to the markers; the selection mapping walks
@@ -66,7 +69,9 @@ export default defineComponent({
 	name: 'NodeGapMarkers',
 	props: {
 		path: { type: Array as PropType<DocumentPath>, required: true },
-		count: { type: Number, required: true }
+		count: { type: Number, required: true },
+		/** Whether the array holds its schema's max_items, so its markers offer no insertion point */
+		full: { type: Boolean, default: false }
 	},
 	setup(props) {
 		const svedit = inject<SveditRenderContext>('svedit')!;
@@ -207,7 +212,13 @@ export default defineComponent({
 							'gap-marker',
 							gap.type,
 							node_gap_class.value?.(props.path, gap.offset, svedit.session),
-							{ active: is_active, first: gap.is_first, last: gap.is_last, pair: gap.has_pair }
+							{
+								active: is_active,
+								first: gap.is_first,
+								last: gap.is_last,
+								pair: gap.has_pair,
+								full: props.full
+							}
 						],
 						style: `${gap.vars};anchor-name:--gm-${gap.key}`,
 						'data-gap-array-path': path_str.value,
@@ -318,6 +329,12 @@ export default defineComponent({
 }
 .gap-marker.gap-mid {
 	position-anchor: var(--_p);
+}
+
+/* A full array (schema max_items) offers no insertion point. The active
+   marker carries the caret, so it stays. */
+.gap-marker.full:not(.active) {
+	display: none;
 }
 
 /* --------------------------------------------------------------------- */

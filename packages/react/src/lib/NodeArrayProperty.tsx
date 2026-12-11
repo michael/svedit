@@ -2,7 +2,7 @@
    it memoizes child elements across renders so unchanged siblings bail out of reconciliation. */
 import { useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import UnknownNode from './UnknownNode.js';
-import { serialize_path, calculate_fragment_ranges } from '@svedit/core';
+import { serialize_path, calculate_fragment_ranges, fits_cardinality } from '@svedit/core';
 import DefaultNodeGap from './NodeGap.js';
 import DefaultNodeGapMarkers from './NodeGapMarkers.js';
 import { useAttach } from './attach.js';
@@ -138,6 +138,7 @@ type GapInputs = {
 	path_str: string;
 	offset: number;
 	count: number;
+	full: boolean;
 	is_selection_endpoint: boolean;
 };
 
@@ -175,41 +176,54 @@ export default function NodeArrayProperty({
 	// The visibility state of the items, registered by item key
 	const [items] = useState(() => new NodeArrayState());
 
-	const { session, value, is_focused, anchor_offset, focus_offset, editable, config } = useSvedit(
-		(context) => {
-			const session = context.session;
-			const value: NodeArray = session.get(path);
-			// Child node types participate in the snapshot so an in-place type
-			// change (which leaves the node array value untouched) still swaps
-			// the rendered component.
-			let types = '';
-			for (const id of value.nodes) types += `${session.get(id)?.type ?? ''},`;
-			for (const mark of value.marks) types += `${session.get(mark.node_id)?.type ?? ''},`;
-			// Mirrors the TextProperty pattern: a `focused` class follows
-			// the model selection. Used by the CSS rule in NodeArrayProperty.css
-			// to hide the empty-array NodeGap while the caret is in the
-			// placeholder, so its <br> isn't a second arrow-key stop (issue #260).
-			const selection = session.selection;
-			const node_selection =
-				selection?.type === 'node' && serialize_path(selection.path) === path_str
-					? selection
-					: null;
-			return {
-				session,
-				value,
-				types,
-				is_focused: !!node_selection,
-				// The gaps holding the endpoints of a node selection in this array
-				// are never culled (#372). Derived here once for all gaps, as
-				// plain offsets, so the snapshot stays shallow-comparable.
-				anchor_offset: node_selection?.anchor_offset ?? null,
-				focus_offset: node_selection?.focus_offset ?? null,
-				editable: context.editable,
-				config: session.config
-			};
-		},
-		shallow_equal
-	);
+	const {
+		session,
+		value,
+		is_focused,
+		full,
+		at_min,
+		anchor_offset,
+		focus_offset,
+		editable,
+		config
+	} = useSvedit((context) => {
+		const session = context.session;
+		const value: NodeArray = session.get(path);
+		// Child node types participate in the snapshot so an in-place type
+		// change (which leaves the node array value untouched) still swaps
+		// the rendered component.
+		let types = '';
+		for (const id of value.nodes) types += `${session.get(id)?.type ?? ''},`;
+		for (const mark of value.marks) types += `${session.get(mark.node_id)?.type ?? ''},`;
+		// Mirrors the TextProperty pattern: a `focused` class follows
+		// the model selection. Used by the CSS rule in NodeArrayProperty.css
+		// to hide the empty-array NodeGap while the caret is in the
+		// placeholder, so its <br> isn't a second arrow-key stop (issue #260).
+		const selection = session.selection;
+		const node_selection =
+			selection?.type === 'node' && serialize_path(selection.path) === path_str ? selection : null;
+		// Cardinality from the schema (min_items / max_items). A full array
+		// has no room for another node, so its gaps and markers offer no
+		// insertion point; at-min lets consumers style an array that can't
+		// lose a node.
+		const definition = session.inspect(path);
+		const length = value.nodes.length;
+		return {
+			session,
+			value,
+			types,
+			is_focused: !!node_selection,
+			full: !fits_cardinality(definition, length + 1, length),
+			at_min: !fits_cardinality(definition, length - 1, length),
+			// The gaps holding the endpoints of a node selection in this array
+			// are never culled (#372). Derived here once for all gaps, as
+			// plain offsets, so the snapshot stays shallow-comparable.
+			anchor_offset: node_selection?.anchor_offset ?? null,
+			focus_offset: node_selection?.focus_offset ?? null,
+			editable: context.editable,
+			config: session.config
+		};
+	}, shallow_equal);
 
 	const NodeGap: AnyComponent = config.system_components?.node_gap ?? DefaultNodeGap;
 	const NodeGapMarkers: AnyComponent =
@@ -288,6 +302,7 @@ export default function NodeArrayProperty({
 			path_str,
 			offset,
 			count,
+			full,
 			is_selection_endpoint
 		};
 		const cached = cache.current.gaps.get(key);
@@ -301,6 +316,7 @@ export default function NodeArrayProperty({
 					offset={offset}
 					count={count}
 					empty={empty}
+					full={full}
 					is_selection_endpoint={is_selection_endpoint}
 				/>
 			);
@@ -376,6 +392,7 @@ export default function NodeArrayProperty({
 					offset={0}
 					count={0}
 					empty={true}
+					full={full}
 					is_selection_endpoint={is_endpoint(0)}
 				/>
 			</div>
@@ -406,7 +423,7 @@ export default function NodeArrayProperty({
 		children.push(gap_element('gap:last', count));
 	}
 	if (editable && NodeGapMarkers) {
-		children.push(<NodeGapMarkers key="gap-markers" path={path} count={count} />);
+		children.push(<NodeGapMarkers key="gap-markers" path={path} count={count} full={full} />);
 	}
 
 	cache.current = next_cache;
@@ -419,7 +436,12 @@ export default function NodeArrayProperty({
 			<Tag
 				{...rest}
 				ref={array_ref}
-				className={class_names(className, is_focused && 'focused')}
+				className={class_names(
+					className,
+					is_focused && 'focused',
+					full && 'is-full',
+					at_min && 'at-min'
+				)}
 				data-type="node_array"
 				data-path={path_str}
 				style={anchored ? anchor_style(`--${path_str}`, style) : style}

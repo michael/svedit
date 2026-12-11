@@ -63,13 +63,17 @@ import './NodeGap.css';
  *
  * If you override this component via `system_components.node_gap`, make
  * sure your custom component also handles read-only mode by rendering a
- * plain `.node-gap` placeholder without editable internals.
+ * plain `.node-gap` placeholder without editable internals, and honours
+ * `full`: a full array (schema max_items) offers no insertion point,
+ * except at a gap holding a node selection endpoint.
  */
 export type NodeGapProps = {
 	array_path: DocumentPath;
 	offset: number;
 	count: number;
 	empty?: boolean;
+	/** Whether the array holds its schema's max_items, so the gap offers no insertion point */
+	full?: boolean;
 	/** Whether this gap holds the anchor or focus of a node selection in its array */
 	is_selection_endpoint?: boolean;
 };
@@ -89,6 +93,7 @@ export default function NodeGap({
 	offset,
 	count,
 	empty = false,
+	full = false,
 	is_selection_endpoint = false
 }: NodeGapProps) {
 	const svedit = useSveditContext() as SveditRenderContext;
@@ -127,8 +132,10 @@ export default function NodeGap({
 	const gap_style = { '--_pa': pa, '--_next': next, '--_container': container } as CSSProperties;
 	// The last gap also needs the node before the last one, which it must not cover
 	if (is_last && count >= 2) {
-		(gap_style as Record<string, string>)['--_bl'] =
-			`--${serialize_path([...array_path, count - 2])}`;
+		(gap_style as Record<string, string>)['--_bl'] = `--${serialize_path([
+			...array_path,
+			count - 2
+		])}`;
 	}
 
 	const anchor_name = is_first
@@ -143,6 +150,7 @@ export default function NodeGap({
 				empty && 'empty',
 				is_last && 'last',
 				positioned && 'positioned',
+				full && 'full',
 				is_selection_endpoint && 'selection-endpoint'
 			)}
 			data-type={type}

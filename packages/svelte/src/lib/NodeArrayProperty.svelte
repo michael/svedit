@@ -5,6 +5,7 @@
 		serialize_path,
 		calculate_fragment_ranges,
 		paths_equal,
+		fits_cardinality,
 		PATH_SEPARATOR
 	} from '@svedit/core';
 	import { root_path } from '@svedit/core';
@@ -63,6 +64,12 @@
 		);
 	});
 	let count = $derived(value.nodes.length);
+	// Cardinality from the schema (min_items / max_items). A full array has
+	// no room for another node, so its gaps and markers offer no insertion
+	// point; at-min lets consumers style an array that can't lose a node.
+	let definition = $derived(svedit.session.inspect(rooted));
+	let full = $derived(!fits_cardinality(definition, count + 1, count));
+	let at_min = $derived(!fits_cardinality(definition, count - 1, count));
 	// The `focused` class follows a node selection in this array. CSS uses it
 	// to hide the empty-array gap's <br>, so it is no second arrow-key stop.
 	let node_selection = $derived.by(() => {
@@ -156,6 +163,9 @@
 		get node_selection() {
 			return node_selection;
 		},
+		get full() {
+			return full;
+		},
 		get pin_scope() {
 			return pin_scope.current;
 		},
@@ -178,6 +188,8 @@
 	this={tag}
 	class={css_class}
 	class:focused={!!node_selection}
+	class:is-full={full}
+	class:at-min={at_min}
 	data-type="node_array"
 	data-path={path_str}
 	style="{anchored ? `anchor-name: --${path_str};` : ''}{style ? ` ${style}` : ''}"
@@ -193,7 +205,7 @@
 			style="anchor-name: --{placeholder_path};"
 			{@attach svedit.visibility_registry.track_node(items, EMPTY_KEY)}
 		>
-			<NodeGap array_path={path} offset={0} count={0} empty />
+			<NodeGap array_path={path} offset={0} count={0} empty {full} />
 		</div>
 	{/if}
 	{#snippet render_nodes(start: number, end: number)}
@@ -216,10 +228,10 @@
 		{/if}
 	{/each}
 	{#if count > 0}
-		<NodeGap array_path={path} offset={count} {count} />
+		<NodeGap array_path={path} offset={count} {count} {full} />
 	{/if}
 	{#if svedit.editable && NodeGapMarkers}
-		<NodeGapMarkers {path} {count} />
+		<NodeGapMarkers {path} {count} {full} />
 	{/if}
 </svelte:element>
 

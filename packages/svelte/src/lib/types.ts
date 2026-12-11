@@ -122,6 +122,8 @@ export type NodeArrayRenderContext = {
 	anchored: boolean;
 	/** The node selection in the node array, if any */
 	node_selection: NodeSelection | null;
+	/** Whether the node array holds its schema's max_items, so its gaps offer no insertion point */
+	full: boolean;
 	/**
 	 * Identifies the rendered node array for pinning: its path with node
 	 * array indexes replaced by item keys, e.g. `page_1.body.story_1:0.buttons`

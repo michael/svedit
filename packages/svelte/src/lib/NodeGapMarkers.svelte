@@ -35,8 +35,15 @@
 	 * `system_components.node_gap_tools` component, which inherits --row and
 	 * shows/hides with the caret. The marker has pointer-events: none, so
 	 * interactive tools must set pointer-events: auto themselves.
+	 *
+	 * In a full array (`full`, schema max_items) the markers are hidden,
+	 * except the active one, so the caret stays visible.
 	 */
-	let { path, count }: { path: DocumentPath; count: number } = $props();
+	let {
+		path,
+		count,
+		full = false
+	}: { path: DocumentPath; count: number; full?: boolean } = $props();
 
 	const NO_GAPS: GapMarker[] = [];
 
@@ -136,6 +143,7 @@
 		class:first={gap.is_first}
 		class:last={gap.is_last}
 		class:pair={gap.has_pair}
+		class:full
 		style={`${gap.vars};anchor-name:--gm-${gap.key}`}
 		data-gap-array-path={path_str}
 		data-gap-offset={gap.offset}
@@ -250,6 +258,12 @@
 	}
 	.gap-marker.gap-mid {
 		position-anchor: var(--_p);
+	}
+
+	/* A full array (schema max_items) offers no insertion point. The active
+	   marker carries the caret, so it stays. */
+	.gap-marker.full:not(.active) {
+		display: none;
 	}
 
 	/* --------------------------------------------------------------------- */

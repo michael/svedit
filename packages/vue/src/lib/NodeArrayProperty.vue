@@ -11,7 +11,12 @@ import {
 } from 'vue';
 import type { PropType, VNode } from 'vue';
 import UnknownNode from './UnknownNode.vue';
-import { serialize_path, calculate_fragment_ranges, paths_equal } from '@svedit/core';
+import {
+	serialize_path,
+	calculate_fragment_ranges,
+	fits_cardinality,
+	paths_equal
+} from '@svedit/core';
 import DefaultNodeGap from './NodeGap.vue';
 import DefaultNodeGapMarkers from './NodeGapMarkers.vue';
 import { vAttach } from './attach.js';
@@ -249,6 +254,18 @@ export default defineComponent({
 		// NodeGap while the caret is in the placeholder, so its <br> isn't a
 		// second arrow-key stop (issue #260).
 		const is_focused = computed(() => node_selection.value !== null);
+		// Cardinality from the schema (min_items / max_items). A full array has
+		// no room for another node, so its gaps and markers offer no insertion
+		// point; at-min lets consumers style an array that can't lose a node.
+		const definition = computed(() => svedit.session.inspect(props.path));
+		const full = computed(() => {
+			const length = node_ids.value.length;
+			return !fits_cardinality(definition.value, length + 1, length);
+		});
+		const at_min = computed(() => {
+			const length = node_ids.value.length;
+			return !fits_cardinality(definition.value, length - 1, length);
+		});
 
 		provide<NodeArrayRenderContext>('node_array_meta', {
 			get length() {
@@ -294,7 +311,8 @@ export default defineComponent({
 						key: `gap:${key}`,
 						array_path: props.path,
 						offset: index,
-						count
+						count,
+						full: full.value
 					})
 				);
 				const Component = svedit.session.config.node_components[node.type];
@@ -332,7 +350,15 @@ export default defineComponent({
 								'data-type': 'node',
 								style: `anchor-name: --${placeholder_path};`
 							},
-							[h(NodeGap.value, { array_path: props.path, offset: 0, count: 0, empty: true })]
+							[
+								h(NodeGap.value, {
+									array_path: props.path,
+									offset: 0,
+									count: 0,
+									empty: true,
+									full: full.value
+								})
+							]
 						),
 						[
 							[
@@ -371,11 +397,24 @@ export default defineComponent({
 
 			if (count > 0) {
 				children.push(
-					h(NodeGap.value, { key: 'gap:last', array_path: props.path, offset: count, count })
+					h(NodeGap.value, {
+						key: 'gap:last',
+						array_path: props.path,
+						offset: count,
+						count,
+						full: full.value
+					})
 				);
 			}
 			if (svedit.editable && NodeGapMarkers.value) {
-				children.push(h(NodeGapMarkers.value, { key: 'gap-markers', path: props.path, count }));
+				children.push(
+					h(NodeGapMarkers.value, {
+						key: 'gap-markers',
+						path: props.path,
+						count,
+						full: full.value
+					})
+				);
 			}
 
 			return withDirectives(
@@ -383,10 +422,15 @@ export default defineComponent({
 					props.tag,
 					{
 						...rest,
-						class: [css_class, { focused: is_focused.value }],
+						class: [
+							css_class,
+							{ focused: is_focused.value, 'is-full': full.value, 'at-min': at_min.value }
+						],
 						'data-type': 'node_array',
 						'data-path': path_str.value,
-						style: `${anchored.value ? `anchor-name: --${path_str.value};` : ''}${extra_style ? ` ${extra_style}` : ''}`
+						style: `${anchored.value ? `anchor-name: --${path_str.value};` : ''}${
+							extra_style ? ` ${extra_style}` : ''
+						}`
 					},
 					children
 				),

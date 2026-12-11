@@ -96,6 +96,12 @@
 	position-anchor: var(--_p);
 }
 
+/* A full array (schema max_items) offers no insertion point. The active
+   marker carries the caret, so it stays. */
+.gap-marker.full:not(.active) {
+	display: none;
+}
+
 /* --------------------------------------------------------------------- */
 /* Empty array                                                           */
 /* --------------------------------------------------------------------- */
