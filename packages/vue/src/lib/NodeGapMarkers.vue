@@ -92,7 +92,7 @@ export default defineComponent({
 			const edge_state = registry.edge_map.get(path_str.value);
 			const anchor_prefix = `--${path_str.value}`;
 			const g_prefix = `--g-${path_str.value}`;
-			const container_var = `;--_c:${anchor_prefix}`;
+			const container_var = `;--_array:${anchor_prefix}`;
 			const has_pair = count >= 2;
 			const pair_vars = has_pair
 				? `;--_f:${anchor_prefix}${PATH_SEPARATOR}0;--_s:${anchor_prefix}${PATH_SEPARATOR}1`
@@ -106,7 +106,7 @@ export default defineComponent({
 						key: `${path_str.value}-gap-0`,
 						offset: 0,
 						type: 'gap-empty',
-						vars: `--_ct:${g_prefix}${PATH_SEPARATOR}0-gap-before;--_a:${anchor_prefix}${PATH_SEPARATOR}0${container_var}`,
+						vars: `--_ct:${g_prefix}${PATH_SEPARATOR}0-gap-before;--_ref:${anchor_prefix}${PATH_SEPARATOR}0${container_var}`,
 						is_first: true,
 						is_last: true,
 						has_pair: false
@@ -164,12 +164,12 @@ export default defineComponent({
 					const adjacent = is_first
 						? `${anchor_prefix}${PATH_SEPARATOR}0`
 						: `${anchor_prefix}${PATH_SEPARATOR}${count - 1}`;
-					vars = `--_ct:${g_anchor};--_a:${adjacent}${container_var}${pair_vars}`;
+					vars = `--_ct:${g_anchor};--_ref:${adjacent}${container_var}${pair_vars}`;
 				} else {
 					type = 'gap-mid';
 					const p_anchor = `${anchor_prefix}${PATH_SEPARATOR}${offset - 1}`;
 					const n_anchor = `${anchor_prefix}${PATH_SEPARATOR}${offset}`;
-					vars = `--_ct:${g_anchor};--_p:${p_anchor};--_n:${n_anchor}${container_var}${pair_vars}`;
+					vars = `--_ct:${g_anchor};--_ref:${p_anchor};--_next:${n_anchor}${container_var}${pair_vars}`;
 				}
 
 				result.push({
@@ -266,6 +266,12 @@ export default defineComponent({
 	 *                                  neighbors. See NodeGap.vue for details.)
 	 * --node-caret-boundary-x        (per-axis override; clamps left/right only)
 	 * --node-caret-boundary-y        (per-axis override; clamps top/bottom only)
+	 * --node-caret-extent            (anchor-name of an element whose edges
+	 *                                  across the flow axis gaps and markers
+	 *                                  span instead of the adjacent node's, e.g.
+	 *                                  a table around a row of cells. Reset on
+	 *                                  every node, so it applies to the array it
+	 *                                  is set on and not to nested arrays.)
 	 *
 	 * Row/column detection uses var(--row, 1) with the * 9999999 multiplier
 	 * trick throughout. Shorthand:
@@ -284,29 +290,42 @@ export default defineComponent({
 }
 
 /*
-	 * Base marker positioning.
-	 *
-	 * Each subclass (gap-empty, gap-mid, gap-edge) provides its own
-	 * top/left/bottom/right anchored to NODE elements directly — never
-	 * to the NodeGap .svedit-selectable. This avoids chained anchor
-	 * positioning (marker → selectable → node) which fails in some
-	 * layouts.
-	 *
-	 * Anchor CSS custom properties (set via inline style on each element):
-	 *   --_ct  node gap (.svedit-selectable anchor-name, unused by markers)
-	 *   --_a   adjacent node (edge gaps) or placeholder (empty arrays)
-	 *   --_p   previous node (mid gaps)
-	 *   --_n   next node (mid gaps, row same-line vs wrap detection)
-	 *   --_f   reference item 0 (row gap narrowing)
-	 *   --_s   reference item 1 (row gap narrowing)
-	 *   --_c   node-array container (edge row.last cap)
-	 */
+ * Base marker positioning.
+ *
+ * Each subclass (gap-empty, gap-mid, gap-edge) provides its own
+ * top/left/bottom/right anchored to NODE elements directly — never
+ * to the NodeGap .svedit-selectable. This avoids chained anchor
+ * positioning (marker → selectable → node) which fails in some
+ * layouts.
+ *
+ * A marker shares its geometry with its gap: the anchor names, the
+ * derived quantities (--_eg, --_gm, --_R, --_C, --_s-*, --_x-*, --_n-*,
+ * --_c-r, --_b-*), the column-flow insets and the cross-axis extent
+ * (--node-caret-extent) are declared once for both, in NodeGap's
+ * styles. Here only what differs: --_reach, how far an edge marker
+ * reaches past its node, the minimum size of edge markers, and the
+ * row-flow main-axis insets, which narrow a marker to the gap between
+ * the array's first two items.
+ *
+ * Anchor CSS custom properties (set via inline style on each element):
+ *   --_ct     node gap (.svedit-selectable anchor-name, unused by markers)
+ *   --_ref    adjacent node (edge gaps), previous node (mid gaps) or
+ *             placeholder (empty arrays)
+ *   --_next   next node (mid gaps, row same-line vs wrap detection)
+ *   --_f      reference item 0 (row gap narrowing)
+ *   --_s      reference item 1 (row gap narrowing)
+ *   --_array  node-array container (edge row.last cap)
+ *
+ * position-anchor ties the marker's containing-block/scroll behavior to
+ * a specific anchor element, so the marker tracks its anchor's scroll
+ * container the same way NodeGap's .svedit-selectable does. Without it,
+ * markers inside a nested scroll container stay fixed in viewport space
+ * while the anchored nodes scroll away.
+ */
 .gap-marker {
-	--_eg: var(--node-caret-edge-gap, 24px);
-	--_gm: var(--node-caret-gap-min-size, 16px);
-	--_R: var(--row, 1);
-	--_C: calc(1 - var(--row, 1));
+	--_reach: var(--_gm);
 	position: absolute;
+	position-anchor: var(--_ref);
 	/* anchors-visible for browsers that don't know the newer name yet */
 	position-visibility: anchors-visible;
 	position-visibility: anchor-visible;
@@ -314,21 +333,6 @@ export default defineComponent({
 	z-index: var(--node-caret-marker-z-index, 2);
 	padding: var(--node-caret-marker-padding, 2px);
 	margin: 0 !important; /* prevent unwanted margin from parent elements */
-}
-
-/*
-	 * position-anchor ties the marker's containing-block/scroll behavior to
-	 * a specific anchor element, so the marker tracks its anchor's scroll
-	 * container the same way NodeGap's .svedit-selectable does. Without it,
-	 * markers inside a nested scroll container stay fixed in viewport space
-	 * while the anchored nodes scroll away.
-	 */
-.gap-marker.gap-empty,
-.gap-marker.gap-edge {
-	position-anchor: var(--_a);
-}
-.gap-marker.gap-mid {
-	position-anchor: var(--_p);
 }
 
 /* A full array (schema max_items) offers no insertion point. The active
@@ -343,42 +347,26 @@ export default defineComponent({
 
 .gap-marker.gap-empty {
 	--node-caret-row-inline-position: calc(var(--_R) * 0px + var(--_C) * 50%);
-	top: anchor(var(--_a) top);
-	left: anchor(var(--_a) left);
-	bottom: anchor(var(--_a) bottom);
+	top: anchor(var(--_ref) top);
+	left: anchor(var(--_ref) left);
+	bottom: anchor(var(--_ref) bottom);
 	right: max(
-		calc(anchor(var(--_a) right) + var(--_R) * -9999999px),
-		calc(anchor(var(--_a) right) + var(--_C) * -9999999px),
-		calc(anchor(var(--_a) left) - var(--_eg) + var(--_C) * -9999999px)
+		calc(anchor(var(--_ref) right) + var(--_R) * -9999999px),
+		calc(anchor(var(--_ref) right) + var(--_C) * -9999999px),
+		calc(anchor(var(--_ref) left) - var(--_eg) + var(--_C) * -9999999px)
 	);
 }
 
 /* --------------------------------------------------------------------- */
-/* Mid gap (between two nodes) — anchors directly to --_p and --_n.     */
+/* Mid gap (between two nodes) — anchors directly to --_ref and --_next. */
 /* Column: spans from prev bottom to next top, with a centering branch  */
-/* that guarantees at least --_gm height when the gap is too small.     */
-/* Row: spans prev node. Row left/right use complex narrowing logic;    */
-/* row branches all get + var(--_C) * 9999999px so they're ignored in     */
-/* column layout.                                                        */
+/* that guarantees at least --_gm height when the gap is too small      */
+/* (shared with the gap, see NodeGap). Row: spans prev node. Row        */
+/* left/right use complex narrowing logic; row branches all get         */
+/* + var(--_C) * 9999999px so they're ignored in column layout.         */
 /* --------------------------------------------------------------------- */
 
 .gap-marker.gap-mid {
-	top: min(
-		calc(anchor(var(--_p) bottom) + var(--_R) * 9999999px),
-		calc(
-			(anchor(var(--_p) bottom) + anchor(var(--_n) top)) / 2 - var(--_gm) / 2 + var(--_R) *
-				9999999px
-		),
-		calc(anchor(var(--_p) top) + var(--_C) * 9999999px)
-	);
-	bottom: min(
-		calc(anchor(var(--_n) top) + var(--_R) * 9999999px),
-		calc(
-			(anchor(var(--_p) bottom) + anchor(var(--_n) top)) / 2 - var(--_gm) / 2 + var(--_R) *
-				9999999px
-		),
-		calc(anchor(var(--_p) bottom) + var(--_C) * 9999999px)
-	);
 	/* The fourth branch of left is wrap narrowing: it centers the marker in
 	   a gap-width region at prev_right. The + 0.5px disables this branch for
 	   zero-gap grids (items touching) where gap/2 - max(gap,--_gm)/2 would
@@ -390,32 +378,30 @@ export default defineComponent({
 	   branches position correctly and this clamp would wrongly force the
 	   marker to the CB right. */
 	left: min(
-		calc(anchor(var(--_p) left) + var(--_R) * 9999999px),
-		calc(anchor(var(--_p) right) + var(--_C) * 9999999px),
+		calc(var(--_x-l) + var(--_R) * 9999999px),
+		calc(var(--_s-r) + var(--_C) * 9999999px),
 		calc(
-			(anchor(var(--_p) right) + anchor(var(--_n) left)) / 2 - var(--_gm) / 2 +
-				max(0px, anchor(var(--_p) right) - anchor(var(--_n) left)) * 9999 + var(--_C) * 9999999px
+			(var(--_s-r) + var(--_n-l)) / 2 - var(--_gm) / 2 + max(0px, var(--_s-r) - var(--_n-l)) *
+				9999 + var(--_C) * 9999999px
 		),
 		calc(
-			anchor(var(--_p) right) + (max(0px, anchor(var(--_s) left) - anchor(var(--_f) right))) / 2 -
+			var(--_s-r) + (max(0px, anchor(var(--_s) left) - anchor(var(--_f) right))) / 2 -
 				max(max(0px, anchor(var(--_s) left) - anchor(var(--_f) right)), var(--_gm)) / 2 +
-				max(0px, anchor(var(--_n) left) - anchor(var(--_p) right)) * 9999 +
+				max(0px, var(--_n-l) - var(--_s-r)) * 9999 +
 				max(0px, anchor(var(--_f) right) - anchor(var(--_s) left) + 0.5px) * 9999 + var(--_C) *
 				9999999px
 		),
 		calc(
-			100% - var(--_gm) + max(0px, anchor(var(--_n) left) - anchor(var(--_p) right) + 0.5px) *
-				9999 + var(--_C) * 9999999px
+			100% - var(--_gm) + max(0px, var(--_n-l) - var(--_s-r) + 0.5px) * 9999 + var(--_C) * 9999999px
 		),
 		calc(
 			100% - max(max(0px, anchor(var(--_s) left) - anchor(var(--_f) right)), var(--_gm)) +
 				max(
 					0px,
 					(max(0px, anchor(var(--_s) left) - anchor(var(--_f) right))) -
-						(anchor(var(--_c) right) - anchor(var(--_p) right)) - 0.5px
+						(var(--_c-r) - var(--_s-r)) - 0.5px
 				) *
-				9999 + max(0px, anchor(var(--_n) left) - anchor(var(--_p) right)) * 9999 + var(--_C) *
-				9999999px
+				9999 + max(0px, var(--_n-l) - var(--_s-r)) * 9999 + var(--_C) * 9999999px
 		)
 	);
 	/* The first branch of right is a CB-right floor, disabled in
@@ -428,20 +414,14 @@ export default defineComponent({
 	   symmetric right-side narrowing. The + 0.5px mirrors the left fix: it
 	   disables the branch for zero-gap grids to prevent an 8px inward shift. */
 	right: max(
-		calc(
-			0px + var(--_C) * -9999999px -
-				max(0px, anchor(var(--_p) right) - anchor(var(--_n) left) + 0.5px) * 9999
-		),
+		calc(0px + var(--_C) * -9999999px - max(0px, var(--_s-r) - var(--_n-l) + 0.5px) * 9999),
 		min(
-			calc(anchor(var(--_p) right) + var(--_R) * 9999999px),
-			calc(anchor(var(--_n) left) + var(--_C) * 9999999px),
-			calc(
-				(anchor(var(--_p) right) + anchor(var(--_n) left)) / 2 - var(--_gm) / 2 + var(--_C) *
-					9999999px
-			),
+			calc(var(--_x-r) + var(--_R) * 9999999px),
+			calc(var(--_n-l) + var(--_C) * 9999999px),
+			calc((var(--_s-r) + var(--_n-l)) / 2 - var(--_gm) / 2 + var(--_C) * 9999999px),
 			max(
 				calc(
-					anchor(var(--_p) right) -
+					var(--_s-r) -
 						(
 							max(0px, anchor(var(--_f) right) - anchor(var(--_s) left)) +
 								max(max(0px, anchor(var(--_f) right) - anchor(var(--_s) left)), var(--_gm))
@@ -450,26 +430,22 @@ export default defineComponent({
 						var(--_C) * 9999999px
 				),
 				calc(
-					anchor(var(--_p) right) - var(--_gm) -
+					var(--_s-r) - var(--_gm) -
 						max(
 							0px,
-							(anchor(var(--_p) right) - anchor(var(--_c) right)) -
+							(var(--_s-r) - var(--_c-r)) -
 								(max(0px, anchor(var(--_f) right) - anchor(var(--_s) left))) + 0.5px
 						) *
 						9999 + var(--_C) * 9999999px
 				),
 				calc(
-					anchor(var(--_p) right) - var(--_gm) -
-						max(0px, anchor(var(--_f) right) - anchor(var(--_s) left)) * 9999 + var(--_C) *
-						9999999px
+					var(--_s-r) - var(--_gm) - max(0px, anchor(var(--_f) right) - anchor(var(--_s) left)) *
+						9999 + var(--_C) * 9999999px
 				),
-				calc(
-					anchor(var(--_p) right) - (anchor(var(--_n) left) - anchor(var(--_p) right)) * 9999 +
-						var(--_C) * 9999999px
-				),
+				calc(var(--_s-r) - (var(--_n-l) - var(--_s-r)) * 9999 + var(--_C) * 9999999px),
 				min(
-					calc(anchor(var(--_c) right) + var(--_C) * 9999999px),
-					calc(anchor(var(--_p) right) - var(--_eg) + var(--_C) * 9999999px)
+					calc(var(--_c-r) + var(--_C) * 9999999px),
+					calc(var(--_s-r) - var(--_eg) + var(--_C) * 9999999px)
 				)
 			)
 		)
@@ -477,7 +453,8 @@ export default defineComponent({
 }
 
 /* --------------------------------------------------------------------- */
-/* Edge gaps                                                             */
+/* Edge gaps. Column flow and the cross axis are shared with the gap     */
+/* (see NodeGap); the leading edge has nothing of its own.               */
 /* --------------------------------------------------------------------- */
 
 .gap-marker.gap-edge {
@@ -485,76 +462,26 @@ export default defineComponent({
 	min-width: var(--_gm);
 }
 
-/* Edge first: column = above first node, row = left of first node */
-.gap-edge.first {
-	--_b-t: anchor(var(--node-caret-boundary-y, var(--node-caret-boundary, --_no-boundary)) top, 0px);
-	--_b-l: anchor(
-		var(--node-caret-boundary-x, var(--node-caret-boundary, --_no-boundary)) left,
-		0px
-	);
-	top: min(
-		calc(anchor(var(--_a) top) + var(--_C) * 9999999px),
-		calc(max(var(--_b-t), calc(anchor(var(--_a) top) - var(--_gm))) + var(--_R) * 9999999px)
-	);
-	bottom: min(
-		calc(anchor(var(--_a) bottom) + var(--_C) * 9999999px),
-		calc(anchor(var(--_a) top) + var(--_R) * 9999999px)
-	);
-	left: min(
-		calc(anchor(var(--_a) left) + var(--_R) * 9999999px),
-		calc(max(var(--_b-l), calc(anchor(var(--_a) left) - var(--_gm))) + var(--_C) * 9999999px)
-	);
-	right: min(
-		calc(anchor(var(--_a) right) + var(--_R) * 9999999px),
-		calc(anchor(var(--_a) left) + var(--_C) * 9999999px)
-	);
-}
-
-/* Edge last: column = below last node, row = right of last node.
-	   top/left also clamp to boundary - gm so that min-height/min-width
-	   (which win over bottom/right in overconstrained abs-pos) cannot
-	   push the element past the boundary. */
+/* Edge last: row = right of last node. left also clamps to boundary -
+   gm so that min-width (which wins over right in overconstrained
+   abs-pos) cannot push the element past the boundary. */
 .gap-edge.last {
-	--_b-b: anchor(
-		var(--node-caret-boundary-y, var(--node-caret-boundary, --_no-boundary)) bottom,
-		0px
-	);
-	--_b-r: anchor(
-		var(--node-caret-boundary-x, var(--node-caret-boundary, --_no-boundary)) right,
-		0px
-	);
-	--_b-bt: anchor(
-		var(--node-caret-boundary-y, var(--node-caret-boundary, --_no-boundary)) bottom,
-		9999999px
-	);
-	--_b-rl: anchor(
-		var(--node-caret-boundary-x, var(--node-caret-boundary, --_no-boundary)) right,
-		9999999px
-	);
-	top: min(
-		calc(anchor(var(--_a) top) + var(--_C) * 9999999px),
-		calc(min(anchor(var(--_a) bottom), calc(var(--_b-bt) - var(--_gm))) + var(--_R) * 9999999px)
-	);
-	bottom: min(
-		calc(anchor(var(--_a) bottom) + var(--_C) * 9999999px),
-		calc(max(var(--_b-b), calc(anchor(var(--_a) bottom) - var(--_gm))) + var(--_R) * 9999999px)
-	);
 	left: min(
-		calc(anchor(var(--_a) left) + var(--_R) * 9999999px),
-		calc(min(anchor(var(--_a) right), calc(var(--_b-rl) - var(--_gm))) + var(--_C) * 9999999px),
+		calc(var(--_x-l) + var(--_R) * 9999999px),
+		calc(min(var(--_s-r), calc(var(--_b-rl) - var(--_gm))) + var(--_C) * 9999999px),
 		calc(100% - var(--_gm) + var(--_C) * 9999999px)
 	);
 	/* The last branch of right is the column / wrap-layout fill: when the
 	   last item sits within the container (non-overflow), max picks
-	   anchor(--_c right) and the marker stretches to the containers trailing
-	   edge. In row-overflow this branch is dominated by anchor(--_a right),
+	   --_c-r and the marker stretches to the containers trailing
+	   edge. In row-overflow this branch is dominated by --_s-r,
 	   which is smaller, so the marker follows the trailing node past the
 	   container. */
 	right: max(
 		calc(var(--_b-r) + var(--_C) * -9999999px),
-		calc(anchor(var(--_a) right) + var(--_R) * -9999999px),
-		calc(anchor(var(--_a) right) - var(--_gm) + var(--_C) * -9999999px),
-		calc(anchor(var(--_c) right) + var(--_C) * -9999999px)
+		calc(var(--_x-r) + var(--_R) * -9999999px),
+		calc(var(--_s-r) - var(--_gm) + var(--_C) * -9999999px),
+		calc(var(--_c-r) + var(--_C) * -9999999px)
 	);
 }
 
@@ -572,15 +499,14 @@ export default defineComponent({
 	   same row — there the anchor-based branches position correctly and
 	   this clamp would wrongly force the marker to the CB right. */
 	left: min(
-		calc(anchor(var(--_a) left) + var(--_R) * 9999999px),
-		calc(anchor(var(--_a) right) + var(--_C) * 9999999px),
+		calc(var(--_x-l) + var(--_R) * 9999999px),
+		calc(var(--_s-r) + var(--_C) * 9999999px),
 		calc(var(--_b-rl) - var(--_gm) + var(--_C) * 9999999px),
 		calc(
-			anchor(var(--_a) right) + (max(0px, anchor(var(--_s) left) - anchor(var(--_f) right))) / 2 -
+			var(--_s-r) + (max(0px, anchor(var(--_s) left) - anchor(var(--_f) right))) / 2 -
 				max(max(0px, anchor(var(--_s) left) - anchor(var(--_f) right)), var(--_gm)) / 2 +
 				max(0px, anchor(var(--_f) right) - anchor(var(--_s) left)) * 9999 +
-				max(0px, anchor(var(--_a) right) - anchor(var(--_c) right) + 0.5px) * 9999 + var(--_C) *
-				9999999px
+				max(0px, var(--_s-r) - var(--_c-r) + 0.5px) * 9999 + var(--_C) * 9999999px
 		),
 		calc(
 			100% - var(--_gm) + max(0px, anchor(var(--_s) left) - anchor(var(--_f) right) + 0.5px) *
@@ -591,40 +517,39 @@ export default defineComponent({
 				max(
 					0px,
 					(max(0px, anchor(var(--_s) left) - anchor(var(--_f) right))) -
-						(anchor(var(--_c) right) - anchor(var(--_a) right)) - 0.5px
+						(var(--_c-r) - var(--_s-r)) - 0.5px
 				) *
 				9999 + var(--_C) * 9999999px
 		)
 	);
 	right: max(
-		calc(anchor(var(--_a) right) + var(--_R) * -9999999px),
+		calc(var(--_x-r) + var(--_R) * -9999999px),
 		calc(var(--_b-r) + var(--_C) * -9999999px),
 		calc(
-			anchor(var(--_a) right) -
+			var(--_s-r) -
 				(
 					max(0px, anchor(var(--_f) right) - anchor(var(--_s) left)) +
 						max(max(0px, anchor(var(--_f) right) - anchor(var(--_s) left)), var(--_gm))
 				) /
 				2 - max(0px, anchor(var(--_s) left) - anchor(var(--_f) right)) * 9999 -
-				max(0px, anchor(var(--_c) right) - anchor(var(--_a) right) + 0.5px) * 9999 + var(--_C) *
-				-9999999px
+				max(0px, var(--_c-r) - var(--_s-r) + 0.5px) * 9999 + var(--_C) * -9999999px
 		),
 		calc(
-			anchor(var(--_a) right) - var(--_gm) -
+			var(--_s-r) - var(--_gm) -
 				max(
 					0px,
-					(anchor(var(--_a) right) - anchor(var(--_c) right)) -
+					(var(--_s-r) - var(--_c-r)) -
 						(max(0px, anchor(var(--_f) right) - anchor(var(--_s) left))) + 0.5px
 				) *
 				9999 + var(--_C) * -9999999px
 		),
 		calc(
-			anchor(var(--_a) right) - var(--_gm) -
-				max(0px, anchor(var(--_f) right) - anchor(var(--_s) left)) * 9999 + var(--_C) * -9999999px
+			var(--_s-r) - var(--_gm) - max(0px, anchor(var(--_f) right) - anchor(var(--_s) left)) * 9999 +
+				var(--_C) * -9999999px
 		),
 		min(
-			calc(anchor(var(--_c) right) + var(--_C) * -9999999px),
-			calc(anchor(var(--_a) right) - var(--_eg) + var(--_C) * -9999999px)
+			calc(var(--_c-r) + var(--_C) * -9999999px),
+			calc(var(--_s-r) - var(--_eg) + var(--_C) * -9999999px)
 		)
 	);
 }

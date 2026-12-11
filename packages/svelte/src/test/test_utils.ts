@@ -286,7 +286,7 @@ function expect_array_matches(scope: Element, session: AnySession, array_path: D
 		if (!next) continue;
 		const offset = Number(gap.dataset.gapOffset);
 		const owner = offset === 0 ? 0 : offset - 1;
-		expect(gap.style.getPropertyValue('--_pa').trim()).toBe(
+		expect(gap.style.getPropertyValue('--_ref').trim()).toBe(
 			`--${array_str}${PATH_SEPARATOR}${owner}`
 		);
 		expect(next).toBe(`--${array_str}${PATH_SEPARATOR}${offset}`);
@@ -347,7 +347,9 @@ export function expect_rendering_matches(container: HTMLElement, session: AnySes
 		const key = `${el.dataset.type} ${path_str}`;
 		expect(paths.has(key), `duplicate ${key}`).toBe(false);
 		paths.add(key);
-		const anchor = el.getAttribute('style')?.match(/anchor-name:\s*(--[^;\s]+)/)?.[1];
+		const anchor = el
+			.getAttribute('style')
+			?.match(/(?:anchor-name|--node-anchor):\s*(--[^;\s]+)/)?.[1];
 		if (anchor) expect(anchor, key).toBe(`--${path_str}`);
 	}
 }

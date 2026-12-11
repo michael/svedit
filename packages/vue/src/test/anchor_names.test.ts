@@ -62,7 +62,7 @@ const COUNT = 80;
 const settle_scroll = () => settle({ rafs: 8, ms: 200 });
 
 const has_anchor = (el: Element | null) =>
-	/anchor-name:\s*--/.test(el?.getAttribute('style') ?? '');
+	/(?:anchor-name|--node-anchor):\s*--/.test(el?.getAttribute('style') ?? '');
 const node_el = (container: HTMLElement, index: number) =>
 	container.querySelector(`[data-path="page_1__body__${index}"][data-type="node"]`);
 const text_el = (container: HTMLElement, index: number) =>

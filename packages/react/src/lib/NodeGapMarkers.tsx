@@ -107,7 +107,7 @@ export default function NodeGapMarkers({ path, count, full = false }: NodeGapMar
 		const edge_state = registry.edge_map.get(path_str);
 		const anchor_prefix = `--${path_str}`;
 		const g_prefix = `--g-${path_str}`;
-		const container_var = `;--_c:${anchor_prefix}`;
+		const container_var = `;--_array:${anchor_prefix}`;
 		const has_pair = count >= 2;
 		const pair_vars = has_pair
 			? `;--_f:${anchor_prefix}${PATH_SEPARATOR}0;--_s:${anchor_prefix}${PATH_SEPARATOR}1`
@@ -124,7 +124,7 @@ export default function NodeGapMarkers({ path, count, full = false }: NodeGapMar
 					type: 'gap-empty',
 					vars: {
 						...parse_vars(
-							`--_ct:${g_prefix}${PATH_SEPARATOR}0-gap-before;--_a:${anchor_prefix}${PATH_SEPARATOR}0${container_var}`
+							`--_ct:${g_prefix}${PATH_SEPARATOR}0-gap-before;--_ref:${anchor_prefix}${PATH_SEPARATOR}0${container_var}`
 						),
 						anchorName: `--gm-${key}`
 					} as CSSProperties,
@@ -185,12 +185,12 @@ export default function NodeGapMarkers({ path, count, full = false }: NodeGapMar
 				const adjacent = is_first
 					? `${anchor_prefix}${PATH_SEPARATOR}0`
 					: `${anchor_prefix}${PATH_SEPARATOR}${count - 1}`;
-				vars = `--_ct:${g_anchor};--_a:${adjacent}${container_var}${pair_vars}`;
+				vars = `--_ct:${g_anchor};--_ref:${adjacent}${container_var}${pair_vars}`;
 			} else {
 				type = 'gap-mid';
 				const p_anchor = `${anchor_prefix}${PATH_SEPARATOR}${offset - 1}`;
 				const n_anchor = `${anchor_prefix}${PATH_SEPARATOR}${offset}`;
-				vars = `--_ct:${g_anchor};--_p:${p_anchor};--_n:${n_anchor}${container_var}${pair_vars}`;
+				vars = `--_ct:${g_anchor};--_ref:${p_anchor};--_next:${n_anchor}${container_var}${pair_vars}`;
 			}
 
 			const key = `${path_str}-gap-${offset}`;

@@ -1,11 +1,12 @@
 import { useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { CSSProperties } from 'react';
 import { PATH_SEPARATOR, serialize_path } from '@svedit/core';
 import { useAttach } from './attach.js';
 import { NodeAnchorContext, NodeArrayMetaContext, useSveditContext } from './context.js';
 import { useSvedit } from './hooks.js';
 import { keyed_source, pin_key } from './node_visibility.js';
 import { Store, shallow_equal, useSnapshot } from './reactive.js';
-import { anchor_style, class_names } from './react_utils.js';
+import { class_names } from './react_utils.js';
 import type {
 	NodeArrayAttachmentContext,
 	NodeProps,
@@ -16,6 +17,20 @@ import type {
 import './Node.css';
 
 const NO_SOURCES: Subscribable[] = [];
+
+/**
+ * The node's anchor names, applied by the rule in Node.css: --node-anchor
+ * is the reference box gaps, markers and selection overlays position
+ * against, --node-box an opt-in name for the node element. Inherited, so
+ * a component can move the reference box to a descendant.
+ */
+function node_anchor_style(path_str: string, style?: CSSProperties): CSSProperties {
+	return {
+		'--node-anchor': `--${path_str}`,
+		'--node-box': `--box-${path_str}`,
+		...style
+	} as CSSProperties;
+}
 
 /**
  * Wrapper element for a document node. The node's type-specific content
@@ -165,7 +180,7 @@ export default function Node({
 				data-path={path_str}
 				data-type="node"
 				data-selected={selected ? '' : undefined}
-				style={anchored ? anchor_style(`--${path_str}`, style) : style}
+				style={anchored ? node_anchor_style(path_str, style) : style}
 			>
 				{children}
 			</Tag>

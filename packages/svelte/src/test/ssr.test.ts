@@ -62,7 +62,7 @@ describe('server rendering', () => {
 		expect(body).toContain('second list item');
 
 		// The root node always carries its anchor name.
-		expect(tags_of_type(body, 'node')[0]).toContain('anchor-name: --page_1;');
+		expect(tags_of_type(body, 'node')[0]).toContain('--node-anchor: --page_1;');
 
 		// Gaps render: one before each array and one after every node.
 		const gaps = Array.from(body.matchAll(/data-gap-array-path="page_1__body"/g));
