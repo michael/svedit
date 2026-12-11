@@ -6,11 +6,13 @@
  * re-implementing the same scaffolding.
  */
 
+import { expect } from 'vitest';
 import { tick } from 'svelte';
 import Session from '../lib/Session.svelte.js';
+import { PATH_SEPARATOR, serialize_path } from '@svedit/core/src/lib/utils.js';
 import { app_config } from '../routes/demo_config.js';
 import { document_schema } from '@svedit/demo-shared/src/demo_schema.js';
-import type { Document } from '../lib/types.js';
+import type { Document, DocumentPath, NodeId, PropertyDefinition } from '../lib/types.js';
 import SveditContextProbe from './testing_components/SveditContextProbe.svelte';
 
 function create_test_config() {
@@ -220,4 +222,132 @@ export function find_last_gap(array_el: Element) {
 /** The leading .gap-before element of a node-array (skips the empty-array placeholder). */
 export function find_first_gap(array_el: Element) {
 	return array_el.querySelector<HTMLElement>(':scope > .node-gap.gap-before:not(.empty)');
+}
+
+/** Any session: the rendering check runs over documents of more than one schema. */
+type AnySession = Session<any>;
+
+/**
+ * The elements matching `selector` that belong to `array_el` itself and not
+ * to an array nested in it. Nodes a node array mark wraps (e.g. the demo's
+ * section) are no direct children of their array.
+ */
+function own_elements(array_el: Element, selector: string) {
+	return [...array_el.querySelectorAll<HTMLElement>(selector)].filter(
+		(el) => el.parentElement?.closest('[data-type="node_array"]') === array_el
+	);
+}
+
+/**
+ * Checks a rendered node array and everything in it against the model.
+ * Returns the number of node elements it checked.
+ */
+function expect_array_matches(scope: Element, session: AnySession, array_path: DocumentPath) {
+	const array_str = serialize_path(array_path);
+	const array_el = scope.querySelector(`[data-type="node_array"][data-path="${array_str}"]`);
+	expect(array_el, array_str).not.toBeNull();
+	const ids: NodeId[] = session.get(array_path).nodes;
+	if (ids.length === 0) {
+		const placeholder = array_el!.querySelector(':scope > .empty-node-placeholder');
+		expect(placeholder?.getAttribute('data-path'), array_str).toBe(
+			`${array_str}${PATH_SEPARATOR}0`
+		);
+		return 1;
+	}
+
+	const node_els = own_elements(array_el!, '[data-type="node"]');
+	expect(
+		node_els.map((el) => el.dataset.nodeId),
+		array_str
+	).toEqual(ids);
+	let count = ids.length;
+	node_els.forEach((el, index) => {
+		const path = [...array_path, index];
+		const path_str = serialize_path(path);
+		expect(el.dataset.path).toBe(path_str);
+		expect(el.classList.contains('first'), `${path_str} first`).toBe(index === 0);
+		expect(el.classList.contains('last'), `${path_str} last`).toBe(index === ids.length - 1);
+		// The gap before a node belongs to it
+		const gap = el.previousElementSibling as HTMLElement;
+		expect(gap.classList.contains('node-gap'), `${path_str} gap`).toBe(true);
+		expect(gap.dataset.gapOffset, `${path_str} gap`).toBe(String(index));
+		count += expect_properties_match(el, session, path);
+	});
+
+	const gaps = own_elements(array_el!, '.node-gap');
+	expect(
+		gaps.map((gap) => Number(gap.dataset.gapOffset)),
+		`${array_str} gaps`
+	).toEqual(Array.from({ length: ids.length + 1 }, (_, i) => i));
+	for (const gap of gaps) {
+		expect(gap.dataset.gapArrayPath).toBe(array_str);
+		// Gaps with a box reference the anchors of the nodes around them
+		const next = gap.style.getPropertyValue('--_next').trim();
+		if (!next) continue;
+		const offset = Number(gap.dataset.gapOffset);
+		const owner = offset === 0 ? 0 : offset - 1;
+		expect(gap.style.getPropertyValue('--_pa').trim()).toBe(
+			`--${array_str}${PATH_SEPARATOR}${owner}`
+		);
+		expect(next).toBe(`--${array_str}${PATH_SEPARATOR}${offset}`);
+	}
+	return count;
+}
+
+/**
+ * Checks the text and node array properties of the node at `path`, rendered
+ * inside `scope`. Returns the number of node elements in its node arrays.
+ */
+function expect_properties_match(scope: Element, session: AnySession, path: DocumentPath) {
+	const node = session.get(path);
+	const properties: Record<string, PropertyDefinition> = session.schema[node.type].properties;
+	let count = 0;
+	for (const [name, property] of Object.entries(properties)) {
+		const property_path = [...path, name];
+		if (property.type === 'text') {
+			const text_el = scope.querySelector(
+				`[data-type="text"][data-path="${serialize_path(property_path)}"]`
+			);
+			expect(text_el?.textContent, serialize_path(property_path)).toBe(node[name].content);
+		} else if (property.type === 'node_array') {
+			count += expect_array_matches(scope, session, property_path);
+		}
+	}
+	return count;
+}
+
+/**
+ * Checks the whole rendered document against the model: node ids, paths,
+ * first/last classes and gap offsets in every node array, the content of every
+ * text property, no elements left behind by removed nodes, unique paths, and
+ * anchor names that follow the current paths. Needs every node mounted
+ * (`visibility_culling: false` for documents taller than the viewport).
+ */
+export function expect_rendering_matches(container: HTMLElement, session: AnySession) {
+	const root: DocumentPath = [session.document_id];
+	const root_node = session.get(root);
+	const properties: Record<string, PropertyDefinition> = session.schema[root_node.type].properties;
+	const count = expect_properties_match(container, session, root);
+	// No elements of removed nodes are left behind
+	let rendered = 0;
+	for (const [name, property] of Object.entries(properties)) {
+		if (property.type !== 'node_array') continue;
+		const array_el = container.querySelector(
+			`[data-type="node_array"][data-path="${serialize_path([...root, name])}"]`
+		)!;
+		rendered += array_el.querySelectorAll('[data-type="node"]').length;
+	}
+	expect(rendered).toBe(count);
+	// Anchor names follow the current paths, and paths are unique
+	const paths = new Set<string>();
+	for (const el of container.querySelectorAll<HTMLElement>(
+		'[data-type="node"], [data-type="text"], [data-type="node_array"]'
+	)) {
+		const path_str = el.dataset.path!;
+		const key = `${el.dataset.type} ${path_str}`;
+		expect(paths.has(key), `duplicate ${key}`).toBe(false);
+		paths.add(key);
+		const anchor = el.getAttribute('style')?.match(/anchor-name:\s*(--[^;\s]+)/)?.[1];
+		if (anchor) expect(anchor, key).toBe(`--${path_str}`);
+	}
 }

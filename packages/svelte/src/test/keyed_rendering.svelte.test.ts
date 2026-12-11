@@ -12,103 +12,13 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { tick } from 'svelte';
 import { render } from 'vitest-browser-svelte';
 import SveditTest from './testing_components/SveditTest.svelte';
-import { PATH_SEPARATOR, serialize_path } from '@svedit/core/src/lib/utils.js';
 import { pin_scope_of } from '../lib/node_visibility.svelte.js';
-import { make_mixed_session, settle } from './test_utils.js';
-import type { DocumentPath, NodeId, PropertyDefinition } from '../lib/types.js';
+import { expect_rendering_matches, make_mixed_session, settle } from './test_utils.js';
+import type { DocumentPath, NodeId } from '../lib/types.js';
 
 type MixedSession = ReturnType<typeof make_mixed_session>;
 const BODY: DocumentPath = ['page_1', 'body'];
 const text = (content: string) => ({ content, marks: [], annotations: [] });
-
-/**
- * Checks a rendered node array and everything in it against the model.
- * Returns the number of node elements it checked.
- */
-function expect_array_matches(scope: Element, session: MixedSession, array_path: DocumentPath) {
-	const array_str = serialize_path(array_path);
-	const array_el = scope.querySelector(`[data-type="node_array"][data-path="${array_str}"]`);
-	expect(array_el, array_str).not.toBeNull();
-	const ids: NodeId[] = session.get(array_path).nodes;
-	if (ids.length === 0) {
-		const placeholder = array_el!.querySelector(':scope > .empty-node-placeholder');
-		expect(placeholder?.getAttribute('data-path'), array_str).toBe(
-			`${array_str}${PATH_SEPARATOR}0`
-		);
-		return 1;
-	}
-
-	const node_els = [...array_el!.querySelectorAll<HTMLElement>(':scope > [data-type="node"]')];
-	expect(
-		node_els.map((el) => el.dataset.nodeId),
-		array_str
-	).toEqual(ids);
-	let count = ids.length;
-	node_els.forEach((el, index) => {
-		const path = [...array_path, index];
-		const path_str = serialize_path(path);
-		expect(el.dataset.path).toBe(path_str);
-		expect(el.classList.contains('first'), `${path_str} first`).toBe(index === 0);
-		expect(el.classList.contains('last'), `${path_str} last`).toBe(index === ids.length - 1);
-		// The gap before a node belongs to it
-		const gap = el.previousElementSibling as HTMLElement;
-		expect(gap.classList.contains('node-gap'), `${path_str} gap`).toBe(true);
-		expect(gap.dataset.gapOffset, `${path_str} gap`).toBe(String(index));
-
-		const node = session.get(path);
-		const properties: Record<string, PropertyDefinition> = session.schema[node.type].properties;
-		for (const [name, property] of Object.entries(properties)) {
-			const property_path = [...path, name];
-			if (property.type === 'text') {
-				const text_el = el.querySelector(
-					`[data-type="text"][data-path="${serialize_path(property_path)}"]`
-				);
-				expect(text_el?.textContent, serialize_path(property_path)).toBe(node[name].content);
-			} else if (property.type === 'node_array') {
-				count += expect_array_matches(el, session, property_path);
-			}
-		}
-	});
-
-	const gaps = [...array_el!.querySelectorAll<HTMLElement>(':scope > .node-gap')];
-	expect(
-		gaps.map((gap) => Number(gap.dataset.gapOffset)),
-		`${array_str} gaps`
-	).toEqual(Array.from({ length: ids.length + 1 }, (_, i) => i));
-	for (const gap of gaps) {
-		expect(gap.dataset.gapArrayPath).toBe(array_str);
-		// Gaps with a box reference the anchors of the nodes around them
-		const next = gap.style.getPropertyValue('--_next').trim();
-		if (!next) continue;
-		const offset = Number(gap.dataset.gapOffset);
-		const owner = offset === 0 ? 0 : offset - 1;
-		expect(gap.style.getPropertyValue('--_pa').trim()).toBe(
-			`--${array_str}${PATH_SEPARATOR}${owner}`
-		);
-		expect(next).toBe(`--${array_str}${PATH_SEPARATOR}${offset}`);
-	}
-	return count;
-}
-
-/** Checks the whole rendered document against the model. */
-function expect_rendering_matches(container: HTMLElement, session: MixedSession) {
-	const count = expect_array_matches(container, session, BODY);
-	const body_el = container.querySelector(`[data-type="node_array"][data-path="page_1__body"]`)!;
-	// No elements of removed nodes are left behind
-	expect(body_el.querySelectorAll('[data-type="node"]').length).toBe(count);
-	// Anchor names follow the current paths, and paths are unique
-	const paths = new Set<string>();
-	for (const el of container.querySelectorAll<HTMLElement>(
-		'[data-type="node"], [data-type="text"], [data-type="node_array"]'
-	)) {
-		const path_str = el.dataset.path!;
-		const key = `${el.dataset.type} ${path_str}`;
-		expect(paths.has(key), `duplicate ${key}`).toBe(false);
-		paths.add(key);
-		const anchor = el.getAttribute('style')?.match(/anchor-name:\s*(--[^;\s]+)/)?.[1];
-		if (anchor) expect(anchor, key).toBe(`--${path_str}`);
-	}
-}
 
 /** A seeded pseudo-random number generator (mulberry32). */
 function seeded(seed: number) {
