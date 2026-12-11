@@ -295,6 +295,67 @@ describe('ops from outside the session are checked before they apply', () => {
 	});
 });
 
+describe('validation cost of ops from outside the session', () => {
+	const schema = define_document_schema({
+		page: {
+			kind: 'document',
+			properties: {
+				title: { type: 'text' },
+				body: { type: 'node_array', node_types: ['box'] }
+			}
+		},
+		box: {
+			kind: 'block',
+			properties: { children: { type: 'node_array', node_types: ['box'] } }
+		}
+	}) as DocumentSchema;
+	const box = (id: string, children: string[]) => ({ id, type: 'box', children: nodes(children) });
+
+	// A page holding box_0, which holds 50 more boxes. Reads of the nested
+	// boxes are counted: they are unrelated to an edit of the page title.
+	function counted_doc() {
+		let reads = 0;
+		const inner_ids = Array.from({ length: 50 }, (_, index) => `box_${index + 1}`);
+		const doc_nodes: Document['nodes'] = {
+			page_1: { id: 'page_1', type: 'page', title: text('Title'), body: nodes(['box_0']) },
+			box_0: box('box_0', inner_ids)
+		};
+		for (const id of inner_ids) {
+			doc_nodes[id] = new Proxy(box(id, []), {
+				get(target, key, receiver) {
+					reads++;
+					return Reflect.get(target, key, receiver);
+				}
+			});
+		}
+		return { doc: { document_id: 'page_1', nodes: doc_nodes } as Document, reads: () => reads };
+	}
+
+	it('reads no unrelated node for a splice or a text set on the root page', () => {
+		const { doc, reads } = counted_doc();
+		const { doc: spliced } = apply_ops_from_outside(schema, doc, [
+			['splice', ['page_1', 'title'], 5, 0, '!']
+		]);
+		expect(spliced.nodes.page_1.title.content).toBe('Title!');
+		apply_ops_from_outside(schema, doc, [['set', ['page_1', 'title'], text('New')]]);
+		expect(reads()).toBe(0);
+	});
+
+	it('still catches a cycle and an orphan behind a structural change', () => {
+		const { doc } = counted_doc();
+		expect(() =>
+			apply_ops_from_outside(schema, doc, [['set', ['box_1', 'children'], nodes(['box_0'])]])
+		).toThrow('reference cycle');
+		expect(() =>
+			apply_ops_from_outside(schema, doc, [['set', ['box_0', 'children'], nodes(['box_1'])]])
+		).toThrow('unreferenced');
+		// Reordering keeps every child referenced
+		expect(() =>
+			apply_ops_from_outside(schema, doc, [['set', ['page_1', 'body'], nodes(['box_0', 'box_0'])]])
+		).not.toThrow();
+	});
+});
+
 describe('undo and redo of history entries that no longer apply', () => {
 	it('drops an undo entry whose splice no longer fits the text, instead of wedging undo', () => {
 		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});

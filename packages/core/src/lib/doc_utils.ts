@@ -1063,10 +1063,15 @@ export function validate_affected_nodes(
  * Nodes the ops create without referencing them are not reported either;
  * `to_json` drops unreferenced nodes.
  *
- * The cycle walk covers the subgraph reachable from the touched nodes and
- * the orphan check scans the document once when the ops dropped a
- * reference, so this is for ingested ops only. Transactions are not
- * checked for cycles.
+ * Only nodes whose references changed are walked. The cycle walk starts
+ * at created nodes and at modified nodes that gained a reference; orphan
+ * candidates come from deleted nodes and from `node` and `node_array`
+ * values a modified node replaced, minus what its new version still
+ * references. A splice, or a set of a string, number or text, costs
+ * nothing beyond the node itself, so this stays cheap on the
+ * per-keystroke path. A structural change walks the subgraph reachable
+ * from the changed nodes and scans the document once when it dropped a
+ * reference. Transactions are not checked for cycles.
  *
  * @param previous - The document the ops were applied to
  * @param doc - The document after the ops
@@ -1080,24 +1085,43 @@ export function validate_ops_result(
 ): void {
 	validate_affected_nodes(schema, doc, affected);
 
-	const touched = [...affected.created_node_ids, ...affected.modified_node_ids];
-	const cycle = find_reference_cycle(schema, doc.nodes, touched);
+	// A new cycle needs a new reference, whose source is a created node or a
+	// modified node whose references changed. Nodes the modified ones held
+	// structurally before and no longer hold are orphan candidates.
+	const cycle_starts: NodeId[] = [...affected.created_node_ids];
+	const candidates = new Set<NodeId>();
+	const add_candidate = (ref_id: NodeId) => {
+		if (ref_id !== doc.document_id && doc.nodes[ref_id]) candidates.add(ref_id);
+	};
+	for (const id of affected.modified_node_ids) {
+		const before = previous.nodes[id];
+		const after = doc.nodes[id];
+		if (!after) continue;
+		if (!before) {
+			cycle_starts.push(id);
+			continue;
+		}
+		const { added, dropped } = get_reference_changes(schema, before, after);
+		if (added) cycle_starts.push(id);
+		if (dropped.length === 0) continue;
+		// A reference the new version of the node still holds keeps the node
+		const kept = new Set<NodeId>();
+		for_each_reference(schema, after, (ref_id) => kept.add(ref_id));
+		for (const ref_id of dropped) if (!kept.has(ref_id)) add_candidate(ref_id);
+	}
+	for (const id of affected.deleted_node_ids) {
+		const node = previous.nodes[id];
+		if (node) for_each_structural_reference(schema, node, add_candidate);
+	}
+
+	const cycle = find_reference_cycle(schema, doc.nodes, cycle_starts);
 	if (cycle) {
 		throw new Error(
 			`Operations create a reference cycle: ${cycle.join(' -> ')}. A node must not contain itself, directly or through its descendants.`
 		);
 	}
 
-	// Nodes the touched nodes held structurally before the ops and that
-	// still exist. Any remaining reference, attachments included, keeps one.
-	const candidates = new Set<NodeId>();
-	for (const id of [...affected.modified_node_ids, ...affected.deleted_node_ids]) {
-		const node = previous.nodes[id];
-		if (!node) continue;
-		for_each_structural_reference(schema, node, (ref_id) => {
-			if (ref_id !== doc.document_id && doc.nodes[ref_id]) candidates.add(ref_id);
-		});
-	}
+	// Any remaining reference, attachments included, keeps a candidate
 	if (candidates.size === 0) return;
 	for (const node of Object.values(doc.nodes)) {
 		for_each_reference(schema, node, (ref_id) => {
@@ -1108,6 +1132,55 @@ export function validate_ops_result(
 	throw new Error(
 		`Operations leave node${candidates.size > 1 ? 's' : ''} ${[...candidates].join(', ')} unreferenced. Delete a node in the same ops when its last reference goes away.`
 	);
+}
+
+/**
+ * How the references of a node changed between two versions of it:
+ * whether `after` references a node `before` did not (only then can a new
+ * cycle run through it), and the ids `before` held structurally in the
+ * properties that changed (orphan candidates). Only properties whose value
+ * is a new object are compared, so a splice or a set of a scalar costs
+ * nothing beyond the text's attachments.
+ */
+function get_reference_changes(
+	schema: DocumentSchema,
+	before: DocumentNode,
+	after: DocumentNode
+): { added: boolean; dropped: NodeId[] } {
+	const dropped: NodeId[] = [];
+	if (before.type !== after.type) {
+		for_each_structural_reference(schema, before, (ref_id) => dropped.push(ref_id));
+		return { added: true, dropped };
+	}
+	const properties = schema[after.type]?.properties;
+	let added = false;
+	for (const name in properties) {
+		const type = properties[name].type;
+		if (type !== 'node' && type !== 'node_array' && type !== 'text') continue;
+		const old_value = before[name];
+		const new_value = after[name];
+		if (old_value === new_value) continue;
+		const old_refs = new Set(get_property_references(type, old_value));
+		const new_refs = get_property_references(type, new_value);
+		if (!added && new_refs.some((ref_id) => !old_refs.has(ref_id))) added = true;
+		if (type === 'node' && typeof old_value === 'string') dropped.push(old_value);
+		else if (type === 'node_array') dropped.push(...(old_value?.nodes ?? []));
+	}
+	return { added, dropped };
+}
+
+/** The references of one property value, in `for_each_reference` order. */
+function get_property_references(
+	type: string,
+	// eslint-disable-next-line @typescript-eslint/no-explicit-any
+	value: any
+): NodeId[] {
+	if (value == null) return [];
+	if (type === 'node') return typeof value === 'string' ? [value] : [];
+	const ids: NodeId[] = type === 'node_array' ? [...(value.nodes ?? [])] : [];
+	for (const range of value.marks ?? []) ids.push(range.node_id);
+	for (const range of value.annotations ?? []) ids.push(range.node_id);
+	return ids;
 }
 
 /**
