@@ -128,8 +128,13 @@ export default function NodeGap({
 		? `--${serialize_path([...array_path, 0])}`
 		: `--${serialize_path([...array_path, prev_idx])}`;
 	const next = `--${serialize_path([...array_path, offset])}`;
-	const container = `--${serialize_path(array_path)}`;
-	const gap_style = { '--_ref': pa, '--_next': next, '--_array': container } as CSSProperties;
+	const array_str = serialize_path(array_path);
+	const gap_style = {
+		'--_ref': pa,
+		'--_next': next,
+		'--_array': `--${array_str}`,
+		'--_flow': `--flow-${array_str}`
+	} as CSSProperties;
 	// The last gap also needs the node before the last one, which it must not cover
 	if (is_last && count >= 2) {
 		(gap_style as Record<string, string>)['--_bl'] = `--${serialize_path([

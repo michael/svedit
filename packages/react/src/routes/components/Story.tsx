@@ -35,10 +35,12 @@ export default function Story({ path }: NodeComponentProps) {
 						path={[...path, 'description']}
 						placeholder="It should be supported by a short sentence or two to clarify the offer or value, especially if the headline is bold or emotional."
 					/>
-					<NodeArrayProperty
-						className={`buttons${!has_buttons ? ' empty' : ''}`}
-						path={[...path, 'buttons']}
-					/>
+					<div className={`buttons-wrap${!has_buttons ? ' empty' : ''}`}>
+						<NodeArrayProperty
+							className={`buttons${!has_buttons ? ' empty' : ''}`}
+							path={[...path, 'buttons']}
+						/>
+					</div>
 				</div>
 			</div>
 		</Node>

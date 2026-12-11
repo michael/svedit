@@ -196,6 +196,25 @@
 	{...rest}
 	{@attach svedit.visibility_registry.track_array(items)}
 >
+	{#if svedit.editable && anchored}
+		<!--
+			The array's flow box, which the row gaps and markers read their flow
+			direction and reference gap from (see the styles below). The first
+			child, so it is laid out before every box that anchors to it. Never
+			empty: Chrome treats an empty non-editable element as a caret stop.
+		-->
+		<div
+			class="svedit-array-flow"
+			class:pair={count >= 2}
+			aria-hidden="true"
+			contenteditable="false"
+			style="anchor-name: --flow-{path_str}; --_self: --{path_str}; --_f: --{count
+				? `${path_str}${PATH_SEPARATOR}0`
+				: path_str};{count >= 2 ? ` --_s: --${path_str}${PATH_SEPARATOR}1;` : ''}"
+		>
+			<span></span>
+		</div>
+	{/if}
 	{#if count === 0 && svedit.editable}
 		{@const placeholder_path = `${path_str}${PATH_SEPARATOR}0`}
 		<div
@@ -236,12 +255,92 @@
 </svelte:element>
 
 <style>
+	/*
+	 * A node array is not positioned: the gap chrome inside it (gaps,
+	 * markers, the flow box) is absolutely positioned against an ancestor
+	 * and anchored to the array and its nodes, and an element can only
+	 * anchor to descendants of its containing block. Zero specificity, so
+	 * it only states the default. A consumer who positions an array
+	 * (position: relative) makes it the chrome's containing block: gaps
+	 * between nodes keep their place, but the gaps and markers before the
+	 * first and after the last node can no longer reach outside the array
+	 * and lie over those nodes instead. To give an array a positioned box,
+	 * e.g. for an absolutely positioned empty placeholder, position a
+	 * wrapper around it (the demo's Story does this for its buttons).
+	 */
+	:where([data-type='node_array']) {
+		position: static;
+	}
+
+	/*
+	 * The array's flow, measured once (read by row flow only).
+	 *
+	 * A hidden box the gaps and markers of a row array read from. Its left
+	 * edge sits one pixel along the flow from the array's centre, so
+	 * `sign(anchor(flow left) - anchor(array center))` is the flow's sign:
+	 * +1 when the array advances to the right, -1 to the left
+	 * (`flex-direction: row-reverse`, or `direction: rtl`). Its width is the
+	 * reference gap, the whitespace between the first two nodes, which a
+	 * marker at a wrap or after the last node is narrowed to.
+	 *
+	 * The sign comes from the first two nodes when they share a row (they
+	 * do not overlap along it, with half a pixel of tolerance; the second
+	 * lies further along) and from the writing direction otherwise: the
+	 * first node's self-end minus its self-start, read in this box's
+	 * direction, which is the array's (the array's own box when it is
+	 * empty). Both are odd under reflection, so in `right`, where every
+	 * anchor() is measured from the other edge, the sign flips and the two
+	 * insets agree. The reference gap takes each node's nearer and further
+	 * edge (min and max of left and right), which also swap there.
+	 *
+	 * Why a box and not a custom property on the array: a custom property
+	 * holding anchor() is not evaluated where it is declared but
+	 * substituted, as text, into every declaration that reads it, and read
+	 * in a dozen places per gap it multiplied every inset into tens of
+	 * thousands of characters. Measured here, the sign is one anchor()
+	 * away. Positioned before the gaps, in the same containing block, so it
+	 * is laid out before them. The array's own anchors fall back to the
+	 * containing block, which is the array itself when it is positioned.
+	 */
+	.svedit-array-flow {
+		position: absolute;
+		visibility: hidden;
+		pointer-events: none;
+		margin: 0;
+		padding: 0;
+		border: 0;
+		min-width: 0;
+		top: 0;
+		height: 0;
+		overflow: hidden;
+		--_wd: sign(anchor(var(--_f) self-end, 1px) - anchor(var(--_f) self-start, 0px));
+		--_d: var(--_wd);
+		--_rg: 0px;
+		left: calc(anchor(var(--_self) center, 50%) + var(--_d) * 1px);
+		right: calc(anchor(var(--_self) center, 50%) + var(--_d) * 1px - var(--_rg));
+	}
+	.svedit-array-flow.pair {
+		--_fl: anchor(var(--_f) left, 0px);
+		--_fr: anchor(var(--_f) right, 0px);
+		--_sl: anchor(var(--_s) left, 0px);
+		--_sr: anchor(var(--_s) right, 0px);
+		--_room: max(
+			min(var(--_sl), var(--_sr)) - max(var(--_fl), var(--_fr)),
+			min(var(--_fl), var(--_fr)) - max(var(--_sl), var(--_sr))
+		);
+		--_d: sign(
+			max(0, sign(var(--_room) + 0.5px)) * (var(--_sl) + var(--_sr) - var(--_fl) - var(--_fr)) +
+				var(--_wd) * 1px
+		);
+		--_rg: max(0px, var(--_room));
+	}
+
 	/* position: relative makes this the containing block for the gap's
-   .svedit-selectable, which fills it via inset:0. You may override to
-   position: absolute (e.g. so an empty array doesn't occupy flow space)
-   — still a containing block; then also set position: relative on the
-   parent node-array container so this placeholder's inset:0 resolves
-   against it. */
+	   .svedit-selectable, which fills it via inset:0. You may override to
+	   position: absolute, e.g. so an empty array doesn't occupy flow
+	   space; it is still a containing block. Then also position a wrapper
+	   around the node array (not the array itself, see above), so this
+	   placeholder's inset:0 resolves against it. */
 	:where(.empty-node-placeholder) {
 		position: relative;
 		inset: 0;

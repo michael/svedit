@@ -126,7 +126,7 @@
 		data-gap-array-path={node_array.path_str}
 		data-gap-offset={offset}
 		style={has_box
-			? `--_ref:--${owner_anchor};--_next:--${node_array.path_str}${PATH_SEPARATOR}${offset};--_array:--${node_array.path_str}${before_last}`
+			? `--_ref:--${owner_anchor};--_next:--${node_array.path_str}${PATH_SEPARATOR}${offset};--_array:--${node_array.path_str};--_flow:--flow-${node_array.path_str}${before_last}`
 			: undefined}
 	>
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -221,13 +221,14 @@
 	 *             an edge's own node, or the empty array's placeholder
 	 *   --_next   the next node (mid gaps)
 	 *   --_array  the node array
+	 *   --_flow   the array's flow box (.svedit-array-flow in
+	 *             NodeArrayProperty): the row flow's sign and reference gap
 	 *
-	 * Insets that are the same for both are declared here too; the row
-	 * flow's main-axis insets and the minimum sizes, which differ, stay
-	 * with each component. The one quantity that differs is --_reach, how far an edge
-	 * reaches past its node: --_eg for a gap's hit area, --_gm for a marker.
-	 * Zero specificity, so each component's own rules (and a consumer's)
-	 * win.
+	 * The insets are declared here too. What differs stays with each
+	 * component: the minimum sizes, where a wrap or a trailing edge ends
+	 * (--_near and --_far), and --_reach, how far an edge reaches past its
+	 * node: --_eg for a gap's hit area, --_gm for a marker. Zero
+	 * specificity, so each component's own rules (and a consumer's) win.
 	 *
 	 * Fallback 9999999px: when --_ref is orphan (node briefly missing
 	 * during edits), anchor() without a fallback invalidates the custom
@@ -259,12 +260,50 @@
 	 * --node-caret-boundary-y override per-axis, falling back to
 	 * --node-caret-boundary when unset.
 	 *
+	 * A node array is normally not positioned, so this containing block is
+	 * an ancestor's. A consumer who positions the array (position:
+	 * relative) makes it the containing block: mid gaps keep their place,
+	 * but edge gaps can then no longer reach outside the array and lie over
+	 * its first and last node instead (see NodeArrayProperty).
+	 *
 	 * Row/column flow uses var(--row, 1) with the * 9999999 multiplier
 	 * trick:
 	 *   --_R = var(--row, 1)           → 1 in row, 0 in column
 	 *   --_C = calc(1 - var(--row, 1)) → 1 in column, 0 in row
 	 * Inside min(), + var(--_R) * 9999999px disables a column branch in
 	 * row flow, + var(--_C) * 9999999px a row branch in column flow.
+	 *
+	 * ROW FLOW HAS A SIGN, AND EVERY ROW POSITION IS A FLOW COORDINATE.
+	 *
+	 * A row can run either way: `direction: rtl` and `flex-direction:
+	 * row-reverse` run it right to left, and `wrap-reverse` stacks its
+	 * lines bottom up. Nothing here assumes left to right. --_d is the sign
+	 * of the flow, +1 when the array advances to the right and -1 to the
+	 * left. It is measured once per array by the array's flow box, whose
+	 * left edge sits one pixel along the flow from the array's centre, so
+	 * a gap reads it with a single anchor().
+	 *
+	 * Every row position is a flow coordinate: --_d times the x of an
+	 * edge. Further along the flow is larger, so min() and max() clamp with
+	 * no direction switch, and each quantity is written once. Only the
+	 * inset turns back: a box [S, S + L] along the flow has its left edge
+	 * at d * S when the flow runs right and at d * (S + L) when it runs
+	 * left, which is min(d * S, d * (S + L)); --_e is that inset. It serves
+	 * `left` and `right` alike: in `right`, anchor() measures from the
+	 * containing block's right edge, which flips --_d and shifts every flow
+	 * coordinate by the same amount, so every difference, min and max is
+	 * unchanged.
+	 *
+	 * The size of these expressions is their cost: a custom property is
+	 * substituted, as text, into every declaration that reads it, and the
+	 * browser walks the result on every layout pass. Check an inset with
+	 * scripts/css_expand.mjs after changing them; a few thousand
+	 * characters is the bar.
+	 *
+	 *   --_d       the flow sign
+	 *   --_cb-end  the containing block's edge the flow ends at
+	 *   --_b-*     the boundary a consumer names, the containing block by
+	 *              default (start and end are flow coordinates)
 	 */
 	:global(:where(.node-gap.positioned, .gap-marker)) {
 		--_eg: var(--node-caret-edge-gap, 24px);
@@ -273,47 +312,92 @@
 		--_C: calc(1 - var(--row, 1));
 		--_s-t: anchor(var(--_ref) top, 9999999px);
 		--_s-b: anchor(var(--_ref) bottom, 9999999px);
-		--_s-l: anchor(var(--_ref) left, 9999999px);
-		--_s-r: anchor(var(--_ref) right, 9999999px);
 		--_x-t: anchor(var(--node-caret-extent, var(--_ref)) top, 9999999px);
 		--_x-b: anchor(var(--node-caret-extent, var(--_ref)) bottom, 9999999px);
 		--_x-l: anchor(var(--node-caret-extent, var(--_ref)) left, 9999999px);
 		--_x-r: anchor(var(--node-caret-extent, var(--_ref)) right, 9999999px);
+		--_d: sign(anchor(var(--_flow) left, 0px) - anchor(var(--_array) center, 50%));
+		--_cb-end: calc(50% + var(--_d) * 50%);
+		--_bc: anchor(
+			var(--node-caret-boundary-x, var(--node-caret-boundary, --_no-boundary)) center,
+			50%
+		);
+		--_bw: anchor-size(
+			var(--node-caret-boundary-x, var(--node-caret-boundary, --_no-boundary)) width,
+			100%
+		);
+		--_b-start: calc(var(--_d) * var(--_bc) - var(--_bw) / 2);
+		--_b-end: calc(var(--_d) * var(--_bc) + var(--_bw) / 2);
 	}
+
+	/*
+	 * Between two siblings. Column flow centres on the whitespace, at least
+	 * --_gm high (--_mid). Row flow: the next node is on the same row when
+	 * its centre lies further along the flow than the previous node's by
+	 * more than half the difference of their widths; this tells start-,
+	 * centre- and end-aligned wrapping rows apart, and a row of overlapping
+	 * nodes still reads as one row. A node that starts and ends inside the
+	 * previous one reads as a wrap. On one row the box is centred on the
+	 * whitespace (--_e1), at least --_gm along the flow; at a wrap it runs
+	 * from the previous node's end to where each component puts it (--_e2).
+	 */
 	:global(:where(.node-gap.positioned.gap-after:not(.last), .gap-marker.gap-mid)) {
 		--_n-t: anchor(var(--_next) top);
-		--_n-l: anchor(var(--_next) left);
-		--_c-r: anchor(var(--_array) right);
 		--_mid: calc((var(--_s-b) + var(--_n-t)) / 2 - var(--_gm) / 2);
+		--_pc: anchor(var(--_ref) center, 9999999px);
+		--_nc: anchor(var(--_next) center, 9999999px);
+		--_pw: anchor-size(var(--_ref) width, 0px);
+		--_nw: anchor-size(var(--_next) width, 0px);
+		--_along: calc(var(--_d) * (var(--_nc) - var(--_pc)));
+		--_same: max(0, sign(var(--_along) - abs(var(--_nw) - var(--_pw)) / 2 - 0.25px));
+		--_pe: max(
+			var(--_d) * anchor(var(--_ref) left, 9999999px),
+			var(--_d) * anchor(var(--_ref) right, 9999999px)
+		);
+		--_ns: min(
+			var(--_d) * anchor(var(--_next) left, 9999999px),
+			var(--_d) * anchor(var(--_next) right, 9999999px)
+		);
+		--_e1: calc(
+			var(--_d) * (var(--_pe) + var(--_ns)) / 2 - max(var(--_gm), var(--_ns) - var(--_pe)) / 2
+		);
+		--_e2: min(var(--_d) * var(--_near), var(--_d) * var(--_far));
+		--_e: calc(var(--_same) * var(--_e1) + (1 - var(--_same)) * var(--_e2));
 	}
+	/* Before the first node: from where the boundary allows, up to --_reach
+	   before the node's start along the flow, and at least --_reach long by
+	   reaching over the node when clamped. */
 	:global(:where(.node-gap.positioned.gap-before:not(.empty), .gap-marker.gap-edge.first)) {
 		--_b-t: anchor(
 			var(--node-caret-boundary-y, var(--node-caret-boundary, --_no-boundary)) top,
 			0px
 		);
-		--_b-l: anchor(
-			var(--node-caret-boundary-x, var(--node-caret-boundary, --_no-boundary)) left,
-			0px
+		--_as: min(
+			var(--_d) * anchor(var(--_ref) left, 9999999px),
+			var(--_d) * anchor(var(--_ref) right, 9999999px)
 		);
+		--_o2: max(var(--_as) - var(--_reach), var(--_b-start));
+		--_e: min(var(--_d) * var(--_o2), var(--_d) * max(var(--_as), var(--_o2) + var(--_reach)));
 	}
+	/* After the last node: from the node's end along the flow (--_ae) to
+	   where each component ends it. A node that has overflowed the
+	   containing block (a scrolled row) takes its box with it: --_ovz is 1
+	   then, and lifts the boundary clamp. */
 	:global(:where(.node-gap.positioned.gap-after.last, .gap-marker.gap-edge.last)) {
-		--_c-r: anchor(var(--_array) right);
 		--_b-b: anchor(
 			var(--node-caret-boundary-y, var(--node-caret-boundary, --_no-boundary)) bottom,
-			0px
-		);
-		--_b-r: anchor(
-			var(--node-caret-boundary-x, var(--node-caret-boundary, --_no-boundary)) right,
 			0px
 		);
 		--_b-bt: anchor(
 			var(--node-caret-boundary-y, var(--node-caret-boundary, --_no-boundary)) bottom,
 			9999999px
 		);
-		--_b-rl: anchor(
-			var(--node-caret-boundary-x, var(--node-caret-boundary, --_no-boundary)) right,
-			9999999px
+		--_ae: max(
+			var(--_d) * anchor(var(--_ref) left, 9999999px),
+			var(--_d) * anchor(var(--_ref) right, 9999999px)
 		);
+		--_ovz: max(0, sign(var(--_ae) - var(--_cb-end) + 0.5px));
+		--_e: min(var(--_d) * var(--_near), var(--_d) * var(--_far));
 	}
 
 	/* Between two siblings: column centers vertically (at least --_gm
@@ -333,7 +417,7 @@
 		);
 	}
 
-	/* Before first node: col extends up, row extends left */
+	/* Before first node: col extends up, row spans the cross axis */
 	:global(
 		:where(
 			.node-gap.positioned.gap-before:not(.empty) .svedit-selectable,
@@ -347,14 +431,6 @@
 		bottom: min(
 			calc(var(--_s-t) + var(--_R) * 9999999px),
 			calc(var(--_x-b) + var(--_C) * 9999999px)
-		);
-		left: min(
-			calc(var(--_x-l) + var(--_R) * 9999999px),
-			calc(max(var(--_b-l), calc(var(--_s-l) - var(--_reach))) + var(--_C) * 9999999px)
-		);
-		right: min(
-			calc(var(--_x-r) + var(--_R) * 9999999px),
-			calc(var(--_s-l) + var(--_C) * 9999999px)
 		);
 	}
 
@@ -375,6 +451,20 @@
 		);
 	}
 
+	/* Along the flow axis: column spans the cross axis, row takes the flow
+	   inset --_e. */
+	:global(
+		:where(
+			.node-gap.positioned.gap-after .svedit-selectable,
+			.node-gap.positioned.gap-before:not(.empty) .svedit-selectable,
+			.gap-marker.gap-mid,
+			.gap-marker.gap-edge
+		)
+	) {
+		left: min(calc(var(--_x-l) + var(--_R) * 9999999px), calc(var(--_e) + var(--_C) * 9999999px));
+		right: min(calc(var(--_x-r) + var(--_R) * 9999999px), calc(var(--_e) + var(--_C) * 9999999px));
+	}
+
 	/* ------------------------------------------------------------------ */
 	/* Positioned: the gap's own                                           */
 	/* ------------------------------------------------------------------ */
@@ -383,12 +473,19 @@
 	 * Anchor references resolved from CSS variable names passed via
 	 * inline style (see the shared geometry above). Keeps JS minimal and
 	 * anchor() in CSS.
+	 *
+	 * --_c-end is where the array ends along the flow; a row gap at a wrap
+	 * or after the last node runs on to it plus --_eg. Its fallbacks are
+	 * the containing block's edges, which is the array when it is
+	 * positioned; the max() makes them right in `right` too, where the
+	 * two edges trade places.
 	 */
 	:global(.node-gap.positioned) {
 		--_reach: var(--_eg);
-	}
-	:global(.node-gap.positioned.gap-after.last) {
-		--_bl-l: anchor(var(--_bl, --_no-before-last) left, 9999999px);
+		--_c-end: max(
+			var(--_d) * anchor(var(--_array) left, 0%),
+			var(--_d) * anchor(var(--_array) right, 100%)
+		);
 	}
 
 	:global(.node-gap.positioned .svedit-selectable) {
@@ -407,84 +504,46 @@
 		z-index: 0;
 	}
 
-	/* Between two siblings: row centers horizontally. The last branch of
-	   left is a safety clamp for wrap: it pins the gap inside the CB when
-	   current/next wrap across rows. Disabled in nowrap/horizontal-scroll
-	   where next is side-by-side on the same row (n-l > s-r) — there the
-	   other branches position correctly and this clamp would wrongly force
-	   the gap to CB right minus eg. */
+	/* Between two siblings, at a row wrap: from the previous node's end to
+	   the array's end plus --_eg, no further than the containing block,
+	   and at least --_eg long, reaching back over the previous node where
+	   it is flush with the end. */
+	:global(.node-gap.positioned.gap-after:not(.last)) {
+		--_far: min(max(var(--_c-end), var(--_pe)) + var(--_eg), var(--_cb-end));
+		--_near: min(var(--_pe), var(--_far) - var(--_eg));
+	}
 	:global(.node-gap.positioned.gap-after:not(.last) .svedit-selectable) {
-		left: min(
-			calc(var(--_x-l) + var(--_R) * 9999999px),
-			calc(var(--_s-r) + var(--_C) * 9999999px),
-			calc(
-				(var(--_s-r) + var(--_n-l)) / 2 - var(--_gm) / 2 + max(0px, var(--_s-r) - var(--_n-l)) *
-					999 + var(--_C) * 9999999px
-			),
-			calc(
-				100% - var(--_eg) + max(0px, var(--_n-l) - var(--_s-r) + 0.5px) * 9999 + var(--_C) *
-					9999999px
-			)
-		);
-		right: min(
-			calc(var(--_x-r) + var(--_R) * 9999999px),
-			calc(
-				max(
-						0px,
-						min(
-							var(--_n-l),
-							calc((var(--_s-r) + var(--_n-l)) / 2 - var(--_gm) / 2),
-							max(
-								min(calc(var(--_c-r) - var(--_eg)), calc(var(--_s-r) - var(--_eg))),
-								calc(var(--_s-r) - (var(--_n-l) - var(--_s-r)) * 999)
-							)
-						)
-					) +
-					var(--_C) * 9999999px
-			)
-		);
 		min-height: calc(var(--_gm) * var(--_C));
 		min-width: calc(var(--_gm) * var(--_R));
 		/* min-height: max(calc(var(--_gm) * var(--_C)), calc(anchor-size(var(--_ref) height, 100%) * var(--_R)));
 		min-width: max(calc(var(--_gm) * var(--_R)), calc(anchor-size(var(--_ref) width, 100%) * var(--_C))); */
 	}
 
-	/* After last node: row extends right.
+	/* After last node, row: from the node's end to the array's end plus
+	   --_eg, no further than the boundary (unless the node has overflowed
+	   the containing block, where the gap follows it), and at least --_eg
+	   long by reaching back over the node.
 
-	   left's third branch (100% - --_eg + max(0, --_s-r - 100% + 0.5px) * 9999)
-	   is the wrap-layout safety clamp: in column or row+wrap layouts
-	   where the last node sits WITHIN the CB (--_s-r < 100%), it pins
-	   the gap inside the CB so it doesn't extend past the right edge.
-	   The * 9999 multiplier disables this branch in nowrap horizontal-
-	   scroll (where --_s-r > 100% — the trailing node has overflowed
-	   the CB and the gap is expected to follow it).
-
-	   right fills the whitespace up to --_eg past the container's right
-	   edge, or --_eg past the last node's in overflow, where the gap
-	   follows the node out past the container. When the node before the
-	   last one starts right of the last node, the gap stops at its left
-	   edge instead: in layouts where nodes overlap vertically across
+	   When the node before the last one starts further along the flow
+	   than the last node ends (--_bl-s), the gap stops at that node's
+	   start instead: in layouts where nodes overlap vertically across
 	   columns (e.g. a staggered two-column grid), that node can sit in
 	   the whitespace, and the gap would cover it (MUST RULE 2). The
-	   * 9999 multiplier disables that clamp when the node starts left of
-	   the last node's right edge, as it does in a single row. */
+	   * 9999 multiplier disables that clamp when the node starts before
+	   the last node's end, as it does in a single row. */
+	:global(.node-gap.positioned.gap-after.last) {
+		--_bl-s: min(
+			var(--_d) * anchor(var(--_bl, --_no-before-last) left, 9999999px),
+			var(--_d) * anchor(var(--_bl, --_no-before-last) right, 9999999px)
+		);
+		--_far: min(
+			max(var(--_c-end), var(--_ae)) + var(--_eg),
+			var(--_b-end) + var(--_ovz) * 9999999px,
+			var(--_bl-s) + max(0px, var(--_ae) - var(--_bl-s) + 0.5px) * 9999
+		);
+		--_near: min(var(--_ae), var(--_far) - var(--_eg));
+	}
 	:global(.node-gap.positioned.gap-after.last .svedit-selectable) {
-		left: min(
-			calc(var(--_x-l) + var(--_R) * 9999999px),
-			calc(min(var(--_s-r), calc(var(--_b-rl) - var(--_eg))) + var(--_C) * 9999999px),
-			calc(100% - var(--_eg) + max(0px, var(--_s-r) - 100% + 0.5px) * 9999 + var(--_C) * 9999999px)
-		);
-		right: min(
-			calc(var(--_x-r) + var(--_R) * 9999999px),
-			calc(
-				max(
-						var(--_b-r),
-						min(calc(var(--_c-r) - var(--_eg)), calc(var(--_s-r) - var(--_eg))),
-						calc(var(--_bl-l) - max(0px, var(--_bl-l) - var(--_s-r) + 0.5px) * 9999)
-					) +
-					var(--_C) * 9999999px
-			)
-		);
 		min-height: calc(var(--_eg) * var(--_C));
 		min-width: calc(var(--_eg) * var(--_R));
 	}

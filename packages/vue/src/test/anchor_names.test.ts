@@ -175,7 +175,7 @@ describe('Anchor names', () => {
 			const offset = marker.dataset.gapOffset;
 			expect(marker.getBoundingClientRect().width, `marker ${offset}`).toBeGreaterThan(100);
 			const style = marker.getAttribute('style') ?? '';
-			const refs = Array.from(style.matchAll(/--_[afnps]:\s*--page_1__body__(\d+)(?=;)/g));
+			const refs = Array.from(style.matchAll(/--_(?:ref|next|f|s):\s*--page_1__body__(\d+)(?=;)/g));
 			expect(refs.length, `marker ${offset} references`).toBeGreaterThan(0);
 			for (const [, index] of refs) {
 				expect(has_anchor(node_el(container, Number(index))), `marker ${offset} -> ${index}`).toBe(
@@ -184,7 +184,18 @@ describe('Anchor names', () => {
 			}
 		}
 
-		// A mid gap, and the last edge gap (which reads the pair --_f/--_s)
+		// The array's flow box reads the first two nodes, which stay named
+		const flow = container.querySelector('[data-path="page_1__body"] > .svedit-array-flow');
+		const flow_refs = Array.from(
+			(flow?.getAttribute('style') ?? '').matchAll(/--_[fs]:\s*--page_1__body__(\d+)(?=;|$)/g)
+		);
+		expect(flow_refs.length, 'flow box references').toBe(2);
+		for (const [, index] of flow_refs) {
+			expect(has_anchor(node_el(container, Number(index))), `flow box -> ${index}`).toBe(true);
+		}
+
+		// A mid gap, and the last edge gap (narrowed to the reference gap the
+		// flow box measures from the pair)
 		for (const offset of [COUNT - 1, COUNT]) {
 			session.selection = {
 				type: 'node',

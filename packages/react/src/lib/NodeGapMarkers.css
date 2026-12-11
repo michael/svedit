@@ -65,21 +65,21 @@
  *
  * A marker shares its geometry with its gap: the anchor names, the
  * derived quantities (--_eg, --_gm, --_R, --_C, --_s-*, --_x-*, --_n-*,
- * --_c-r, --_b-*), the column-flow insets and the cross-axis extent
- * (--node-caret-extent) are declared once for both, in NodeGap's
- * styles. Here only what differs: --_reach, how far an edge marker
- * reaches past its node, the minimum size of edge markers, and the
- * row-flow main-axis insets, which narrow a marker to the gap between
- * the array's first two items.
+ * --_b-*, the row flow's --_d and flow coordinates), the insets and the
+ * cross-axis extent (--node-caret-extent) are declared once for both, in
+ * NodeGap's styles. Here only what differs: --_reach, how far an edge
+ * marker reaches past its node, the minimum size of edge markers, and
+ * where a row marker sits at a wrap and after the last node, narrowed
+ * to the array's reference gap: the whitespace between its first two
+ * nodes, measured once by the array's flow box (--_rg).
  *
  * Anchor CSS custom properties (set via inline style on each element):
  *   --_ct     node gap (.svedit-selectable anchor-name, unused by markers)
  *   --_ref    adjacent node (edge gaps), previous node (mid gaps) or
  *             placeholder (empty arrays)
  *   --_next   next node (mid gaps, row same-line vs wrap detection)
- *   --_f      reference item 0 (row gap narrowing)
- *   --_s      reference item 1 (row gap narrowing)
- *   --_array  node-array container (edge row.last cap)
+ *   --_array  node-array container
+ *   --_flow   the array's flow box (row flow sign and reference gap)
  *
  * position-anchor ties the marker's containing-block/scroll behavior to
  * a specific anchor element, so the marker tracks its anchor's scroll
@@ -89,6 +89,14 @@
  */
 .gap-marker {
 	--_reach: var(--_gm);
+	/* Row flow: the reference gap, a marker at least --_gm wide on it
+	   (--_rw), and how far a marker narrower than --_gm reaches back
+	   over the node before it, so it is centred on the reference gap
+	   (--_hg). Not in a zero-gap grid (under half a pixel), where the
+	   marker starts at the node's end. */
+	--_rg: anchor-size(var(--_flow) width, 0px);
+	--_rw: max(var(--_rg), var(--_gm));
+	--_hg: calc(min(0px, var(--_rg) - var(--_gm)) / 2 * max(0, sign(var(--_rg) - 0.5px)));
 	position: absolute;
 	position-anchor: var(--_ref);
 	/* anchors-visible for browsers that don't know the newer name yet */
@@ -110,116 +118,50 @@
 /* Empty array                                                           */
 /* --------------------------------------------------------------------- */
 
+/* Column: the whole placeholder. Row: from where the flow starts
+   (--_es), an edge gap along it, or the whole placeholder if that is
+   less. --_ee is that box's inset, in `left` and `right` alike (see the
+   flow coordinates in NodeGap). */
 .gap-marker.gap-empty {
 	--node-caret-row-inline-position: calc(var(--_R) * 0px + var(--_C) * 50%);
+	--_es: min(var(--_d) * anchor(var(--_ref) left), var(--_d) * anchor(var(--_ref) right));
+	--_ee: min(
+		var(--_d) * var(--_es),
+		var(--_d) * (var(--_es) + min(anchor-size(var(--_ref) width), var(--_eg)))
+	);
 	top: anchor(var(--_ref) top);
-	left: anchor(var(--_ref) left);
 	bottom: anchor(var(--_ref) bottom);
+	left: min(
+		calc(anchor(var(--_ref) left) + var(--_R) * 9999999px),
+		calc(var(--_ee) + var(--_C) * 9999999px)
+	);
 	right: max(
 		calc(anchor(var(--_ref) right) + var(--_R) * -9999999px),
-		calc(anchor(var(--_ref) right) + var(--_C) * -9999999px),
-		calc(anchor(var(--_ref) left) - var(--_eg) + var(--_C) * -9999999px)
+		calc(var(--_ee) + var(--_C) * -9999999px)
 	);
 }
 
 /* --------------------------------------------------------------------- */
-/* Mid gap (between two nodes) — anchors directly to --_ref and --_next. */
-/* Column: spans from prev bottom to next top, with a centering branch  */
-/* that guarantees at least --_gm height when the gap is too small      */
-/* (shared with the gap, see NodeGap). Row: spans prev node. Row        */
-/* left/right use complex narrowing logic; row branches all get         */
-/* + var(--_C) * 9999999px so they're ignored in column layout.         */
+/* Mid gap (between two nodes). Its box is shared with the gap (see      */
+/* NodeGap): column flow spans from prev bottom to next top (at least   */
+/* --_gm), row flow is centred on the whitespace when both nodes share  */
+/* a row. Here only where a row marker sits at a wrap.                  */
 /* --------------------------------------------------------------------- */
 
+/* A wrap: the marker sits after prev at the end of its row, centred
+   half a reference gap past prev's end and a reference gap wide (at
+   least --_gm), so it reads as the gap the next node would have left;
+   pulled back to end inside the boundary, which is the containing
+   block unless a consumer names one. */
 .gap-marker.gap-mid {
-	/* The fourth branch of left is wrap narrowing: it centers the marker in
-	   a gap-width region at prev_right. The + 0.5px disables this branch for
-	   zero-gap grids (items touching) where gap/2 - max(gap,--_gm)/2 would
-	   incorrectly shift left by 8px. */
-	/* The fifth branch of left is a safety clamp for wrap: it pins the
-	   marker inside the CB when prev/next wrap across rows (so the marker
-	   ends at the right edge of row 1). Disabled in nowrap/horizontal-scroll
-	   where p and n are side-by-side on the same row — there the other
-	   branches position correctly and this clamp would wrongly force the
-	   marker to the CB right. */
-	left: min(
-		calc(var(--_x-l) + var(--_R) * 9999999px),
-		calc(var(--_s-r) + var(--_C) * 9999999px),
-		calc(
-			(var(--_s-r) + var(--_n-l)) / 2 - var(--_gm) / 2 + max(0px, var(--_s-r) - var(--_n-l)) *
-				9999 + var(--_C) * 9999999px
-		),
-		calc(
-			var(--_s-r) + (max(0px, anchor(var(--_s) left) - anchor(var(--_f) right))) / 2 -
-				max(max(0px, anchor(var(--_s) left) - anchor(var(--_f) right)), var(--_gm)) / 2 +
-				max(0px, var(--_n-l) - var(--_s-r)) * 9999 +
-				max(0px, anchor(var(--_f) right) - anchor(var(--_s) left) + 0.5px) * 9999 + var(--_C) *
-				9999999px
-		),
-		calc(
-			100% - var(--_gm) + max(0px, var(--_n-l) - var(--_s-r) + 0.5px) * 9999 + var(--_C) * 9999999px
-		),
-		calc(
-			100% - max(max(0px, anchor(var(--_s) left) - anchor(var(--_f) right)), var(--_gm)) +
-				max(
-					0px,
-					(max(0px, anchor(var(--_s) left) - anchor(var(--_f) right))) -
-						(var(--_c-r) - var(--_s-r)) - 0.5px
-				) *
-				9999 + max(0px, var(--_n-l) - var(--_s-r)) * 9999 + var(--_C) * 9999999px
-		)
-	);
-	/* The first branch of right is a CB-right floor, disabled in
-	   nowrap/horizontal-scroll where n extends past CB right
-	   (p_right - n_left > 0 in right context, equivalent to
-	   n_left_body > p_right_body in layout). In that case the marker must
-	   extend past CB right to reach the gap, so right must be allowed to
-	   go negative. */
-	/* In right, the first branch of the max() inside the min() is a
-	   symmetric right-side narrowing. The + 0.5px mirrors the left fix: it
-	   disables the branch for zero-gap grids to prevent an 8px inward shift. */
-	right: max(
-		calc(0px + var(--_C) * -9999999px - max(0px, var(--_s-r) - var(--_n-l) + 0.5px) * 9999),
-		min(
-			calc(var(--_x-r) + var(--_R) * 9999999px),
-			calc(var(--_n-l) + var(--_C) * 9999999px),
-			calc((var(--_s-r) + var(--_n-l)) / 2 - var(--_gm) / 2 + var(--_C) * 9999999px),
-			max(
-				calc(
-					var(--_s-r) -
-						(
-							max(0px, anchor(var(--_f) right) - anchor(var(--_s) left)) +
-								max(max(0px, anchor(var(--_f) right) - anchor(var(--_s) left)), var(--_gm))
-						) /
-						2 - max(0px, anchor(var(--_s) left) - anchor(var(--_f) right) + 0.5px) * 9999 +
-						var(--_C) * 9999999px
-				),
-				calc(
-					var(--_s-r) - var(--_gm) -
-						max(
-							0px,
-							(var(--_s-r) - var(--_c-r)) -
-								(max(0px, anchor(var(--_f) right) - anchor(var(--_s) left))) + 0.5px
-						) *
-						9999 + var(--_C) * 9999999px
-				),
-				calc(
-					var(--_s-r) - var(--_gm) - max(0px, anchor(var(--_f) right) - anchor(var(--_s) left)) *
-						9999 + var(--_C) * 9999999px
-				),
-				calc(var(--_s-r) - (var(--_n-l) - var(--_s-r)) * 9999 + var(--_C) * 9999999px),
-				min(
-					calc(var(--_c-r) + var(--_C) * 9999999px),
-					calc(var(--_s-r) - var(--_eg) + var(--_C) * 9999999px)
-				)
-			)
-		)
-	);
+	--_near0: calc(var(--_pe) + var(--_hg));
+	--_far: min(var(--_near0) + var(--_rw), var(--_b-end));
+	--_near: min(var(--_near0), var(--_b-end) - var(--_gm));
 }
 
 /* --------------------------------------------------------------------- */
-/* Edge gaps. Column flow and the cross axis are shared with the gap     */
-/* (see NodeGap); the leading edge has nothing of its own.               */
+/* Edge gaps. Column flow, the cross axis and the leading edge are       */
+/* shared with the gap (see NodeGap).                                    */
 /* --------------------------------------------------------------------- */
 
 .gap-marker.gap-edge {
@@ -227,96 +169,22 @@
 	min-width: var(--_gm);
 }
 
-/* Edge last: row = right of last node. left also clamps to boundary -
-   gm so that min-width (which wins over right in overconstrained
-   abs-pos) cannot push the element past the boundary. */
+/* Edge last, row: a gap's width (--_gm) past the last node's end along
+   the flow, never past the boundary (unless the node has overflowed
+   the containing block, where the marker follows it), at least --_gm
+   by reaching back over the node. */
 .gap-edge.last {
-	left: min(
-		calc(var(--_x-l) + var(--_R) * 9999999px),
-		calc(min(var(--_s-r), calc(var(--_b-rl) - var(--_gm))) + var(--_C) * 9999999px),
-		calc(100% - var(--_gm) + var(--_C) * 9999999px)
-	);
-	/* The last branch of right is the column / wrap-layout fill: when the
-	   last item sits within the container (non-overflow), max picks
-	   --_c-r and the marker stretches to the containers trailing
-	   edge. In row-overflow this branch is dominated by --_s-r,
-	   which is smaller, so the marker follows the trailing node past the
-	   container. */
-	right: max(
-		calc(var(--_b-r) + var(--_C) * -9999999px),
-		calc(var(--_x-r) + var(--_R) * -9999999px),
-		calc(var(--_s-r) - var(--_gm) + var(--_C) * -9999999px),
-		calc(var(--_c-r) + var(--_C) * -9999999px)
-	);
+	--_near0: var(--_ae);
+	--_ww: var(--_gm);
+	--_far: min(var(--_near0) + var(--_ww), var(--_b-end) + var(--_ovz) * 9999999px);
+	--_near: min(var(--_near0), var(--_far) - var(--_gm));
 }
 
-/* --------------------------------------------------------------------- */
-/* Trailing gap in row with 2+ items: complex narrowing using --_f/--_s  */
-/* Overrides .gap-edge.last — must re-include col branch for both left   */
-/* (min: + 9999999px to disable) and right (max: * -9999999px to disable).   */
-/* --------------------------------------------------------------------- */
-
-/* Purpose of this + 0.5px: disable for zero-gap grids (see .gap-mid comment). */
+/* With two or more nodes the trailing marker is narrowed to the
+   reference gap, like a wrap. */
 .gap-marker.gap-edge.last.pair {
-	/* The fifth branch of left is a safety clamp for wrap: it pins the
-	   marker inside the CB when items 0 and 1 wrap across rows. Disabled in
-	   nowrap/horizontal-scroll where items 0 and 1 are side-by-side on the
-	   same row — there the anchor-based branches position correctly and
-	   this clamp would wrongly force the marker to the CB right. */
-	left: min(
-		calc(var(--_x-l) + var(--_R) * 9999999px),
-		calc(var(--_s-r) + var(--_C) * 9999999px),
-		calc(var(--_b-rl) - var(--_gm) + var(--_C) * 9999999px),
-		calc(
-			var(--_s-r) + (max(0px, anchor(var(--_s) left) - anchor(var(--_f) right))) / 2 -
-				max(max(0px, anchor(var(--_s) left) - anchor(var(--_f) right)), var(--_gm)) / 2 +
-				max(0px, anchor(var(--_f) right) - anchor(var(--_s) left)) * 9999 +
-				max(0px, var(--_s-r) - var(--_c-r) + 0.5px) * 9999 + var(--_C) * 9999999px
-		),
-		calc(
-			100% - var(--_gm) + max(0px, anchor(var(--_s) left) - anchor(var(--_f) right) + 0.5px) *
-				9999 + var(--_C) * 9999999px
-		),
-		calc(
-			100% - max(max(0px, anchor(var(--_s) left) - anchor(var(--_f) right)), var(--_gm)) +
-				max(
-					0px,
-					(max(0px, anchor(var(--_s) left) - anchor(var(--_f) right))) -
-						(var(--_c-r) - var(--_s-r)) - 0.5px
-				) *
-				9999 + var(--_C) * 9999999px
-		)
-	);
-	right: max(
-		calc(var(--_x-r) + var(--_R) * -9999999px),
-		calc(var(--_b-r) + var(--_C) * -9999999px),
-		calc(
-			var(--_s-r) -
-				(
-					max(0px, anchor(var(--_f) right) - anchor(var(--_s) left)) +
-						max(max(0px, anchor(var(--_f) right) - anchor(var(--_s) left)), var(--_gm))
-				) /
-				2 - max(0px, anchor(var(--_s) left) - anchor(var(--_f) right)) * 9999 -
-				max(0px, var(--_c-r) - var(--_s-r) + 0.5px) * 9999 + var(--_C) * -9999999px
-		),
-		calc(
-			var(--_s-r) - var(--_gm) -
-				max(
-					0px,
-					(var(--_s-r) - var(--_c-r)) -
-						(max(0px, anchor(var(--_f) right) - anchor(var(--_s) left))) + 0.5px
-				) *
-				9999 + var(--_C) * -9999999px
-		),
-		calc(
-			var(--_s-r) - var(--_gm) - max(0px, anchor(var(--_f) right) - anchor(var(--_s) left)) * 9999 +
-				var(--_C) * -9999999px
-		),
-		min(
-			calc(var(--_c-r) + var(--_C) * -9999999px),
-			calc(var(--_s-r) - var(--_eg) + var(--_C) * -9999999px)
-		)
-	);
+	--_near0: calc(var(--_ae) + var(--_hg));
+	--_ww: var(--_rw);
 }
 
 /* --------------------------------------------------------------------- */

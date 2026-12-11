@@ -11,7 +11,7 @@ import { useSvedit } from './hooks.js';
 import { EMPTY_KEY, NodeArrayState, pin_scope_of, useOwnerAnchored } from './node_visibility.js';
 import { shallow_equal } from './reactive.js';
 import { anchor_style, class_names } from './react_utils.js';
-import type { ReactElement, ReactNode } from 'react';
+import type { CSSProperties, ReactElement, ReactNode } from 'react';
 import type { Session } from '@svedit/core';
 import type {
 	AnyComponent,
@@ -376,6 +376,31 @@ export default function NodeArrayProperty({
 	const array_ref = useAttach('array', registry.track_array(items));
 
 	const children: ReactNode[] = [];
+
+	// The array's flow box, which the row gaps and markers read their flow
+	// direction and reference gap from (see NodeArrayProperty.css). The
+	// first child, so it is laid out before every box that anchors to it.
+	// Never empty: Chrome treats an empty non-editable element as a caret
+	// stop.
+	if (editable && anchored) {
+		const flow_style: Record<string, string> = {
+			anchorName: `--flow-${path_str}`,
+			'--_self': `--${path_str}`,
+			'--_f': count ? `--${serialize_path([...path, 0])}` : `--${path_str}`
+		};
+		if (count >= 2) flow_style['--_s'] = `--${serialize_path([...path, 1])}`;
+		children.push(
+			<div
+				key="array-flow"
+				className={class_names('svedit-array-flow', count >= 2 && 'pair')}
+				aria-hidden="true"
+				contentEditable={false}
+				style={flow_style as CSSProperties}
+			>
+				<span></span>
+			</div>
+		);
+	}
 
 	if (count === 0 && editable) {
 		children.push(
