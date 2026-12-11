@@ -1,6 +1,7 @@
 import {
 	insert_default_node,
 	break_text_node,
+	can_break_text_node,
 	fits_cardinality,
 	exit_break,
 	insert_default_node_before,
@@ -286,21 +287,7 @@ export class AddNewLineCommand extends Command {
 export class BreakTextNodeCommand extends Command {
 	is_enabled() {
 		const { session, editable } = this.context;
-		const selection = session.selection;
-		if (!editable || selection?.type !== 'text' || selection.path.length < 3) return false;
-		const owner = session.get(selection.path.slice(0, -1));
-		if (!owner || session.schema[owner.type]?.kind !== 'text') return false;
-		const array_path = selection.path.slice(0, -2);
-		if (session.inspect(array_path)?.type !== 'node_array' || !has_room(session, array_path))
-			return false;
-		// Without an inserter, only a text node can take the text after the caret
-		// (see break_text_node)
-		const default_type = get_buildable_default_type(session, array_path);
-		if (!default_type) return false;
-		return (
-			typeof session.config?.inserters?.[default_type] === 'function' ||
-			session.schema[default_type]?.kind === 'text'
-		);
+		return editable && can_break_text_node(session);
 	}
 
 	execute() {

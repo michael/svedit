@@ -46,19 +46,82 @@ export function set_properties(
 	for (const [key, value] of Object.entries(properties)) tr.set([...path, key], value);
 }
 
+/** What the break checks read: a transaction, or a session before it makes one. */
+type BreakReader = {
+	selection: Selection | null;
+	schema: Transaction['schema'];
+	config?: Transaction['config'] | null;
+	get: Transaction['get'];
+	kind: Transaction['kind'];
+	inspect: Transaction['inspect'];
+};
+
 /**
  * The text node owning a text selection, if it sits directly in a node_array
  * (e.g. a paragraph in page.body). Transforms on text nodes require this.
  */
-function get_text_node_in_array(tr: Transaction) {
+function get_text_node_in_array(tr: BreakReader) {
 	const selection = tr.selection;
-	if (selection.type !== 'text') return null;
+	if (selection?.type !== 'text') return null;
 	const node = tr.get(selection.path.slice(0, -1));
-	if (tr.kind(node) !== 'text') return null;
+	if (!node || tr.kind(node) !== 'text') return null;
 	const array_path = selection.path.slice(0, -2);
 	// A top-level node's text (['paragraph_1', 'content']) has no enclosing array
 	if (array_path.length === 0 || tr.inspect(array_path)?.type !== 'node_array') return null;
 	return { node, array_path, index: selection.path.at(-2) as number };
+}
+
+/**
+ * The text node at the caret and the node type a break would insert after
+ * it, or why the break can't happen. Reads only, so a break that can't
+ * happen leaves the transaction untouched.
+ */
+function resolve_break(tr: BreakReader):
+	| {
+			ok: true;
+			node: DocumentNode;
+			array_path: DocumentPath;
+			index: number;
+			node_type: string;
+	  }
+	| {
+			ok: false;
+			reason: 'no_target' | 'no_default_type' | 'not_text' | 'not_constructible' | 'full';
+			node_type?: string;
+	  } {
+	const target = get_text_node_in_array(tr);
+	if (!target) return { ok: false, reason: 'no_target' };
+	const { array_path } = target;
+	const array_owner = tr.get(array_path.slice(0, -1));
+	const node_type = get_default_node_type(
+		tr.schema[array_owner.type].properties[String(array_path.at(-1))] as
+			NodeProperty | NodeArrayProperty
+	);
+	if (!node_type) return { ok: false, reason: 'no_default_type' };
+	if (typeof tr.config?.inserters?.[node_type] !== 'function') {
+		// Built from schema defaults, the new node only takes the right half
+		// as its content when it is a text node; anything else would drop it
+		if (tr.schema[node_type]?.kind !== 'text') return { ok: false, reason: 'not_text', node_type };
+		if (get_default_construction_error(tr.schema, node_type)) {
+			return { ok: false, reason: 'not_constructible', node_type };
+		}
+	}
+	// A full array (max_items) has no room for the second node
+	const length = tr.get(array_path).nodes.length;
+	if (!fits_cardinality(tr.inspect(array_path), length + 1, length)) {
+		return { ok: false, reason: 'full' };
+	}
+	return { ok: true, ...target, node_type };
+}
+
+/**
+ * Whether `break_text_node` can split the text node at the caret: it sits
+ * in a node array with room for one more node, whose default node type has
+ * a custom inserter or is a text node that schema defaults can build.
+ * Accepts a transaction or a session.
+ */
+export function can_break_text_node(tr: BreakReader): boolean {
+	return resolve_break(tr).ok;
 }
 
 /**
@@ -68,34 +131,22 @@ function get_text_node_in_array(tr: Transaction) {
  * default type must be a text node, otherwise the break returns false.
  */
 export function break_text_node(tr: Transaction): boolean {
-	const target = get_text_node_in_array(tr);
-	if (!target) return false;
-	const { node, array_path, index } = target;
-	// Checked before any change, so a break that can't happen leaves the transaction untouched
-	const array_owner = tr.get(array_path.slice(0, -1));
-	const target_node_type = get_default_node_type(
-		tr.schema[array_owner.type].properties[String(array_path.at(-1))] as
-			NodeProperty | NodeArrayProperty
-	);
-	if (!target_node_type) {
-		console.warn(
-			'Cannot determine target node type for break_text_node - no default_ref_type and multiple node_types'
-		);
+	const resolved = resolve_break(tr);
+	if ('reason' in resolved) {
+		if (resolved.reason === 'no_default_type') {
+			console.warn(
+				'Cannot determine target node type for break_text_node - no default_ref_type and multiple node_types'
+			);
+		} else if (resolved.reason === 'not_text') {
+			console.warn(
+				`Cannot break into node type '${resolved.node_type}' without an inserter: it is not a text node, so the text after the caret would be lost`
+			);
+		} else if (resolved.reason === 'not_constructible') {
+			throw_if_not_constructible(tr, resolved.node_type!);
+		}
 		return false;
 	}
-	if (typeof tr.config?.inserters?.[target_node_type] !== 'function') {
-		// Built from schema defaults, the new node only takes the right half
-		// as its content when it is a text node; anything else would drop it
-		if (tr.schema[target_node_type]?.kind !== 'text') {
-			console.warn(
-				`Cannot break into node type '${target_node_type}' without an inserter: it is not a text node, so the text after the caret would be lost`
-			);
-			return false;
-		}
-		throw_if_not_constructible(tr, target_node_type);
-	}
-	// A full array (max_items) has no room for the second node
-	if (!tr.fits(array_path, tr.get(array_path).nodes.length + 1)) return false;
+	const { node, array_path, index, node_type: target_node_type } = resolved;
 	const text_path = tr.selection.path;
 	if (!is_selection_collapsed(tr.selection)) tr.delete_selection();
 
