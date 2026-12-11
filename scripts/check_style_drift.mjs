@@ -198,7 +198,7 @@ function qualifiers(selector, renames = new Map()) {
 		} else if ((match = /^::?[\w-]+/.exec(rest))) {
 			pseudos.push(match[0]);
 			i += match[0].length;
-			// other functional pseudos (`:where`, `:has`, ...) are read inside
+			// Other functional pseudos (`:where`, `:has`, ...) are read inside
 			if (source[i] === '(') i++;
 		} else if ((match = /^\.-?[_a-zA-Z][\w-]*/.exec(rest))) {
 			simples.add(match[0]);

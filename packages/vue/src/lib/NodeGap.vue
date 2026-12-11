@@ -299,7 +299,7 @@ function cycle_z_index(e: MouseEvent) {
  * Inside min(), + var(--_R) * 9999999px disables a column branch in
  * row flow, + var(--_C) * 9999999px a row branch in column flow.
  *
- * ROW FLOW HAS A SIGN, AND EVERY ROW POSITION IS A FLOW COORDINATE.
+ * Row flow has a sign, and every row position is a flow coordinate.
  *
  * A row can run either way: `direction: rtl` and `flex-direction:
  * row-reverse` run it right to left, and `wrap-reverse` stacks its
