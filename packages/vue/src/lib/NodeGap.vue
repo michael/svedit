@@ -488,8 +488,8 @@ function cycle_z_index(e: MouseEvent) {
  * it in a column).
  *
  * The query matches a literal `--row: 0` only. Anything else, and
- * browsers without style queries on custom properties (Firefox before
- * 151), keep the full rules above, which are correct in every flow.
+ * browsers without style queries on custom properties, keep the full
+ * rules above, which are correct in every flow.
  */
 @container style(--row: 0) {
 	:where(.node-gap.positioned.gap-after:not(.last) .svedit-selectable, .gap-marker.gap-mid) {

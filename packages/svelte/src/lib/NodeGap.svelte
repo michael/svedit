@@ -52,7 +52,9 @@
 	 * Always present while editable. Anchor positioning is only activated
 	 * through `.positioned` for gaps near the viewport (see
 	 * node_visibility), since every positioned gap costs anchor resolution
-	 * on each layout pass. Row/column flow is detected with var(--row, 1).
+	 * on each layout pass. Row/column flow is detected with var(--row, 1);
+	 * a column (a literal `--row: 0`) also gets cheaper insets through a
+	 * @container style() query, where the browser supports one.
 	 *
 	 * If you override this component via `system_components.node_gap`, also
 	 * handle read-only mode by rendering a plain `.node-gap` placeholder, and
@@ -477,8 +479,8 @@
 	 * it in a column).
 	 *
 	 * The query matches a literal `--row: 0` only. Anything else, and
-	 * browsers without style queries on custom properties (Firefox before
-	 * 151), keep the full rules above, which are correct in every flow.
+	 * browsers without style queries on custom properties, keep the full
+	 * rules above, which are correct in every flow.
 	 */
 	@container style(--row: 0) {
 		:global(

@@ -147,6 +147,8 @@ describe('Anchor names', () => {
 			(flow?.getAttribute('style') ?? '').matchAll(/--_[fs]:\s*--page_1__body__(\d+)(?=;|$)/g)
 		);
 		expect(flow_refs.length, 'flow box references').toBe(2);
+		// In a column nothing reads it, so it has no box to look up
+		expect(getComputedStyle(flow!).display, 'flow box in a column').toBe('none');
 		for (const [, index] of flow_refs) {
 			expect(has_anchor(node_el(container, Number(index))), `flow box -> ${index}`).toBe(true);
 		}

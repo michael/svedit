@@ -350,8 +350,8 @@
 		);
 		--_rg: max(0px, var(--_room));
 	}
-	/* A column reads nothing from the flow box (see the column rules in
-	   NodeGap), so it has no box and no anchor name to look up */
+	/* No column inset reads the flow box (see the column rules in
+	   NodeGap), so a column has no box and no anchor name to look up */
 	@container style(--row: 0) {
 		.svedit-array-flow {
 			display: none;
