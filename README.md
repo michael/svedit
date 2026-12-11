@@ -3027,7 +3027,7 @@ VITE_ORACLE=after pnpm --filter svedit exec vitest run src/test/oracle_capture.s
 node scripts/oracle_diff.mjs .vitest/oracle/svelte/before .vitest/oracle/svelte/after
 ```
 
-React and Vue have the same capture (`pnpm --filter @svedit/react exec vitest run src/test/oracle_capture.test.ts`, likewise `@svedit/vue`). All three use the same document, a 1280x900 viewport, the bundled JetBrains Mono, culling off, transitions and animations off and the brand colours pinned, so captures also compare across bindings: `node scripts/oracle_diff.mjs .vitest/oracle/svelte/main .vitest/oracle/react/main`.
+React and Vue have the same capture (`pnpm --filter @svedit/react exec vitest run src/test/oracle_capture.test.ts`, likewise `@svedit/vue`). All three use the same document, a 1280x900 viewport, the bundled JetBrains Mono, culling off, transitions and animations off and the brand colours pinned, so captures also compare across bindings: `node scripts/oracle_diff.mjs .vitest/oracle/svelte/main .vitest/oracle/react/main --ignore class`. Pass `--ignore class` there, because the node caret's class differs by design (`caret` in Svelte and Vue, `svedit-caret` in React).
 
 `oracle_diff.mjs` counts the differences by box kind and property (`--detail N` prints examples, `--ignore prop,prop` skips properties) and exits 1 when the captures differ, so it can gate a script. Captures depend on the browser's layout engine; compare runs from the same machine and browser. `scripts/gap_oracle.js` also works pasted into a browser console (`__oracle_capture()`, `__oracle_save_base()`, `__oracle_check()`).
 
