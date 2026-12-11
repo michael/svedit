@@ -16,7 +16,7 @@ import {
 	get_default_text_node,
 	create_plain_text_nodes_payload
 } from './paste_utils.js';
-import { traverse_ids } from './utils.js';
+import { traverse_ids, get_selection_range } from './utils.js';
 import { export_text_html } from './html_export.js';
 import { escape_html } from './html_utils.js';
 import { parse_html_paste, map_html_text, map_html_blocks } from './html_paste.js';
@@ -178,7 +178,8 @@ function get_target_node_caret(session: AnySession, root_path: DocumentPath): No
 /**
  * Paste a node payload at a node caret (or the current node selection).
  * Disallowed text-like nodes are converted to the default text node type.
- * If any node can't be inserted, the next ancestor caret is tried.
+ * If any node can't be inserted, or the array has no room for them
+ * (min_items / max_items), the next ancestor caret is tried.
  */
 function try_node_paste(
 	session: AnySession,
@@ -194,6 +195,15 @@ function try_node_paste(
 
 	const tr = session.tr;
 	if (selection) tr.set_selection(selection);
+	const try_next_caret = () => {
+		const next = tr.selection.path.length >= 2 && session.get_next_node_insert_caret(tr.selection);
+		return next ? try_node_paste(session, payload, next) : false;
+	};
+	// Every main node becomes one node, so the net length is known before any is built
+	const { start_offset, end_offset } = get_selection_range(target)!;
+	const net_length =
+		tr.get(target.path).nodes.length - (end_offset - start_offset) + main_nodes.length;
+	if (!tr.fits(target.path, net_length)) return try_next_caret();
 	const text_type = get_default_text_node(definition, session.schema);
 	const text_property = get_text_property_name(text_type, session.schema);
 	// Decide for the pasted nodes before creating any of them or replacing the selection. Mark and
@@ -218,12 +228,10 @@ function try_node_paste(
 			const converted = { id: node_id, type: text_type, [text_property]: content };
 			node_ids.push(tr.build(node_id, { ...nodes, [node_id]: converted }, { preserve_ids }));
 		} else {
-			const next =
-				tr.selection.path.length >= 2 && session.get_next_node_insert_caret(tr.selection);
-			return next ? try_node_paste(session, payload, next) : false;
+			return try_next_caret();
 		}
 	}
-	tr.insert_nodes(node_ids, marks, annotations, nodes, { preserve_ids });
+	if (!tr.insert_nodes(node_ids, marks, annotations, nodes, { preserve_ids })) return false;
 	session.apply(tr);
 	return true;
 }

@@ -1,4 +1,4 @@
-import { insert_default_node, break_text_node } from './transforms.js';
+import { insert_default_node, break_text_node, fits_cardinality } from './transforms.js';
 import { can_switch_mark_type, get_selected_range_types } from './doc_utils.js';
 import {
 	is_selection_collapsed,
@@ -7,7 +7,7 @@ import {
 	get_selection_range
 } from './utils.js';
 import type Session from './Session.js';
-import type { Selection } from './types.js';
+import type { DocumentPath, Selection } from './types.js';
 
 // Commands operate on sessions with arbitrary application schemas.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -17,6 +17,12 @@ export type CommandContext = {
 	session: CommandSession;
 	editable: boolean;
 };
+
+/** Whether the node array at `path` has room for one more node (max_items). */
+function has_room(session: CommandSession, path: DocumentPath): boolean {
+	const nodes = session.get(path)?.nodes;
+	return Array.isArray(nodes) && fits_cardinality(session.inspect(path), nodes.length + 1);
+}
 
 /**
  * Base class for commands executed in response to user actions such as
@@ -233,7 +239,8 @@ export class BreakTextNodeCommand extends Command {
 		if (!editable || selection?.type !== 'text' || selection.path.length < 3) return false;
 		const owner = session.get(selection.path.slice(0, -1));
 		if (!owner || session.schema[owner.type]?.kind !== 'text') return false;
-		return session.inspect(selection.path.slice(0, -2))?.type === 'node_array';
+		const array_path = selection.path.slice(0, -2);
+		return session.inspect(array_path)?.type === 'node_array' && has_room(session, array_path);
 	}
 
 	execute() {
@@ -289,8 +296,14 @@ export class SelectAllCommand extends Command {
 /** Inserts a default node at a collapsed node caret. */
 export class InsertDefaultNodeCommand extends Command {
 	is_enabled() {
-		const selection = this.context.session.selection;
-		return this.context.editable && selection?.type === 'node' && is_selection_collapsed(selection);
+		const { session, editable } = this.context;
+		const selection = session.selection;
+		return (
+			editable &&
+			selection?.type === 'node' &&
+			is_selection_collapsed(selection) &&
+			has_room(session, selection.path)
+		);
 	}
 
 	execute() {

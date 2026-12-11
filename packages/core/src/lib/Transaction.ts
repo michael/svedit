@@ -11,7 +11,7 @@ import {
 	for_each_reference,
 	snapshot
 } from './utils.js';
-import { join_text_node } from './transforms.js';
+import { join_text_node, fits_cardinality } from './transforms.js';
 import {
 	resolve,
 	property_type,
@@ -126,6 +126,15 @@ export default class Transaction {
 
 	inspect(path: DocumentPath): Inspection {
 		return inspect(this.schema, path, this.#lookup);
+	}
+
+	/**
+	 * Whether the node array at `path` may hold `length` nodes under its
+	 * schema's `min_items` / `max_items`. Every insert, delete, break, join
+	 * and paste runs this check before it changes anything.
+	 */
+	fits(path: DocumentPath, length: number): boolean {
+		return fits_cardinality(this.inspect(path), length);
 	}
 
 	generate_id(): string {
@@ -461,12 +470,27 @@ export default class Transaction {
 						anchor_offset: 0,
 						focus_offset: 0
 					});
-					join_text_node(this);
+					// A refused join (e.g. the array is at min_items) changes nothing,
+					// so the caret stays where it was
+					if (!join_text_node(this)) this.selection = selection;
 				}
 				return this;
 			}
 		}
 
+		// The array keeps at least min_items nodes
+		if (type === 'node' && !this.fits(path, length - (end - start))) return this;
+		this.#delete_range(type, path, start, end);
+		return this;
+	}
+
+	/**
+	 * Removes [start, end) from the text or node array at `path` and
+	 * collapses the selection to start. Unchecked: delete_selection
+	 * checks the array's minimum, insert_nodes the net result of a replace.
+	 */
+	#delete_range(type: 'text' | 'node', path: DocumentPath, start: number, end: number): void {
+		const value = this.get(path);
 		const marks = adjust_ranges_for_deletion(value.marks, start, end);
 		const annotations = adjust_ranges_for_deletion(value.annotations, start, end);
 		this.set(path, {
@@ -482,7 +506,6 @@ export default class Transaction {
 			...annotations.removed_node_ids
 		]);
 		this.selection = { type, path, anchor_offset: start, focus_offset: start } as Selection;
-		return this;
 	}
 
 	/**
@@ -548,6 +571,10 @@ export default class Transaction {
 	 * Inserts nodes at the current node selection, replacing selected nodes.
 	 * Selection-relative marks and annotations (with their payload nodes) are
 	 * restored on the inserted range.
+	 *
+	 * Returns false without any change when the array's net length would
+	 * break its schema's `min_items` / `max_items`. The given nodes are left
+	 * as they are: a caller that created them decides what happens to them.
 	 */
 	insert_nodes(
 		node_ids: NodeId[],
@@ -555,14 +582,18 @@ export default class Transaction {
 		annotations: Array<Annotation> = [],
 		nodes: Record<NodeId, DocumentNode> = {},
 		{ preserve_ids = false }: { preserve_ids?: boolean } = {}
-	): this {
+	): this | false {
 		if (this.selection.type !== 'node') return this;
-		if (!is_selection_collapsed(this.selection)) this.delete_selection();
-
 		const path = this.selection.path;
-		const value = this.get(path);
-		const start = get_selection_range(this.selection)!.start_offset;
+		const { start_offset: start, end_offset: end } = get_selection_range(this.selection)!;
 		const count = node_ids.length;
+		// Judged on the net result, so a replace can swap the only node of a
+		// min_items array. Deleting through delete_selection would be refused
+		// at the minimum and let the insert exceed max_items.
+		if (!this.fits(path, this.get(path).nodes.length - (end - start) + count)) return false;
+		if (end > start) this.#delete_range('node', path, start, end);
+
+		const value = this.get(path);
 		// Selects the inserted range before restoring marks: an existing mark
 		// touching that range blocks restoring clipboard marks.
 		this.selection = {

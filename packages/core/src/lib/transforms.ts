@@ -3,6 +3,20 @@ import { get_default_node_type } from './doc_utils.js';
 import type Transaction from './Transaction.js';
 import type { DocumentPath, NodeArrayProperty, NodeProperty } from './types.js';
 
+/**
+ * Whether a node array property may hold `length` nodes under its
+ * `min_items` / `max_items`. Pass the property definition, e.g. from
+ * `session.inspect(path)`; definitions without limits always fit.
+ */
+export function fits_cardinality(
+	definition: Record<string, unknown> | null | undefined,
+	length: number
+): boolean {
+	if (typeof definition?.max_items === 'number' && length > definition.max_items) return false;
+	if (typeof definition?.min_items === 'number' && length < definition.min_items) return false;
+	return true;
+}
+
 /** Set multiple properties on a node via a transaction. */
 export function set_properties(
 	tr: Transaction,
@@ -51,6 +65,8 @@ export function break_text_node(tr: Transaction): boolean {
 	if (!inserter) {
 		throw new Error(`No inserter function available for node type '${target_node_type}'`);
 	}
+	// A full array (max_items) has no room for the second node
+	if (!tr.fits(array_path, tr.get(array_path).nodes.length + 1)) return false;
 	const text_path = tr.selection.path;
 	if (!is_selection_collapsed(tr.selection)) tr.delete_selection();
 
@@ -90,6 +106,9 @@ export function join_text_node(tr: Transaction): boolean {
 	const predecessor = index > 0 ? tr.get([...array_path, index - 1]) : null;
 	const can_join = !!predecessor && tr.kind(predecessor) === 'text';
 	if (!can_join && node.content.content !== '') return false;
+	// Checked before the merge: a refused deletion after it would leave the
+	// text duplicated
+	if (!tr.fits(array_path, tr.get(array_path).nodes.length - 1)) return false;
 
 	if (can_join) tr.set([predecessor.id, 'content'], join_text(predecessor.content, node.content));
 	tr.set_selection({
@@ -123,6 +142,8 @@ export function insert_default_node(tr: Transaction): boolean {
 	const inserter = tr.config?.inserters?.[default_type as string];
 	if (!inserter)
 		throw new Error(`No inserter function available for default node type '${default_type}'`);
+	// A full array (max_items) has no room, so the inserter does not run
+	if (!tr.fits(selection.path, tr.get(selection.path).nodes.length + 1)) return false;
 	inserter(tr);
 	return true;
 }
