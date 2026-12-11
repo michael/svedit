@@ -11,11 +11,17 @@
  *   unwrapping `:global(...)` and `:deep(...)`) and at-rule context, with
  *   identical declarations.
  * - React must have a rule with the same at-rule context and declarations
- *   for every Svelte rule, and no others. Its selectors are not compared:
- *   without scoped styles the React port qualifies them by hand
+ *   for every Svelte rule, and no others. Its selectors are not compared
+ *   verbatim: without scoped styles the React port qualifies them by hand
  *   (e.g. `[data-type='property'] > .property-selectable`). The same applies
  *   to rules in Vue's unscoped `<style>` blocks, which Vue uses where scoping
  *   would raise specificity (e.g. the zero-specificity `:where()` base rule).
+ *   Their qualifiers are compared instead, part by part of a selector list:
+ *   the `:not(...)` arguments and the pseudo-class and pseudo-element names
+ *   must be the same, and every class and attribute of the Svelte selector
+ *   must appear in the matching selector. Hand qualification may add
+ *   classes, attributes and combinators, never drop or negate them (a
+ *   missing `:not(.selection-endpoint)` is how a culling rule once drifted).
  * - styles/svedit-animations.css must be identical, and
  *   styles/svedit-colors.css must define the same variables (each binding
  *   picks its own brand values).
@@ -150,6 +156,105 @@ function parse(css) {
 	return rules.filter((rule) => rule.declarations.length > 0);
 }
 
+/**
+ * Classes the React port renames on purpose, because an unscoped short name
+ * would collide with the host page's own classes.
+ */
+const react_class_renames = new Map([['caret', 'svedit-caret']]);
+
+/** Returns the index after the parenthesis that closes the one at `start`. */
+function close_paren(text, start) {
+	let depth = 0;
+	for (let i = start; i < text.length; i++) {
+		if (text[i] === '(') depth++;
+		else if (text[i] === ')' && --depth === 0) return i + 1;
+	}
+	return text.length;
+}
+
+/**
+ * Reads the qualifiers of one complex selector (one part of a selector
+ * list): the `:not(...)` arguments, the pseudo-class and pseudo-element
+ * names, and the classes and attributes outside `:not(...)`.
+ */
+function qualifiers(selector, renames = new Map()) {
+	const rename = (text) =>
+		text.replace(/\.(-?[_a-zA-Z][\w-]*)/g, (match, name) =>
+			renames.has(name) ? `.${renames.get(name)}` : match
+		);
+	const source = rename(selector);
+	const negations = [];
+	const pseudos = [];
+	const simples = new Set();
+	let i = 0;
+	while (i < source.length) {
+		const rest = source.slice(i);
+		let match;
+		if ((match = /^:not\(/.exec(rest))) {
+			const end = close_paren(source, i + 4);
+			negations.push(normalize(source.slice(i + 5, end - 1)));
+			pseudos.push(':not');
+			i = end;
+		} else if ((match = /^::?[\w-]+/.exec(rest))) {
+			pseudos.push(match[0]);
+			i += match[0].length;
+			// other functional pseudos (`:where`, `:has`, ...) are read inside
+			if (source[i] === '(') i++;
+		} else if ((match = /^\.-?[_a-zA-Z][\w-]*/.exec(rest))) {
+			simples.add(match[0]);
+			i += match[0].length;
+		} else if ((match = /^\[[^\]]*\]/.exec(rest))) {
+			simples.add(match[0]);
+			i += match[0].length;
+		} else {
+			i++;
+		}
+	}
+	return { negations: negations.sort(), pseudos: pseudos.sort(), simples };
+}
+
+/**
+ * Whether `selector` (a React or Vue unscoped selector list) keeps the
+ * qualifiers of `reference` (the Svelte selector list): each part of the
+ * list has a counterpart with the same negations and pseudos and a
+ * superset of its classes and attributes.
+ */
+function keeps_qualifiers(reference, selector, renames) {
+	const parts = (text) => normalize_selector(text).split(', ');
+	const wanted = parts(reference).map((part) => qualifiers(part, renames));
+	const available = parts(selector).map((part) => qualifiers(part));
+	if (wanted.length !== available.length) return false;
+	return wanted.every((want) => {
+		const index = available.findIndex(
+			(have) =>
+				have.negations.join('|') === want.negations.join('|') &&
+				have.pseudos.join('|') === want.pseudos.join('|') &&
+				[...want.simples].every((simple) => have.simples.has(simple))
+		);
+		if (index === -1) return false;
+		available.splice(index, 1);
+		return true;
+	});
+}
+
+/**
+ * Finds the rule among `candidates` with the same at-rule context and
+ * declarations as `rule`, preferring one that keeps its qualifiers.
+ * Returns its index and whether the qualifiers are kept, or index -1.
+ */
+function match_block(rule, candidates, renames) {
+	const block = (r) => `${r.context}|${r.declarations.join('; ')}`;
+	let first = -1;
+	for (let index = 0; index < candidates.length; index++) {
+		if (block(candidates[index]) !== block(rule)) continue;
+		if (keeps_qualifiers(rule.selector, candidates[index].selector, renames)) {
+			return { index, qualified: true };
+		}
+		if (first === -1) first = index;
+	}
+	return { index: first, qualified: false };
+}
+
 const problems = [];
 
 function compare_component(name) {
@@ -174,16 +279,21 @@ function compare_component(name) {
 	};
 	const svelte_rules = by_selector(parsed.svelte);
 	const vue_rules = by_selector(parsed.vue);
-	const vue_unscoped_blocks = parsed.vue_unscoped.map((rule) => `${rule.context}|${body(rule)}`);
+	const vue_unscoped_rules = [...parsed.vue_unscoped];
 	for (const [key, rules] of svelte_rules) {
 		const others = vue_rules.get(key);
 		const selector = normalize_selector(rules[0].selector) + where(rules[0]);
 		if (!others) {
 			// Vue may hold it in an unscoped block with a hand-qualified selector
 			const unmatched = rules.filter((rule) => {
-				const index = vue_unscoped_blocks.indexOf(`${rule.context}|${body(rule)}`);
+				const { index, qualified } = match_block(rule, vue_unscoped_rules);
 				if (index === -1) return true;
-				vue_unscoped_blocks.splice(index, 1);
+				if (!qualified) {
+					problems.push(
+						`${name}: vue's unscoped \`${normalize_selector(vue_unscoped_rules[index].selector)}\` qualifiers differ from svelte \`${normalize_selector(rule.selector)}\`${where(rule)}`
+					);
+				}
+				vue_unscoped_rules.splice(index, 1);
 				return false;
 			});
 			if (unmatched.length > 0) {
@@ -204,31 +314,32 @@ function compare_component(name) {
 			);
 		}
 	}
-	for (const block of vue_unscoped_blocks) {
-		const [context, declarations] = block.split('|');
+	for (const rule of vue_unscoped_rules) {
 		problems.push(
-			`${name}: vue has an unscoped rule no svelte rule matches${context ? ` (in ${context})` : ''}\n    vue: ${declarations}`
+			`${name}: vue has an unscoped rule no svelte rule matches${where(rule)}\n    vue: ${body(rule)}`
 		);
 	}
 
-	// React: same declaration blocks (selectors are qualified differently)
-	const blocks = (rules) => rules.map((rule) => `${rule.context}|${body(rule)}`);
-	const react_blocks = blocks(parsed.react);
+	// React: same declaration blocks, selectors qualified by hand
+	const react_rules = [...parsed.react];
 	for (const rule of parsed.svelte) {
-		const block = `${rule.context}|${body(rule)}`;
-		const index = react_blocks.indexOf(block);
+		const { index, qualified } = match_block(rule, react_rules, react_class_renames);
 		if (index === -1) {
 			problems.push(
 				`${name}: no react rule matches svelte \`${normalize_selector(rule.selector)}\`${where(rule)}\n    svelte: ${body(rule)}`
 			);
-		} else {
-			react_blocks.splice(index, 1);
+			continue;
 		}
+		if (!qualified) {
+			problems.push(
+				`${name}: react \`${normalize_selector(react_rules[index].selector)}\` qualifiers differ from svelte \`${normalize_selector(rule.selector)}\`${where(rule)}`
+			);
+		}
+		react_rules.splice(index, 1);
 	}
-	for (const block of react_blocks) {
-		const [context, declarations] = block.split('|');
+	for (const rule of react_rules) {
 		problems.push(
-			`${name}: react has a rule no svelte rule matches${context ? ` (in ${context})` : ''}\n    react: ${declarations}`
+			`${name}: react has a rule no svelte rule matches${where(rule)}\n    react: ${body(rule)}`
 		);
 	}
 }
