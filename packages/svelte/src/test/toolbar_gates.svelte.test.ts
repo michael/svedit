@@ -61,7 +61,7 @@ describe('demo toolbar gates', () => {
 		expect(can_delete_selection(session)).toBe(true);
 		session.selection = {
 			type: 'text',
-			path: ['page_1', 'body', 0, 'content'],
+			path: ['page_1', 'body', 0, 'title'],
 			anchor_offset: 0,
 			focus_offset: 0
 		};
