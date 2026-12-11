@@ -1,7 +1,14 @@
 import Transaction from './Transaction.js';
 import { Store, derived } from './reactive.js';
 import type { Listener } from './reactive.js';
-import { char_slice, traverse, traverse_ids, get_selection_range, paths_equal } from './utils.js';
+import {
+	char_slice,
+	traverse,
+	traverse_ids,
+	get_selection_range,
+	paths_equal,
+	snapshot
+} from './utils.js';
 import {
 	resolve,
 	property_type,
@@ -14,6 +21,7 @@ import {
 	validate_config_components,
 	validate_affected_nodes,
 	apply_checked_ops,
+	apply_ops_from_outside,
 	generate_id,
 	get_selected_attachments,
 	validate_selection
@@ -28,6 +36,7 @@ import type {
 	DocumentSchema,
 	DocumentNode,
 	Document,
+	DocumentOperation,
 	AnyNode,
 	Text,
 	NodeArray,
@@ -40,8 +49,12 @@ import type {
 	DocumentChange
 } from './types.js';
 import type { Keymap } from './KeyMapper.js';
+import { rebase_selection } from './rebase.js';
 
 const BATCH_WINDOW_MS = 1000;
+
+// Origins of the session's own changes; an ingest must not claim them
+const LOCAL_ORIGINS = new Set(['transaction', 'undo', 'redo']);
 
 type Operations = HistoryEntry['ops'];
 
@@ -94,6 +107,24 @@ function is_insertion_splice(op: Operations[number], inverse_op: Operations[numb
 		inverse_op.length === 5 &&
 		inverse_op[4] === ''
 	);
+}
+
+// The ids of the nodes a history entry's ops touch, per entry. Entries are
+// never mutated (they are replaced), so a cached set never goes stale.
+const entry_node_ids = new WeakMap<HistoryEntry, Set<NodeId>>();
+
+function touched_by(entry: HistoryEntry): Set<NodeId> {
+	let ids = entry_node_ids.get(entry);
+	if (!ids) {
+		ids = new Set(entry.ops.map(op_node_id));
+		entry_node_ids.set(entry, ids);
+	}
+	return ids;
+}
+
+function conflicts(entry: HistoryEntry, ids: ReadonlySet<NodeId>): boolean {
+	for (const id of touched_by(entry)) if (ids.has(id)) return true;
+	return false;
 }
 
 /** Work delivered after a transition: change events and spilled history entries. */
@@ -207,8 +238,12 @@ export default class Session<S extends DocumentSchema = DocumentSchema> {
 
 	/**
 	 * Calls `listener` with every committed document change: the ops of an
-	 * applied transaction, undo or redo, their inverse ops and the origin.
-	 * Transactions without ops and `session.doc = ...` send no event.
+	 * applied transaction, undo, redo or ingest, their inverse ops and the
+	 * origin. Transactions without ops and `session.doc = ...` send no event.
+	 * Ingested changes (see `ingest`) carry the origin the host named and no
+	 * inverse ops; a host that forwards changes to others should forward
+	 * only its own origins ('transaction', 'undo', 'redo'), or it echoes
+	 * ingested ops back to their sender.
 	 *
 	 * Listeners run synchronously after the change is fully applied (document,
 	 * selection, history and framework state are current), in commit order,
@@ -809,6 +844,138 @@ export default class Session<S extends DocumentSchema = DocumentSchema> {
 			this.#emit_change({ ops: entry.ops, inverse_ops: entry.inverse_ops, origin: 'redo' });
 		});
 		return replayed ? this : undefined;
+	}
+
+	/**
+	 * Applies ops that come from outside the session, such as a peer's
+	 * changes, an agent's edits or a sync layer's updates, as one change.
+	 *
+	 * - Every op is checked before anything is applied, and the result is
+	 *   validated (including orphaned nodes and reference cycles) on a copy:
+	 *   an invalid ingest throws and leaves the session untouched.
+	 * - The selection follows the nodes it was in: its path is re-resolved
+	 *   by node ids, text offsets follow splices and changed text, node
+	 *   selections follow the blocks they cover. Foreign text inserted right
+	 *   at the caret lands after it. The selection is cleared when its node
+	 *   is gone, and stays the same object when the ops didn't move it.
+	 * - The ops are not recorded in the undo history: undo reverts only the
+	 *   session's own changes. Local entries that touched a node the ops
+	 *   touched can no longer be undone safely, so the newest such entry and
+	 *   every older one are dropped, as are redo entries from the first
+	 *   such one on. Dropped entries are discarded, not handed to
+	 *   `on_history_spill`. The stored selections of kept entries are
+	 *   rebased like the current one.
+	 * - Change listeners get the ops with `origin` and no inverse ops.
+	 * - Any transaction created before the ingest is stale afterwards.
+	 *
+	 * Use `apply` instead for changes the user should be able to undo, such
+	 * as restoring a version or an agent acting on the user's request.
+	 *
+	 * @param ops - The ops, in application order. They are copied; the
+	 *   caller's values are never shared with the document.
+	 * @param options.origin - Names the source in change events. Defaults to
+	 *   'external'; 'transaction', 'undo' and 'redo' are reserved.
+	 * @throws {Error} Throws if an op is rejected, the result is invalid or
+	 *   the origin is reserved
+	 */
+	ingest(
+		ops: readonly DocumentOperation[],
+		{ origin = 'external' }: { origin?: string } = {}
+	): this {
+		if (typeof origin !== 'string' || origin === '' || LOCAL_ORIGINS.has(origin)) {
+			throw new Error(
+				`Invalid ingest origin: ${JSON.stringify(origin)}. Use a non-empty name other than 'transaction', 'undo' and 'redo'.`
+			);
+		}
+		if (!Array.isArray(ops)) throw new Error('session.ingest expects an array of ops.');
+		if (ops.length === 0) return this;
+		// Owned copies (Vue proxies become plain data); state is read untracked
+		const owned = ops.map((op) => snapshot(op));
+		const previous = this.#current;
+		const { doc } = apply_ops_from_outside(this.#schema, previous, owned);
+		const selection = rebase_selection(this.#schema, previous, doc, owned, this.#selection);
+		const touched = new Set(owned.map(op_node_id));
+		const history = this.#rebase_history(previous, doc, owned, touched);
+		// Nothing below throws: the document and selection were validated
+		this.#store.batch(() => {
+			this.#commit(doc, touched);
+			if (history) {
+				this.history = history.entries;
+				this.history_index = history.index;
+				if (history.open_entry_dropped) this.last_batch_started = undefined;
+			}
+			this.selection = selection;
+			this.#emit_change({ ops: owned, inverse_ops: [], origin });
+		});
+		return this;
+	}
+
+	/**
+	 * The history after an ingest of `ops` (see `ingest`), or null when it
+	 * stays as it is. Conflicts are judged by node: an entry conflicts when
+	 * its ops touch a node the ingested ops touch.
+	 */
+	#rebase_history(
+		previous: Document,
+		next: Document,
+		ops: readonly DocumentOperation[],
+		touched: ReadonlySet<NodeId>
+	): { entries: HistoryEntry[]; index: number; open_entry_dropped: boolean } | null {
+		const history = this.#history;
+		const index = this.#history_index;
+		// Undo replays from the newest entry down, so a conflicting entry
+		// makes every older one unreachable; redo replays upwards
+		let first = 0;
+		for (let i = index; i >= 0; i--) {
+			if (conflicts(history[i], touched)) {
+				first = i + 1;
+				break;
+			}
+		}
+		let end = history.length;
+		for (let i = index + 1; i < history.length; i++) {
+			if (conflicts(history[i], touched)) {
+				end = i;
+				break;
+			}
+		}
+		let changed = first > 0 || end < history.length;
+		const lookup = (id: NodeId) => previous.nodes[id];
+		const rebased = new Map<Selection, Selection | null>();
+		const rebase = (selection: Selection | null): Selection | null => {
+			if (!selection) return selection;
+			let result = rebased.get(selection);
+			if (result !== undefined) return result;
+			try {
+				// A stored selection that doesn't fit the current document was
+				// taken in another state; replay validates it when it is used
+				validate_selection(selection, {
+					get: (path) => resolve(this.#schema, path, lookup),
+					inspect: (path) => inspect(this.#schema, path, lookup)
+				});
+				result = rebase_selection(this.#schema, previous, next, ops, selection);
+			} catch {
+				result = selection;
+			}
+			rebased.set(selection, result);
+			return result;
+		};
+		const entries = history.slice(first, end).map((entry) => {
+			const selection_before = rebase(entry.selection_before);
+			const selection_after = rebase(entry.selection_after);
+			if (
+				selection_before === entry.selection_before &&
+				selection_after === entry.selection_after
+			) {
+				return entry;
+			}
+			changed = true;
+			const copy = { ...entry, selection_before, selection_after };
+			entry_node_ids.set(copy, touched_by(entry));
+			return copy;
+		});
+		if (!changed) return null;
+		return { entries, index: index - first, open_entry_dropped: index >= 0 && first > index };
 	}
 
 	/**
