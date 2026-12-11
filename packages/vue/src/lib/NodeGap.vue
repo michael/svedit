@@ -48,8 +48,10 @@ import type { DocumentPath, NodeArrayRenderContext, SveditRenderContext } from '
  * result. The `.positioned` class toggle is required to prevent
  * O(N) anchor resolution on every layout pass.
  *
- * Row/column detection uses var(--row, 1) with the * 99999 multiplier
- * trick — no @container style() queries, works in all browsers.
+ * Row/column detection uses var(--row, 1) with the * 9999999px multiplier
+ * trick, which works in every browser. A column (a literal `--row: 0`)
+ * also gets cheaper insets through a @container style() query, where the
+ * browser supports one (see the styles).
  *
  * If you override this component via `system_components.node_gap`, make
  * sure your custom component also handles read-only mode by rendering a
@@ -472,6 +474,48 @@ function cycle_z_index(e: MouseEvent) {
 ) {
 	left: min(calc(var(--_x-l) + var(--_R) * 9999999px), calc(var(--_e) + var(--_C) * 9999999px));
 	right: min(calc(var(--_x-r) + var(--_R) * 9999999px), calc(var(--_e) + var(--_C) * 9999999px));
+}
+
+/*
+ * Column flow, the common case, without the row terms. The insets above
+ * evaluate every row branch in column flow too, and each row branch
+ * reads the flow box (--_d, --_rg). The flow box is absolutely
+ * positioned, and in Chromium every anchor() lookup of a positioned
+ * anchor costs time that grows with the length of its array: at 6,000
+ * blocks it tripled the time of a keystroke and of Enter. In a column
+ * the row branches are disabled anyway, so these rules give the same
+ * boxes with no lookup of the flow box at all (NodeArrayProperty hides
+ * it in a column).
+ *
+ * The query matches a literal `--row: 0` only. Anything else, and
+ * browsers without style queries on custom properties (Firefox before
+ * 151), keep the full rules above, which are correct in every flow.
+ */
+@container style(--row: 0) {
+	:where(.node-gap.positioned.gap-after:not(.last) .svedit-selectable, .gap-marker.gap-mid) {
+		top: min(var(--_s-b), var(--_mid));
+		bottom: min(var(--_n-t), var(--_mid));
+	}
+	:where(
+		.node-gap.positioned.gap-before:not(.empty) .svedit-selectable,
+		.gap-marker.gap-edge.first
+	) {
+		top: max(var(--_b-t), calc(var(--_s-t) - var(--_reach)));
+		bottom: var(--_s-t);
+	}
+	:where(.node-gap.positioned.gap-after.last .svedit-selectable, .gap-marker.gap-edge.last) {
+		top: min(var(--_s-b), calc(var(--_b-bt) - var(--_reach)));
+		bottom: max(var(--_b-b), calc(var(--_s-b) - var(--_reach)));
+	}
+	:where(
+		.node-gap.positioned.gap-after .svedit-selectable,
+		.node-gap.positioned.gap-before:not(.empty) .svedit-selectable,
+		.gap-marker.gap-mid,
+		.gap-marker.gap-edge
+	) {
+		left: var(--_x-l);
+		right: var(--_x-r);
+	}
 }
 
 /* ------------------------------------------------------------------ */

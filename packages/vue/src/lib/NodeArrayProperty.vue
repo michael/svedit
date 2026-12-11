@@ -560,6 +560,13 @@ export default defineComponent({
 	);
 	--_rg: max(0px, var(--_room));
 }
+/* A column reads nothing from the flow box (see the column rules in
+   NodeGap), so it has no box and no anchor name to look up */
+@container style(--row: 0) {
+	.svedit-array-flow {
+		display: none;
+	}
+}
 
 /* position: relative makes this the containing block for the gap's
    .svedit-selectable, which fills it via inset:0. You may override to

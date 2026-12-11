@@ -58,8 +58,10 @@ import './NodeGap.css';
  * result. The `.positioned` class toggle is required to prevent
  * O(N) anchor resolution on every layout pass.
  *
- * Row/column detection uses var(--row, 1) with the * 99999 multiplier
- * trick — no @container style() queries, works in all browsers.
+ * Row/column detection uses var(--row, 1) with the * 9999999px multiplier
+ * trick, which works in every browser. A column (a literal `--row: 0`)
+ * also gets cheaper insets through a @container style() query, where the
+ * browser supports one (see the styles).
  *
  * If you override this component via `system_components.node_gap`, make
  * sure your custom component also handles read-only mode by rendering a

@@ -141,6 +141,15 @@
 	);
 }
 
+/* Column: the same box without the row terms, which read the flow box
+   (see the column rules in NodeGap) */
+@container style(--row: 0) {
+	.gap-marker.gap-empty {
+		left: anchor(var(--_ref) left);
+		right: anchor(var(--_ref) right);
+	}
+}
+
 /* --------------------------------------------------------------------- */
 /* Mid gap (between two nodes). Its box is shared with the gap (see      */
 /* NodeGap): column flow spans from prev bottom to next top (at least   */
