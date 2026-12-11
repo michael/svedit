@@ -348,7 +348,6 @@ describe('text transforms on a top-level text property', () => {
 });
 
 describe('break_text_node without an inserter for the new node type', () => {
-	// eslint-disable-next-line @typescript-eslint/no-explicit-any
 	function session_with_paragraph(schema_override?: (schema: Record<string, any>) => void) {
 		const session = create_test_session();
 		const tr = session.tr;
