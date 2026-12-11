@@ -143,8 +143,18 @@ export function fill_document_defaults(doc: Document, schema: DocumentSchema): D
 }
 
 /**
+ * Property keys that list range types (applied over text ranges, never
+ * placed in node_types), with the node kind each key requires.
+ */
+const RANGE_TYPE_KEYS = [
+	['mark_types', 'mark'],
+	['annotation_types', 'annotation']
+] as const;
+
+/**
  * Validate a document schema: property names, enumerated string values,
- * integer bounds, referenced node types, and mark/annotation type kinds.
+ * integer bounds, referenced node types (never range types in node_types),
+ * and mark/annotation type kinds.
  *
  * @throws {Error} Throws if the document schema is invalid
  */
@@ -191,13 +201,18 @@ export function validate_document_schema(document_schema: DocumentSchema): void 
 						`references unknown node types: ${missing.join(', ')}. Available node types: ${Object.keys(document_schema).join(', ')}`
 					);
 				}
+				const range_types = prop_def.node_types.filter((type) =>
+					RANGE_TYPE_KEYS.some(([, kind]) => document_schema[type]?.kind === kind)
+				);
+				if (range_types.length > 0) {
+					fail(
+						`node_types must not reference range types (${RANGE_TYPE_KEYS.map(([, kind]) => kind).join(', ')}), got: ${range_types.join(', ')}. Use ${RANGE_TYPE_KEYS.map(([key]) => key).join(' or ')} instead.`
+					);
+				}
 			}
 
 			if (prop_def.type === 'text' || prop_def.type === 'node_array') {
-				for (const [key, expected_kind] of [
-					['mark_types', 'mark'],
-					['annotation_types', 'annotation']
-				] as const) {
+				for (const [key, expected_kind] of RANGE_TYPE_KEYS) {
 					const invalid = (prop_def[key] ?? []).filter(
 						(type) => document_schema[type]?.kind !== expected_kind
 					);
@@ -226,6 +241,95 @@ export function validate_config_components(schema: DocumentSchema, config: Sessi
 			);
 		}
 	}
+}
+
+/**
+ * Check a schema and config for common setup omissions. Unlike the
+ * validate_* functions this never throws: each finding is a warning that
+ * names what was likely forgotten and how to fix it. Nothing calls it
+ * automatically; call it in a test or a dev-only startup check:
+ *
+ * ```ts
+ * expect(check_config_completeness(document_schema, config)).toEqual([]);
+ * ```
+ *
+ * Findings, at most one per node type and kind of finding:
+ * - a type rendered as a node (a document type, or a type listed in some
+ *   node_types) has no entry in config.node_components;
+ * - a type is unreachable: no document type leads to it through node_types,
+ *   mark_types or annotation_types, so it can never appear or be applied;
+ * - a default node type of a node array can be neither built by a custom
+ *   inserter nor from schema defaults, so inserting it (Enter) fails.
+ *
+ * @returns Warning messages, empty when the setup looks complete
+ */
+export function check_config_completeness(
+	schema: DocumentSchema,
+	config: SessionConfig | null | undefined
+): string[] {
+	const warnings: string[] = [];
+	const type_lists = (prop_def: PropertyDefinition) =>
+		Object.entries(prop_def).filter(
+			(entry): entry is [string, string[]] => entry[0].endsWith('_types') && Array.isArray(entry[1])
+		);
+
+	// Reachability from the document types, through every *_types list
+	const document_types = Object.keys(schema).filter((type) => schema[type].kind === 'document');
+	const reachable = new Set(document_types);
+	const rendered_as_node = new Set(document_types);
+	const queue = [...document_types];
+	while (queue.length > 0) {
+		const node_schema = schema[queue.shift()!];
+		for (const prop_def of Object.values(node_schema?.properties ?? {})) {
+			for (const [key, types] of type_lists(prop_def)) {
+				for (const type of types) {
+					if (!(type in schema)) continue;
+					if (key === 'node_types') rendered_as_node.add(type);
+					if (reachable.has(type)) continue;
+					reachable.add(type);
+					queue.push(type);
+				}
+			}
+		}
+	}
+
+	for (const node_type of rendered_as_node) {
+		if (!config?.node_components?.[node_type]) {
+			warnings.push(
+				`Node type '${node_type}' has no registered component and renders as UnknownNode. Add it to config.node_components.`
+			);
+		}
+	}
+
+	if (document_types.length > 0) {
+		for (const [node_type, node_schema] of Object.entries(schema)) {
+			if (reachable.has(node_type)) continue;
+			warnings.push(
+				`Node type '${node_type}' (kind '${node_schema.kind}') is not reachable from any document type and can never appear. Add it to the node_types, mark_types or annotation_types of a property, or remove it from the schema.`
+			);
+		}
+	}
+
+	// Default node types, deduped: one warning per type, naming every array
+	const default_type_owners = new Map<string, string[]>();
+	for (const [node_type, node_schema] of Object.entries(schema)) {
+		for (const [prop_name, prop_def] of Object.entries(node_schema.properties)) {
+			if (prop_def.type !== 'node_array') continue;
+			const default_type = get_default_node_type(prop_def);
+			if (!default_type) continue;
+			const owners = default_type_owners.get(default_type) ?? [];
+			owners.push(`${node_type}.${prop_name}`);
+			default_type_owners.set(default_type, owners);
+		}
+	}
+	for (const [default_type, owners] of default_type_owners) {
+		if (is_node_type_insertable(schema, config, default_type)) continue;
+		warnings.push(
+			`Node type '${default_type}' is the default node type of ${owners.join(', ')} but cannot be inserted: ${get_default_construction_error(schema, default_type)}. Define config.inserters['${default_type}'] or give its properties defaults.`
+		);
+	}
+
+	return warnings;
 }
 
 const is_text_value = (value: unknown) =>
@@ -453,6 +557,57 @@ export function validate_document(doc: Document, schema: DocumentSchema): void {
 		}
 		validate_node(node, schema, doc.nodes);
 	}
+	const cycle = find_reference_cycle(schema, doc.nodes, [doc.document_id]);
+	if (cycle) {
+		throw new Error(
+			`Document contains a reference cycle: ${cycle.join(' -> ')}. A node must not contain itself, directly or through its descendants.`
+		);
+	}
+}
+
+/**
+ * The first reference cycle reachable from `start_ids`, as the node ids
+ * along it with the repeated id at both ends (for example
+ * `['a', 'b', 'a']`), or null when there is none. Shared nodes (the same
+ * node referenced twice) are not cycles. Iterative, so deep documents do
+ * not overflow the stack. Missing nodes are skipped.
+ */
+export function find_reference_cycle(
+	schema: DocumentSchema,
+	nodes: Record<NodeId, DocumentNode>,
+	start_ids: Iterable<NodeId>
+): NodeId[] | null {
+	const done = new Set<NodeId>();
+	const on_stack = new Set<NodeId>();
+	for (const start_id of start_ids) {
+		if (done.has(start_id) || !nodes[start_id]) continue;
+		// Each frame holds a node id and the ids it references, still to visit
+		const stack: { id: NodeId; children: NodeId[]; next: number }[] = [];
+		const enter = (id: NodeId) => {
+			const children: NodeId[] = [];
+			for_each_reference(schema, nodes[id], (child_id) => children.push(child_id));
+			stack.push({ id, children, next: 0 });
+			on_stack.add(id);
+		};
+		enter(start_id);
+		while (stack.length > 0) {
+			const frame = stack[stack.length - 1];
+			if (frame.next === frame.children.length) {
+				stack.pop();
+				on_stack.delete(frame.id);
+				done.add(frame.id);
+				continue;
+			}
+			const child_id = frame.children[frame.next++];
+			if (on_stack.has(child_id)) {
+				const from = stack.findIndex((entry) => entry.id === child_id);
+				return [...stack.slice(from).map((entry) => entry.id), child_id];
+			}
+			if (done.has(child_id) || !nodes[child_id]) continue;
+			enter(child_id);
+		}
+	}
+	return null;
 }
 
 /**

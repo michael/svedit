@@ -74,3 +74,6 @@ export { escape_html, safe_html_href } from './html_utils.js';
 
 // Insertability of node types (custom inserter or schema defaults)
 export { get_default_construction_error, is_node_type_insertable } from './doc_utils.js';
+
+// Config and schema checks
+export { check_config_completeness, validate_config_components } from './doc_utils.js';
