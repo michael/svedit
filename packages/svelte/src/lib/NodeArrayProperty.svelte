@@ -288,8 +288,11 @@
 	 * lies further along) and from the writing direction otherwise: the
 	 * first node's self-end minus its self-start, read in this box's
 	 * direction, which is the array's (the array's own box when it is
-	 * empty). Both are odd under reflection, so in `right`, where every
-	 * anchor() is measured from the other edge, the sign flips and the two
+	 * empty), or the array's own when the first node has no width; a zero
+	 * sign (no width anywhere) counts as +1, so the gaps never collapse
+	 * onto the whole containing block. Both are odd under reflection, so
+	 * in `right`, where every anchor() is measured from the other edge, the
+	 * sign flips and the two
 	 * insets agree. The reference gap takes each node's nearer and further
 	 * edge (min and max of left and right), which also swap there.
 	 *
@@ -313,7 +316,14 @@
 		top: 0;
 		height: 0;
 		overflow: hidden;
-		--_wd: sign(anchor(var(--_f) self-end, 1px) - anchor(var(--_f) self-start, 0px));
+		--_wd: sign(
+			2 *
+				sign(
+					(anchor(var(--_f) self-end, 1px) - anchor(var(--_f) self-start, 0px)) * 1000 +
+						anchor(var(--_self) self-end, 1px) - anchor(var(--_self) self-start, 0px)
+				) +
+				1
+		);
 		--_d: var(--_wd);
 		--_rg: 0px;
 		left: calc(anchor(var(--_self) center, 50%) + var(--_d) * 1px);

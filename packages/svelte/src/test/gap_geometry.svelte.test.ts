@@ -50,6 +50,7 @@ const STYLES = `
 .ggr-end .xt-cells { justify-content: flex-end; }
 .ggr-deck .xt-cells { gap: 0; }
 .ggr-deck .xt-cell ~ .xt-cell { margin-left: -20px; }
+.ggr-zero .xt-cell { width: 0; }
 .ggr-positioned .xt-cells,
 .ggr-positioned .xt-cell-content { position: relative; }
 `;
@@ -237,6 +238,20 @@ describe('row gap geometry', () => {
 			expect_row(container, 5, dir);
 		});
 	}
+
+	it('keeps the gaps of a row whose only node has no width beside it', async () => {
+		const container = await setup(['zero'], 1);
+		const row = rect(container.querySelector(`[data-type="node_array"][data-path="${ROW}"]`));
+		const [cell] = cells(container, 1);
+		expect(cell.width, 'the node has no width').toBeLessThan(1);
+		for (const [kind, box] of both(container, ROW, 0)) {
+			expect(box.right, `${kind} 0 ends before the node`).toBeLessThanOrEqual(cell.left + 5);
+			expect(box.width, `${kind} 0 width`).toBeLessThan(row.width / 2);
+		}
+		for (const [kind, box] of both(container, ROW, 1)) {
+			expect(box.left, `${kind} 1 starts after the node`).toBeGreaterThanOrEqual(cell.right - 1);
+		}
+	});
 
 	it('reads a row of overlapping nodes as one row, with the gap on the overlap', async () => {
 		const container = await setup(['deck']);
