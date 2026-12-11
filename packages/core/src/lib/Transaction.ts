@@ -29,7 +29,8 @@ import {
 	validate_selection,
 	adjust_ranges_for_splice,
 	splice_text_by_code_units,
-	is_splice_stable
+	is_splice_stable,
+	utf16_to_char_offset_up
 } from './doc_utils.js';
 import type { SelectedAttachment } from './doc_utils.js';
 import type {
@@ -799,6 +800,7 @@ export default class Transaction {
 
 		const path = this.selection.path;
 		const start = get_selection_range(this.selection)!.start_offset;
+		const unit_start = char_to_utf16_offset(this.get(path).content, start);
 		// Measured in the new content: a combining mark typed after a letter
 		// joins its cluster and does not move the caret past the next character
 		const caret = this.#splice(path, start, 0, replaced_text);
@@ -807,12 +809,30 @@ export default class Transaction {
 		if (marks.length === 0 && annotations.length === 0) return this;
 
 		const text = this.get(path);
-		const length = get_char_length(replaced_text);
+		// Ranges are counted in the inserted text's own clusters. When its
+		// edges merge with the clusters around it, map them through code units
+		// into the new content, as the splice did with the caret.
+		const length = caret - start;
+		const to_inserted = (ranges: Attachment[]): Attachment[] =>
+			!is_complex_text(text.content)
+				? ranges
+				: ranges.map((range) => {
+						const offset = (char_offset: number) =>
+							utf16_to_char_offset_up(
+								text.content,
+								unit_start + char_to_utf16_offset(replaced_text, char_offset)
+							) - start;
+						return {
+							...range,
+							start_offset: offset(range.start_offset),
+							end_offset: offset(range.end_offset)
+						};
+					});
 
 		const definition = this.inspect(path);
 		const next_marks = this.#restore_marks(
 			text.marks,
-			marks,
+			to_inserted(marks) as Mark[],
 			start,
 			length,
 			definition.mark_types,
@@ -820,7 +840,7 @@ export default class Transaction {
 			false
 		);
 		const restored_annotations = this.#restore_attachments(
-			annotations,
+			to_inserted(annotations),
 			start,
 			length,
 			definition.annotation_types,

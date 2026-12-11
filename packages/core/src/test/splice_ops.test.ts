@@ -616,3 +616,29 @@ describe('splice coalescing in history batching', () => {
 		expect(current_entry(session).ops).toEqual([['splice', ['story_1', 'title'], 11, 0, 'c']]);
 	});
 });
+
+describe('insert_text with ranges, when the inserted text merges with its neighbour', () => {
+	const strong = { pasted_strong: { id: 'pasted_strong', type: 'strong' } };
+
+	it('restores a range on the clusters it covered, not past them', () => {
+		const session = create_test_session();
+		set_caret(session, 5);
+		const tr = session.tr;
+		// The acute joins the 't' before it, so 'xy' starts at cluster 5
+		tr.insert_text('́xy', [{ start_offset: 1, end_offset: 3, node_id: 'pasted_strong' }], [], strong);
+		session.apply(tr);
+		const result = title(session);
+		expect(result.content).toBe('First́xy story');
+		expect(result.marks.map((mark) => [mark.start_offset, mark.end_offset])).toEqual([[5, 7]]);
+		expect(session.selection).toMatchObject({ anchor_offset: 7, focus_offset: 7 });
+	});
+
+	it('drops a range that covered only the merged mark', () => {
+		const session = create_test_session();
+		set_caret(session, 5);
+		const tr = session.tr;
+		tr.insert_text('́xy', [{ start_offset: 0, end_offset: 1, node_id: 'pasted_strong' }], [], strong);
+		session.apply(tr);
+		expect(title(session).marks).toEqual([]);
+	});
+});

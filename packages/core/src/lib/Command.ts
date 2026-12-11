@@ -10,7 +10,8 @@ import {
 import {
 	can_switch_mark_type,
 	get_selected_range_types,
-	get_default_node_type
+	get_default_node_type,
+	is_node_type_insertable
 } from './doc_utils.js';
 import {
 	is_selection_collapsed,
@@ -45,17 +46,33 @@ function has_room(session: CommandSession, path: DocumentPath): boolean {
 }
 
 /**
+ * The default node type of the node array at `array_path` when a new node of
+ * it can be made: by a custom inserter or from schema defaults. Null when the
+ * array has no default node type or the type can't be built, so a command
+ * relying on it is disabled instead of throwing or swallowing its key.
+ */
+function get_buildable_default_type(
+	session: CommandSession,
+	array_path: DocumentPath
+): string | null {
+	const owner = session.get(array_path.slice(0, -1));
+	const definition = owner && session.schema[owner.type]?.properties[String(array_path.at(-1))];
+	if (!definition) return null;
+	const default_type = get_default_node_type(definition as NodeProperty | NodeArrayProperty);
+	if (!default_type) return null;
+	return is_node_type_insertable(session.schema, session.config, default_type)
+		? default_type
+		: null;
+}
+
+/**
  * Whether the default node type of the array at a node caret can go there:
- * the array has a default node type and room for one more node.
+ * the array has a default node type that can be built, and room for one
+ * more node.
  */
 function can_insert_default_node_at(session: CommandSession, caret: NodeSelection | null): boolean {
 	if (!caret) return false;
-	const owner = session.get(caret.path.slice(0, -1));
-	const definition = session.schema[owner.type].properties[String(caret.path.at(-1))];
-	return (
-		!!get_default_node_type(definition as NodeProperty | NodeArrayProperty) &&
-		has_room(session, caret.path)
-	);
+	return !!get_buildable_default_type(session, caret.path) && has_room(session, caret.path);
 }
 
 /**
@@ -274,7 +291,16 @@ export class BreakTextNodeCommand extends Command {
 		const owner = session.get(selection.path.slice(0, -1));
 		if (!owner || session.schema[owner.type]?.kind !== 'text') return false;
 		const array_path = selection.path.slice(0, -2);
-		return session.inspect(array_path)?.type === 'node_array' && has_room(session, array_path);
+		if (session.inspect(array_path)?.type !== 'node_array' || !has_room(session, array_path))
+			return false;
+		// Without an inserter, only a text node can take the text after the caret
+		// (see break_text_node)
+		const default_type = get_buildable_default_type(session, array_path);
+		if (!default_type) return false;
+		return (
+			typeof session.config?.inserters?.[default_type] === 'function' ||
+			session.schema[default_type]?.kind === 'text'
+		);
 	}
 
 	execute() {
@@ -336,14 +362,13 @@ export class InsertDefaultNodeCommand extends Command {
 			editable &&
 			selection?.type === 'node' &&
 			is_selection_collapsed(selection) &&
-			has_room(session, selection.path)
+			can_insert_default_node_at(session, selection)
 		);
 	}
 
 	execute() {
 		const tr = this.context.session.tr;
-		insert_default_node(tr);
-		this.context.session.apply(tr);
+		if (insert_default_node(tr)) this.context.session.apply(tr);
 	}
 }
 

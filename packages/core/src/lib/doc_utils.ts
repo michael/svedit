@@ -1331,7 +1331,7 @@ export function splice_text(
 
 // A grapheme offset for a UTF-16 offset that may fall inside a cluster;
 // such an offset moves to the end of that cluster.
-function utf16_to_char_offset_up(str: string, utf16_offset: number): number {
+export function utf16_to_char_offset_up(str: string, utf16_offset: number): number {
 	const offset = utf16_to_char_offset(str, utf16_offset);
 	return char_to_utf16_offset(str, offset) < utf16_offset ? offset + 1 : offset;
 }

@@ -1,13 +1,22 @@
 import { describe, it, expect, vi } from 'vitest';
 import Session from '../lib/Session.js';
-import { define_document_schema, fill_document_defaults } from '../lib/doc_utils.js';
+import {
+	define_document_schema,
+	fill_document_defaults,
+	is_node_type_insertable
+} from '../lib/doc_utils.js';
 import {
 	exit_break,
 	insert_default_node_before,
 	get_exit_break_caret,
 	get_node_insert_caret_before
 } from '../lib/transforms.js';
-import { ExitBreakCommand, InsertDefaultNodeBeforeCommand } from '../lib/Command.js';
+import {
+	BreakTextNodeCommand,
+	ExitBreakCommand,
+	InsertDefaultNodeBeforeCommand,
+	InsertDefaultNodeCommand
+} from '../lib/Command.js';
 import create_test_session from './create_test_session.js';
 import type { Selection } from '../lib/types.js';
 
@@ -401,6 +410,56 @@ describe('insert_default_node_before', () => {
 		expect_refused(session, insert_default_node_before);
 		commands(session).before.execute();
 		expect(session.get(['story_1', 'buttons']).nodes).toEqual(['button_1']);
+		expect(session.selection).toEqual(selection);
+	});
+});
+
+describe('insertion commands with a default type that cannot be built', () => {
+	// A section needs an author, which schema defaults can't provide, so
+	// without an inserter no command may offer to insert one
+	function session_defaulting_to_sections() {
+		const session = nested_session();
+		session.schema = structuredClone(session.schema);
+		(session.schema as any).page.properties.body.default_node_type = 'section';
+		(session.schema as any).section.properties.children.default_node_type = 'section';
+		return session;
+	}
+
+	it('disables every insertion command instead of throwing or swallowing the key', () => {
+		const session = session_defaulting_to_sections();
+		expect(is_node_type_insertable(session.schema, session.config, 'section')).toBe(false);
+		session.selection = caret(['page', 'body', 0, 'children', 0, 'children', 0, 'content'], 2);
+		const context = { session, editable: true };
+		expect(new ExitBreakCommand(context).is_enabled()).toBe(false);
+		expect(new InsertDefaultNodeBeforeCommand(context).is_enabled()).toBe(false);
+		expect(new BreakTextNodeCommand(context).is_enabled()).toBe(false);
+		session.selection = node_caret(['page', 'body'], 1);
+		expect(new InsertDefaultNodeCommand(context).is_enabled()).toBe(false);
+	});
+
+	it('enables them again once an inserter can build the type', () => {
+		const session = session_defaulting_to_sections();
+		session.config = { ...session.config, inserters: { section: () => false } };
+		session.selection = caret(['page', 'body', 0, 'children', 0, 'children', 0, 'content'], 2);
+		const context = { session, editable: true };
+		expect(new ExitBreakCommand(context).is_enabled()).toBe(true);
+		expect(new InsertDefaultNodeBeforeCommand(context).is_enabled()).toBe(true);
+		expect(new BreakTextNodeCommand(context).is_enabled()).toBe(true);
+		session.selection = node_caret(['page', 'body'], 1);
+		expect(new InsertDefaultNodeCommand(context).is_enabled()).toBe(true);
+	});
+
+	it('applies nothing when an inserter refuses a default node', () => {
+		const session = session_defaulting_to_sections();
+		// The inserter moves the selection, then refuses
+		const inserter = (tr: any) => {
+			tr.selection = node_caret(['page', 'body'], 0);
+			return false;
+		};
+		session.config = { ...session.config, inserters: { section: inserter } };
+		const selection = node_caret(['page', 'body'], 1);
+		session.selection = selection;
+		new InsertDefaultNodeCommand({ session, editable: true }).execute();
 		expect(session.selection).toEqual(selection);
 	});
 });
