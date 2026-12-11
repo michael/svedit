@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useContext, useMemo } from 'react';
 import {
 	char_slice,
 	get_char_length,
@@ -7,7 +7,9 @@ import {
 	get_selection_range,
 	calculate_fragment_ranges
 } from '@svedit/core';
+import { NodeAnchorContext } from './context.js';
 import { useSvedit } from './hooks.js';
+import { useOwnerAnchored } from './node_visibility.js';
 import { shallow_equal } from './reactive.js';
 import { anchor_style, class_names } from './react_utils.js';
 import type { ReactNode } from 'react';
@@ -78,6 +80,8 @@ export default function TextProperty({
 	...rest
 }: TextPropertyProps) {
 	const path_str = serialize_path(path);
+	// Carries its anchor name along with its node
+	const anchored = useOwnerAnchored(useContext(NodeAnchorContext));
 
 	const { session, text, is_focused, is_empty, highlight_start, highlight_end, node_components } =
 		useSvedit((context) => {
@@ -188,7 +192,7 @@ export default function TextProperty({
 			)}
 			data-type="text"
 			data-path={path_str}
-			style={anchor_style(`--${path_str}`, style)}
+			style={anchored ? anchor_style(`--${path_str}`, style) : style}
 		>
 			{children}
 		</Tag>

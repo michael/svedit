@@ -1,12 +1,21 @@
-import { useContext } from 'react';
-import { serialize_path } from '@svedit/core';
+import { useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { PATH_SEPARATOR, serialize_path } from '@svedit/core';
 import { useAttach } from './attach.js';
-import { NodeArrayMetaContext, useSveditContext } from './context.js';
+import { NodeAnchorContext, NodeArrayMetaContext, useSveditContext } from './context.js';
 import { useSvedit } from './hooks.js';
-import { shallow_equal } from './reactive.js';
+import { keyed_source, pin_key } from './node_visibility.js';
+import { Store, shallow_equal, useSnapshot } from './reactive.js';
 import { anchor_style, class_names } from './react_utils.js';
-import type { NodeArrayAttachmentContext, NodeProps, SveditRenderContext } from './types.js';
+import type {
+	NodeArrayAttachmentContext,
+	NodeProps,
+	NodeRenderContext,
+	Subscribable,
+	SveditRenderContext
+} from './types.js';
 import './Node.css';
+
+const NO_SOURCES: Subscribable[] = [];
 
 /**
  * Wrapper element for a document node. The node's type-specific content
@@ -28,8 +37,65 @@ export default function Node({
 	void _mark;
 	void _annotations;
 	const svedit = useSveditContext() as SveditRenderContext;
+	const registry = svedit.visibility_registry;
 	const path_str = serialize_path(path);
 	const node_array_meta = useContext(NodeArrayMetaContext);
+	const owner = useContext(NodeAnchorContext);
+
+	// The node array item this node renders (passed its item's path), by its
+	// item key, which stays put when the item's index shifts
+	const last_segment = path.at(-1);
+	const key =
+		node_array_meta &&
+		typeof last_segment === 'number' &&
+		path_str === `${node_array_meta.path_str}${PATH_SEPARATOR}${last_segment}`
+			? node_array_meta.keys[last_segment]
+			: undefined;
+	const items = key === undefined ? null : node_array_meta!.items;
+	// Identifies the item for selection pins, see pin_key
+	const pin = key === undefined ? undefined : pin_key(node_array_meta!.pin_scope, key);
+
+	// Outside node arrays nodes always carry their anchor name, else while
+	// near the viewport, pinned by the selection, or as one of the first two
+	// nodes of an anchored array. Subscribed by item key and pin key, so
+	// only the nodes whose own state changed re-render.
+	const sources = useMemo(
+		() =>
+			items && key !== undefined
+				? [keyed_source(items.store, key), keyed_source(registry.pins, pin!)]
+				: NO_SOURCES,
+		[items, key, pin, registry]
+	);
+	const anchored = useSnapshot(owner ? [...sources, owner.store] : sources, () => {
+		if (!items || key === undefined) return true;
+		return (
+			items.near.has(key) ||
+			registry.is_pinned(pin!) ||
+			((last_segment as number) < 2 && (owner?.anchored ?? true))
+		);
+	});
+
+	// The properties and node arrays of this node carry their anchor names
+	// along with it, and continue its pin key. Kept current during render, so
+	// children rendering in the same pass read it; the store notifies the
+	// others after the commit.
+	const [anchor_context] = useState<NodeRenderContext>(() => ({
+		anchored,
+		pin,
+		path,
+		store: new Store()
+	}));
+	/* eslint-disable react-hooks/immutability -- the context object is mutable by design, see above */
+	anchor_context.anchored = anchored;
+	anchor_context.pin = pin;
+	anchor_context.path = path;
+	/* eslint-enable react-hooks/immutability */
+	const notified_anchored = useRef(anchored);
+	useLayoutEffect(() => {
+		if (notified_anchored.current === anchored) return;
+		notified_anchored.current = anchored;
+		anchor_context.store.notify();
+	}, [anchor_context, anchored]);
 
 	const { node, is_first, is_last, range_classes, selected } = useSvedit((context) => {
 		const node = context.session.get(path);
@@ -74,29 +140,35 @@ export default function Node({
 		return { node, is_first, is_last, range_classes, selected };
 	}, shallow_equal);
 
-	const ref = useAttach(path_str, svedit.visibility_registry.track_node(path_str));
+	// Registered by item key, so index shifts don't register the node again
+	const ref = useAttach(
+		key === undefined ? `path:${path_str}` : `item:${key}`,
+		registry.track_node(items, key ?? '')
+	);
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
 	const Tag = tag as any;
 
 	return (
-		<Tag
-			{...rest}
-			ref={ref}
-			id={node.id}
-			className={class_names(
-				`node-${node.type}`,
-				className,
-				range_classes,
-				is_first && 'first',
-				is_last && 'last'
-			)}
-			data-node-id={node.id}
-			data-path={path_str}
-			data-type="node"
-			data-selected={selected ? '' : undefined}
-			style={anchor_style(`--${path_str}`, style)}
-		>
-			{children}
-		</Tag>
+		<NodeAnchorContext.Provider value={anchor_context}>
+			<Tag
+				{...rest}
+				ref={ref}
+				id={node.id}
+				className={class_names(
+					`node-${node.type}`,
+					className,
+					range_classes,
+					is_first && 'first',
+					is_last && 'last'
+				)}
+				data-node-id={node.id}
+				data-path={path_str}
+				data-type="node"
+				data-selected={selected ? '' : undefined}
+				style={anchored ? anchor_style(`--${path_str}`, style) : style}
+			>
+				{children}
+			</Tag>
+		</NodeAnchorContext.Provider>
 	);
 }

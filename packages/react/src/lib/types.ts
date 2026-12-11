@@ -6,7 +6,8 @@ import type {
 	NodeArrayAttachmentContext,
 	Session
 } from '@svedit/core';
-import type { VisibilityRegistryApi } from './node_visibility.js';
+import type { NodeArrayState, VisibilityRegistryApi } from './node_visibility.js';
+import type { Store } from './reactive.js';
 
 // Everything framework-independent (schemas, documents, selections, session
 // config, ...) comes from the @svedit/core package. This module adds the React
@@ -181,7 +182,30 @@ export type AnyComponent = ComponentType<any>;
 
 /** Internal context shared by a node array and its rendered child nodes. */
 export type NodeArrayRenderContext = {
+	/** The array's serialized path */
+	path_str: string;
+	/** The visibility state of the array's items */
+	items: NodeArrayState;
+	/** The item keys of the array as rendered (node id and occurrence) */
+	keys: readonly string[];
+	/** The array's pin scope, see pin_scope_of */
+	pin_scope: string;
 	length: number;
 	mark_for: (node_index: number) => NodeArrayAttachmentContext | null;
 	annotations_for: (node_index: number) => NodeArrayAttachmentContext[];
+};
+
+/**
+ * Internal context a Node provides to the properties and node arrays inside
+ * it. The fields are kept current by the Node; `store` notifies when
+ * `anchored` changes.
+ */
+export type NodeRenderContext = {
+	/** Whether the node carries its anchor name */
+	anchored: boolean;
+	/** The node's pin key, undefined outside node arrays */
+	pin: string | undefined;
+	/** The node's path */
+	path: DocumentPath;
+	store: Store;
 };

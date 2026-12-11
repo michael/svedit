@@ -1,13 +1,14 @@
 /* eslint-disable react-hooks/refs -- the element cache is read and replaced during render on purpose:
    it memoizes child elements across renders so unchanged siblings bail out of reconciliation. */
-import { useMemo, useRef } from 'react';
+import { useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import UnknownNode from './UnknownNode.js';
 import { serialize_path, calculate_fragment_ranges } from '@svedit/core';
 import DefaultNodeGap from './NodeGap.js';
 import DefaultNodeGapMarkers from './NodeGapMarkers.js';
 import { useAttach } from './attach.js';
-import { NodeArrayMetaContext, useSveditContext } from './context.js';
+import { NodeAnchorContext, NodeArrayMetaContext, useSveditContext } from './context.js';
 import { useSvedit } from './hooks.js';
+import { EMPTY_KEY, NodeArrayState, pin_scope_of, useOwnerAnchored } from './node_visibility.js';
 import { shallow_equal } from './reactive.js';
 import { anchor_style, class_names } from './react_utils.js';
 import type { ReactElement, ReactNode } from 'react';
@@ -163,9 +164,16 @@ export default function NodeArrayProperty({
 	...rest
 }: NodeArrayPropertyProps) {
 	const svedit = useSveditContext() as SveditRenderContext;
+	const registry = svedit.visibility_registry;
 	// Pre-joined once per path change; reused by data-path and by every
 	// NodeGap's should_position_gap call to avoid N+1 joins per render.
 	const path_str = serialize_path(path);
+	const owner = useContext(NodeAnchorContext);
+	// The array carries its anchor name along with its owning node, and so
+	// do its first two nodes
+	const anchored = useOwnerAnchored(owner);
+	// The visibility state of the items, registered by item key
+	const [items] = useState(() => new NodeArrayState());
 
 	const { session, value, is_focused, anchor_offset, focus_offset, editable, config } = useSvedit(
 		(context) => {
@@ -211,6 +219,29 @@ export default function NodeArrayProperty({
 	const annotations: Attachment[] = value.annotations;
 	const count = node_ids.length;
 	const keys = useMemo(() => item_keys(node_ids), [node_ids]);
+	// Identifies the items for pinning, see pin_scope_of. It continues the
+	// owning node's pin key, so the owner's index shifts don't reach it.
+	const owner_pin = owner?.pin;
+	const owner_path = owner?.path ?? [];
+	const owned =
+		owner_pin !== undefined &&
+		path.length > owner_path.length &&
+		owner_path.every((segment, index) => path[index] === segment);
+	const pin_scope = pin_scope_of(
+		path,
+		(lookup_path) => session.get(lookup_path),
+		owned ? { pin: owner_pin, path: owner_path } : undefined
+	);
+	// Read by the child nodes while they render, see NodeArrayRenderContext
+	const rendered = useRef({ keys, pin_scope });
+	rendered.current = { keys, pin_scope };
+
+	// Publish the committed keys and path, which moves the near state of the
+	// gaps along when the array's path shifts
+	useLayoutEffect(() => {
+		registry.update_array(items, path_str, keys);
+	}, [registry, items, path_str, keys]);
+	useLayoutEffect(() => () => registry.release_array(items), [registry, items]);
 
 	// Lets Node self-serve the marks and annotations covering a child, so
 	// node wrappers can carry range classes without every node component
@@ -219,6 +250,14 @@ export default function NodeArrayProperty({
 	const node_array_meta = useMemo<NodeArrayRenderContext>(() => {
 		const current = () => session.get(path) as NodeArray;
 		return {
+			path_str,
+			items,
+			get keys() {
+				return rendered.current.keys;
+			},
+			get pin_scope() {
+				return rendered.current.pin_scope;
+			},
 			get length() {
 				return current().nodes.length;
 			},
@@ -233,7 +272,7 @@ export default function NodeArrayProperty({
 			}
 		};
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [session, path_str]);
+	}, [session, path_str, items]);
 
 	const cache = useRef<ElementCache>({ nodes: new Map(), gaps: new Map() });
 	const next_cache: ElementCache = { nodes: new Map(), gaps: new Map() };
@@ -317,11 +356,8 @@ export default function NodeArrayProperty({
 	}
 
 	const placeholder_path = serialize_path([...path, 0]);
-	const placeholder_ref = useAttach(
-		placeholder_path,
-		svedit.visibility_registry.track_node(placeholder_path)
-	);
-	const array_ref = useAttach(path_str, svedit.visibility_registry.track_array(path_str));
+	const placeholder_ref = useAttach('placeholder', registry.track_node(items, EMPTY_KEY));
+	const array_ref = useAttach('array', registry.track_array(items));
 
 	const children: ReactNode[] = [];
 
@@ -386,7 +422,7 @@ export default function NodeArrayProperty({
 				className={class_names(className, is_focused && 'focused')}
 				data-type="node_array"
 				data-path={path_str}
-				style={anchor_style(`--${path_str}`, style)}
+				style={anchored ? anchor_style(`--${path_str}`, style) : style}
 			>
 				{children}
 			</Tag>

@@ -1,4 +1,7 @@
+import { useContext } from 'react';
 import { serialize_path } from '@svedit/core';
+import { NodeAnchorContext } from './context.js';
+import { useOwnerAnchored } from './node_visibility.js';
 import { anchor_style } from './react_utils.js';
 import type { CustomPropertyProps } from './types.js';
 import './CustomProperty.css';
@@ -16,6 +19,8 @@ export default function CustomProperty({
 	...rest
 }: CustomPropertyProps) {
 	const path_str = serialize_path(path);
+	// Carries its anchor name along with its node
+	const anchored = useOwnerAnchored(useContext(NodeAnchorContext));
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
 	const Tag = tag as any;
 	return (
@@ -24,7 +29,7 @@ export default function CustomProperty({
 			className={className}
 			data-type="property"
 			data-path={path_str}
-			style={anchor_style(`--${path_str}`, style)}
+			style={anchored ? anchor_style(`--${path_str}`, style) : style}
 		>
 			<div className="property-selectable">
 				<div className="svedit-selectable">

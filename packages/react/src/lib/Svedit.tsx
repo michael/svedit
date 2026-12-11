@@ -178,7 +178,7 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 	const focus_canvas = context.focus_canvas;
 
 	// Must run during render: descendants read the registry while rendering.
-	useNodeVisibility(context, { doc: session.doc, editable });
+	useNodeVisibility(context, { doc: session.doc, selection: session.selection, editable });
 
 	/** Expose function so parent can call it */
 	useImperativeHandle(ref, () => ({ focus_canvas }), [focus_canvas]);
