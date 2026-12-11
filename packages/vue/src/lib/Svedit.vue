@@ -393,6 +393,14 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+/* The editor is the containing block of the overlays rendered inside it
+   (node selection markers, an app's overlays), so in a scrolling pane
+   they scroll natively with the content instead of following it a frame
+   behind. No isolation: overlays must still stack above app chrome. */
+.svedit {
+	position: relative;
+}
+
 .svedit-canvas {
 	caret-color: var(--editing);
 	caret-shape: bar;
