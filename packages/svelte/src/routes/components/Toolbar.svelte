@@ -223,11 +223,11 @@
 	);
 
 	// Distance the visual viewport bottom sits above the layout viewport
-	// bottom. Chromium and Firefox resize the layout viewport when the
-	// virtual keyboard opens (interactive-widget=resizes-content), so this
-	// stays 0 there. iOS Safari only shrinks and pans the visual viewport,
-	// so the bottom toolbar must be translated up by this inset to stay
-	// visible above the keyboard, also while scrolling.
+	// bottom. Every browser now overlays the virtual keyboard and shrinks
+	// only the visual viewport (iOS Safari, and Chromium on Android, which
+	// defaults to resizes-visual), so on all platforms the bottom toolbar is
+	// translated up by this inset to stay visible above the keyboard, also
+	// while scrolling.
 	let keyboard_inset = $state(0);
 
 	$effect(() => {
