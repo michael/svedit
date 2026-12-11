@@ -60,7 +60,7 @@
  */
 
 import { markRaw, nextTick, onBeforeUnmount, onMounted, shallowReactive, toRaw, watch } from 'vue';
-import { serialize_path } from '@svedit/core';
+import { caret_side, serialize_path } from '@svedit/core';
 import type { DocumentPath, Selection } from '@svedit/core';
 
 /** Nodes within this distance (px) of the viewport count as near. */
@@ -137,19 +137,28 @@ export class NodeArrayState {
 }
 
 /**
+ * Why a node is pinned: it holds the selection (`holds`, see
+ * selection_holds), lies inside a node selection (`selected`), lies next
+ * to a node caret (`caret_before` / `caret_after`, see caret_side), or
+ * borders an expanded node selection (`pinned`).
+ */
+type Pin = 'pinned' | 'selected' | 'holds' | 'caret_before' | 'caret_after';
+
+/**
  * The serialized paths of the nodes holding or containing a selection,
  * which keep their anchor names wherever they are: the nodes along the
- * selection path, and the nodes of a node selection plus one on each side.
+ * selection path (which hold it), and the nodes of a node selection plus
+ * one on each side (which mark the sides of a node caret).
  */
 function get_selection_pins(
 	selection: Selection | null,
 	get: (path: DocumentPath) => unknown
-): Set<string> {
-	const pins = new Set<string>();
+): Map<string, Pin> {
+	const pins = new Map<string, Pin>();
 	if (!selection) return pins;
 	const path = selection.path;
 	path.forEach((segment, index) => {
-		if (typeof segment === 'number') pins.add(serialize_path(path.slice(0, index + 1)));
+		if (typeof segment === 'number') pins.set(serialize_path(path.slice(0, index + 1)), 'holds');
 	});
 	if (selection.type === 'node') {
 		const start = Math.min(selection.anchor_offset, selection.focus_offset);
@@ -157,7 +166,11 @@ function get_selection_pins(
 		try {
 			const count = (get(path) as { nodes: unknown[] }).nodes.length;
 			for (let index = Math.max(0, start - 1); index <= end && index < count; index++) {
-				pins.add(serialize_path([...path, index]));
+				const node_path = [...path, index];
+				const side = start === end ? caret_side(selection, node_path) : null;
+				const pin: Pin =
+					index >= start && index < end ? 'selected' : side ? `caret_${side}` : 'pinned';
+				pins.set(serialize_path(node_path), pin);
 			}
 		} catch {
 			// A selection that no longer resolves (e.g. after `session.doc = ...`) pins nothing more
@@ -188,7 +201,7 @@ class VisibilityRegistry {
 	edge_map: Map<string, EdgeState> = shallowReactive(new Map());
 
 	/** Serialized paths of the nodes holding or containing the selection */
-	#pins: Set<string> = shallowReactive(new Set());
+	#pins: Map<string, Pin> = shallowReactive(new Map());
 
 	/**
 	 * Toggle view classes on nodes. Opt out via
@@ -345,13 +358,28 @@ class VisibilityRegistry {
 		return this.#pins.has(path_str);
 	}
 
+	/**
+	 * Whether the node at a serialized path holds the selection at any
+	 * depth, see selection_holds.
+	 */
+	holds_selection(path_str: string): boolean {
+		return this.#pins.get(path_str) === 'holds';
+	}
+
+	/** The side of a node caret the node at a serialized path lies on, see caret_side. */
+	caret_side(path_str: string): 'before' | 'after' | null {
+		const pin = this.#pins.get(path_str);
+		return pin === 'caret_before' ? 'before' : pin === 'caret_after' ? 'after' : null;
+	}
+
 	/** Pins the nodes holding or containing the selection, see is_pinned. */
 	pin_selection(selection: Selection | null, get: (path: DocumentPath) => unknown): void {
 		const pins = get_selection_pins(selection, get);
-		for (const path_str of [...toRaw(this.#pins)]) {
+		for (const path_str of [...toRaw(this.#pins).keys()]) {
 			if (!pins.has(path_str)) this.#pins.delete(path_str);
 		}
-		for (const path_str of pins) this.#pins.add(path_str);
+		// Unchanged entries trigger nothing (Vue compares the values)
+		for (const [path_str, pin] of pins) this.#pins.set(path_str, pin);
 	}
 
 	/**
@@ -662,6 +690,8 @@ export type VisibilityRegistryApi = {
 	set_array_keys(array: NodeArrayState, path: string, keys: string[]): void;
 	release_array(array: NodeArrayState): void;
 	is_pinned(path_str: string): boolean;
+	holds_selection(path_str: string): boolean;
+	caret_side(path_str: string): 'before' | 'after' | null;
 	track_node(array: NodeArrayState | null, key: string): (el: HTMLElement) => () => void;
 	track_array(array: NodeArrayState): (el: Element) => () => void;
 };

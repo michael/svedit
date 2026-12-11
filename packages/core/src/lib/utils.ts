@@ -367,6 +367,49 @@ export function is_selection_collapsed(selection?: Selection | null): boolean {
 }
 
 /**
+ * Whether a selection lies inside the node at a path, at any depth: a text,
+ * property or node selection in one of the node's properties or in a node
+ * below it. A node selection that selects the node itself (in its parent's
+ * node array) is not held by it. Backs the `data-holds-selection` attribute
+ * of rendered nodes.
+ */
+export function selection_holds(
+	selection: Selection | null | undefined,
+	node_path: DocumentPath
+): boolean {
+	if (!selection) return false;
+	const path = selection.path;
+	if (path.length <= node_path.length) return false;
+	for (let index = 0; index < node_path.length; index++) {
+		if (path[index] !== node_path[index]) return false;
+	}
+	return true;
+}
+
+/**
+ * The side of a node caret (a collapsed node selection) the node at a path
+ * lies on, when it is a neighbour of the caret in the same node array:
+ * `'after'` for the node right before the caret (the caret is after it),
+ * `'before'` for the node right after it, else null. Backs the
+ * `data-caret-after` and `data-caret-before` attributes of rendered nodes.
+ */
+export function caret_side(
+	selection: Selection | null | undefined,
+	node_path: DocumentPath
+): 'before' | 'after' | null {
+	if (selection?.type !== 'node' || selection.anchor_offset !== selection.focus_offset) {
+		return null;
+	}
+	const index = node_path.at(-1);
+	const path = selection.path;
+	if (typeof index !== 'number' || path.length !== node_path.length - 1) return null;
+	for (let i = 0; i < path.length; i++) if (path[i] !== node_path[i]) return null;
+	if (index === selection.anchor_offset - 1) return 'after';
+	if (index === selection.anchor_offset) return 'before';
+	return null;
+}
+
+/**
  * Adjust ranges (marks or annotations) after deleting [start, end) from a
  * sequence (text characters or node array entries). Ranges that become
  * empty are dropped and their node ids reported.

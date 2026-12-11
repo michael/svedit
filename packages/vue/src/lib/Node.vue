@@ -1,7 +1,7 @@
 <script lang="ts">
 import { computed, defineComponent, h, inject, normalizeClass, provide, withDirectives } from 'vue';
 import type { PropType } from 'vue';
-import { serialize_path } from '@svedit/core';
+import { selection_holds, serialize_path } from '@svedit/core';
 import { vAttach } from './attach.js';
 import { style_to_string } from './vue_utils.js';
 import type {
@@ -96,6 +96,18 @@ export default defineComponent({
 				child_index.value < Math.max(selection.anchor_offset, selection.focus_offset)
 			);
 		});
+		// Marks the node the selection lies inside, at any depth, and the nodes
+		// on either side of a node caret. Items read their pins, so only the
+		// nodes whose state flips update; the few nodes outside node arrays
+		// (the root, nodes of node properties) check the selection path.
+		const holds_selection = computed(() =>
+			child_index.value < 0
+				? selection_holds(svedit.session.selection, props.path)
+				: svedit.visibility_registry.holds_selection(path_str.value)
+		);
+		const caret_side = computed(() =>
+			child_index.value < 0 ? null : svedit.visibility_registry.caret_side(path_str.value)
+		);
 		const is_last = computed(
 			() => node_array_meta && child_index.value === node_array_meta.length - 1
 		);
@@ -145,6 +157,9 @@ export default defineComponent({
 						'data-path': path_str.value,
 						'data-type': 'node',
 						'data-selected': selected.value ? '' : undefined,
+						'data-holds-selection': holds_selection.value ? '' : undefined,
+						'data-caret-before': caret_side.value === 'before' ? '' : undefined,
+						'data-caret-after': caret_side.value === 'after' ? '' : undefined,
 						style: `${anchored.value ? anchor_vars(path_str.value) : ''}${style_to_string(style)}`
 					},
 					slots.default?.()

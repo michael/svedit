@@ -59,6 +59,7 @@
  */
 
 import { useEffect, useLayoutEffect, useState } from 'react';
+import { caret_side } from '@svedit/core';
 import { Store, useSnapshot } from './reactive.js';
 import type { NodeRenderContext } from './types.js';
 import type { DocumentPath, NodeId, Selection } from '@svedit/core';
@@ -158,7 +159,13 @@ export class NodeArrayState {
 	}
 }
 
-type Pin = 'pinned' | 'selected';
+/**
+ * Why an item is pinned: it holds the selection (`holds`, see
+ * selection_holds), lies inside a node selection (`selected`), lies next
+ * to a node caret (`caret_before` / `caret_after`, see caret_side), or
+ * borders an expanded node selection (`pinned`).
+ */
+type Pin = 'pinned' | 'selected' | 'holds' | 'caret_before' | 'caret_after';
 type Lookup = <T>(path: Selection['path']) => T;
 
 /**
@@ -201,8 +208,9 @@ export function pin_scope_of(
 
 /**
  * The items holding or containing a selection, which keep their anchor
- * names wherever they are: the items along the selection path, and the
- * items around a node selection, of which the ones inside are selected.
+ * names wherever they are: the items along the selection path (which hold
+ * it), and the items around a node selection, of which the ones inside are
+ * selected and the two around a node caret mark its sides.
  */
 function get_selection_pins(selection: Selection | null, get: Lookup): Map<string, Pin> {
 	const pins = new Map<string, Pin>();
@@ -218,7 +226,7 @@ function get_selection_pins(selection: Selection | null, get: Lookup): Map<strin
 				continue;
 			}
 			const key = item_key(get<{ nodes: NodeId[] }>(path.slice(0, index)).nodes, segment);
-			pins.set(pin_key(scope, key), 'pinned');
+			pins.set(pin_key(scope, key), 'holds');
 			scope += `.${key}`;
 		}
 		if (selection.type === 'node') {
@@ -230,7 +238,9 @@ function get_selection_pins(selection: Selection | null, get: Lookup): Map<strin
 				const occurrence = occurrences.get(nodes[index]) ?? 0;
 				occurrences.set(nodes[index], occurrence + 1);
 				if (index < start - 1) continue;
-				const pin = index >= start && index < end ? 'selected' : 'pinned';
+				const side = start === end ? caret_side(selection, [...path, index]) : null;
+				const pin: Pin =
+					index >= start && index < end ? 'selected' : side ? `caret_${side}` : 'pinned';
 				pins.set(pin_key(scope, `${nodes[index]}:${occurrence}`), pin);
 			}
 		}
@@ -378,6 +388,20 @@ class VisibilityRegistry {
 	/** Whether the item (see pin_key) holds or contains the selection. */
 	is_pinned(key: string): boolean {
 		return this.#pinned.has(key);
+	}
+
+	/**
+	 * Whether the item (see pin_key) holds the selection at any depth, see
+	 * selection_holds.
+	 */
+	holds_selection(key: string): boolean {
+		return this.#pinned.get(key) === 'holds';
+	}
+
+	/** The side of a node caret the item (see pin_key) lies on, see caret_side. */
+	caret_side(key: string): 'before' | 'after' | null {
+		const pin = this.#pinned.get(key);
+		return pin === 'caret_before' ? 'before' : pin === 'caret_after' ? 'after' : null;
 	}
 
 	/** Pins the items holding or containing the selection, see is_pinned. */
@@ -759,6 +783,8 @@ export type VisibilityRegistryApi = {
 	get_array_indices(array_path_str: string): Set<number>;
 	get_array_store(array_path_str: string): Store;
 	is_pinned(key: string): boolean;
+	holds_selection(key: string): boolean;
+	caret_side(key: string): 'before' | 'after' | null;
 	update_array(array: NodeArrayState, path_str: string, keys: readonly string[]): void;
 	release_array(array: NodeArrayState): void;
 	track_node(array: NodeArrayState | null, key: string): (el: HTMLElement) => () => void;

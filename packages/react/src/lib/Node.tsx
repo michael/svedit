@@ -1,6 +1,6 @@
 import { useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
-import { PATH_SEPARATOR, serialize_path } from '@svedit/core';
+import { PATH_SEPARATOR, selection_holds, serialize_path } from '@svedit/core';
 import { useAttach } from './attach.js';
 import { NodeAnchorContext, NodeArrayMetaContext, useSveditContext } from './context.js';
 import { useSvedit } from './hooks.js';
@@ -90,6 +90,14 @@ export default function Node({
 		);
 	});
 
+	// Marks the item that holds the selection at any depth, and the items on
+	// either side of a node caret. Read from the pins by pin key, so only the
+	// nodes whose state flips re-render.
+	const item_state = useSnapshot(sources, () => {
+		if (pin === undefined) return null;
+		return registry.holds_selection(pin) ? 'holds' : registry.caret_side(pin);
+	});
+
 	// The properties and node arrays of this node carry their anchor names
 	// along with it, and continue its pin key. Kept current during render, so
 	// children rendering in the same pass read it; the store notifies the
@@ -112,8 +120,11 @@ export default function Node({
 		anchor_context.store.notify();
 	}, [anchor_context, anchored]);
 
-	const { node, is_first, is_last, range_classes, selected } = useSvedit((context) => {
+	const { node, is_first, is_last, range_classes, selected, holds_path } = useSvedit((context) => {
 		const node = context.session.get(path);
+		// The few nodes outside node arrays (the root, nodes of node
+		// properties) check the selection path instead of a pin
+		const holds_path = key === undefined && selection_holds(context.session.selection, path);
 		const child_index = node_array_meta ? (path.at(-1) as number) : -1;
 		// Marks the node inside a node selection, whose native highlight is
 		// hidden. selection_at only re-evaluates while the selection is in the
@@ -152,7 +163,7 @@ export default function Node({
 			}
 			range_classes = classes.join(' ');
 		}
-		return { node, is_first, is_last, range_classes, selected };
+		return { node, is_first, is_last, range_classes, selected, holds_path };
 	}, shallow_equal);
 
 	// Registered by item key, so index shifts don't register the node again
@@ -180,6 +191,9 @@ export default function Node({
 				data-path={path_str}
 				data-type="node"
 				data-selected={selected ? '' : undefined}
+				data-holds-selection={holds_path || item_state === 'holds' ? '' : undefined}
+				data-caret-before={item_state === 'before' ? '' : undefined}
+				data-caret-after={item_state === 'after' ? '' : undefined}
 				style={anchored ? node_anchor_style(path_str, style) : style}
 			>
 				{children}

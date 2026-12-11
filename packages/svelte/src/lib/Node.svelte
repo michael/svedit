@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { getContext, setContext } from 'svelte';
-	import { serialize_path, paths_equal } from '@svedit/core';
+	import { serialize_path, paths_equal, selection_holds } from '@svedit/core';
 	import { FIRST, LAST, SECOND, pin_key } from './node_visibility.svelte.js';
 	import { PathTracker } from './stable.svelte.js';
 	import type {
@@ -54,6 +54,16 @@
 		`--node-anchor: --${path_str}; --node-box: --box-${path_str};`;
 	// Marks the node inside a node selection, whose native highlight is hidden
 	let selected = $derived(!!pin && svedit.visibility_registry.is_selected(pin));
+	// Marks the node the selection lies inside, at any depth, and the nodes
+	// on either side of a node caret. Items read their pins, so only the
+	// nodes whose state flips update; the few nodes outside node arrays
+	// (the root, nodes of node properties) check the selection path.
+	let holds_selection = $derived(
+		pin
+			? svedit.visibility_registry.holds_selection(pin)
+			: selection_holds(svedit.session.selection, path)
+	);
+	let caret_side = $derived(pin ? svedit.visibility_registry.caret_side(pin) : null);
 	// The properties of this node carry their anchor names along with it,
 	// and root their paths at it
 	setContext<NodeRenderContext>('node_anchor', {
@@ -111,6 +121,9 @@
 	data-path={tracker.path_str}
 	data-type="node"
 	data-selected={selected ? '' : undefined}
+	data-holds-selection={holds_selection ? '' : undefined}
+	data-caret-before={caret_side === 'before' ? '' : undefined}
+	data-caret-after={caret_side === 'after' ? '' : undefined}
 	style="{anchored ? anchor_vars(serialize_path(path)) : ''}{style}"
 	{...rest}
 	{@attach (el: HTMLElement) => {
