@@ -300,7 +300,7 @@ describe('validation cost of ops from outside the session', () => {
 		page: {
 			kind: 'document',
 			properties: {
-				title: { type: 'text' },
+				title: { type: 'text', allow_newlines: false },
 				body: { type: 'node_array', node_types: ['box'] }
 			}
 		},
