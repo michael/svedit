@@ -27,7 +27,13 @@ export {
 	validate_node,
 	get_referencing_node_ids,
 	op_node_id,
-	root_path
+	root_path,
+	// Insertability of node types (custom inserter or schema defaults)
+	get_default_construction_error,
+	is_node_type_insertable,
+	// Config and schema checks
+	check_config_completeness,
+	validate_config_components
 } from './doc_utils.js';
 export { apply_ops } from './ops.js';
 
@@ -55,9 +61,9 @@ export {
 	read_target_selection,
 	apply_input,
 	park_dom_selection,
-	warn_duplicate_paths
+	warn_duplicate_paths,
+	node_region_selection
 } from './dom_selection.js';
-export { node_region_selection } from './dom_selection.js';
 
 export type {
 	HtmlPasteConfig,
@@ -72,12 +78,6 @@ export type {
 export { export_text_html } from './html_export.js';
 export type { MarkHtmlExporter } from './html_export.js';
 export { escape_html, safe_html_href } from './html_utils.js';
-
-// Insertability of node types (custom inserter or schema defaults)
-export { get_default_construction_error, is_node_type_insertable } from './doc_utils.js';
-
-// Config and schema checks
-export { check_config_completeness, validate_config_components } from './doc_utils.js';
 
 // Dev reload hold, called by the editors
 export { hold_dev_reloads } from './dev_hold_reloads.js';
