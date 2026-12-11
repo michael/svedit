@@ -22,7 +22,8 @@ import NodeGap from '../lib/NodeGap.vue';
 import SveditTest from './testing_components/SveditTest.vue';
 import SveditContextProbe from './testing_components/SveditContextProbe.vue';
 import { settle } from './test_utils.js';
-import type { Document, DocumentPath } from '../lib/types.js';
+import { item_keys as compute_item_keys } from '../lib/vue_utils.js';
+import type { Document, DocumentPath, NodeId } from '../lib/types.js';
 
 const COUNT = 20;
 
@@ -292,3 +293,35 @@ function expect_body_matches(container: Element, session: Session<any>) {
 		expect(gap.dataset.gapOffset).toBe(String(index));
 	});
 }
+
+describe('item_keys', () => {
+	it('keys each item by id and occurrence', () => {
+		expect(compute_item_keys(['a', 'b', 'a', 'c', 'a', 'b'])).toEqual([
+			'a:0',
+			'b:0',
+			'a:1',
+			'c:0',
+			'a:2',
+			'b:1'
+		]);
+		expect(compute_item_keys([])).toEqual([]);
+	});
+
+	it('reads every id once', () => {
+		// Counting earlier occurrences per item reads O(n²) ids: 50 million
+		// reads for 10,000 items. One pass reads each id once.
+		const n = 10_000;
+		const ids: NodeId[] = Array.from({ length: n }, (_, i) => `n_${i % 100}`);
+		let reads = 0;
+		const counted = new Proxy(ids, {
+			get(target, property, receiver) {
+				if (typeof property === 'string' && /^\d+$/.test(property)) reads += 1;
+				return Reflect.get(target, property, receiver);
+			}
+		});
+		const keys = compute_item_keys(counted);
+		expect(keys.length).toBe(n);
+		expect(keys[n - 1]).toBe(`n_99:${n / 100 - 1}`);
+		expect(reads).toBeLessThanOrEqual(n);
+	});
+});

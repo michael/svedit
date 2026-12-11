@@ -6,7 +6,7 @@ import { serialize_path, calculate_fragment_ranges, paths_equal } from '@svedit/
 import DefaultNodeGap from './NodeGap.vue';
 import DefaultNodeGapMarkers from './NodeGapMarkers.vue';
 import { vAttach } from './attach.js';
-import { style_to_string } from './vue_utils.js';
+import { item_keys, style_to_string } from './vue_utils.js';
 import type {
 	DocumentPath,
 	NodeArrayAttachmentContext,
@@ -122,16 +122,8 @@ export default defineComponent({
 			return fragments;
 		}
 
-		// Keyed by id and occurrence, so repeated references keep stable keys.
-		// One pass over the ids, not one count per item.
-		const keys = computed(() => {
-			const occurrences = new Map<NodeId, number>();
-			return node_ids.value.map((id) => {
-				const occurrence = occurrences.get(id) ?? 0;
-				occurrences.set(id, occurrence + 1);
-				return `${id}:${occurrence}`;
-			});
-		});
+		// Keyed by id and occurrence, so repeated references keep stable keys
+		const keys = computed(() => item_keys(node_ids.value));
 
 		// Not reactive: read and written while rendering
 		const child_props = new Map<
