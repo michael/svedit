@@ -989,7 +989,8 @@ describe('text caret reveal', () => {
 			session.ingest([['splice', [description_id, 'description'], 0, 0, 'ab']], {
 				origin: 'peer'
 			});
-			expect(session.selection?.anchor_offset).toBe(3);
+			const shifted = session.selection;
+			expect(shifted?.type === 'text' && shifted.anchor_offset).toBe(3);
 			await settle();
 
 			const caret = caret_rect(container, 3);
