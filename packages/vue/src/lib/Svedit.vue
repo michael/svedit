@@ -22,6 +22,7 @@ import {
 	selections_equal,
 	apply_composition,
 	apply_input,
+	paths_equal,
 	warn_duplicate_paths
 } from '@svedit/core';
 import { create_node_visibility } from './node_visibility.js';
@@ -59,7 +60,14 @@ const props = withDefaults(
 const editable = defineModel<boolean>('editable', { default: false });
 
 const canvas_el = ref<HTMLElement>();
-const root_node = computed(() => props.session.get(props.path));
+// Every node path derives from the root path, so it keeps its identity
+// while its segments stay the same. Apps may pass an expression that
+// depends on the whole document (e.g. `:path="[session.doc.document_id]"`),
+// a fresh array on every edit, which would otherwise re-render every node.
+const root_path = computed<DocumentPath>((previous) =>
+	previous && paths_equal(previous, props.path) ? previous : props.path
+);
+const root_node = computed(() => props.session.get(root_path.value));
 const Overlays = computed(() => props.session.config.system_components?.overlays);
 const NodeSelectionMarkers = computed(
 	() =>
@@ -258,7 +266,7 @@ async function onpaste(event: ClipboardEvent) {
 	if (!canvas_el.value?.contains(document.activeElement)) return;
 	if (is_form_field_event(event)) return;
 	event.preventDefault();
-	await paste(session, event.clipboardData, props.path);
+	await paste(session, event.clipboardData, root_path.value);
 }
 
 // The keymap pushed on focus. Blur removes exactly this one: session.keymap
@@ -387,7 +395,7 @@ onBeforeUnmount(() => {
 			@blur="handle_canvas_blur"
 			@pointerdown="pointer_down_inside = true"
 		>
-			<component :is="RootComponent" :path="path" />
+			<component :is="RootComponent" :path="root_path" />
 		</div>
 	</div>
 </template>

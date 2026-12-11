@@ -1,6 +1,11 @@
 import type Session from './Session.js';
 import type { VisibilityRegistryApi } from './node_visibility.js';
-import type { DocumentPath, DocumentSchema, NodeArrayAttachmentContext } from '@svedit/core';
+import type {
+	DocumentPath,
+	DocumentSchema,
+	NodeArrayAttachmentContext,
+	NodeSelection
+} from '@svedit/core';
 
 // Everything framework-independent (schemas, documents, selections, session
 // config, ...) comes from the @svedit/core package. This module adds the Vue
@@ -110,6 +115,8 @@ export type SveditRenderContext<S extends DocumentSchema = DocumentSchema> = Sve
 /** Internal context shared by a node array and its rendered child nodes. */
 export type NodeArrayRenderContext = {
 	length: number;
+	/** The node selection in the node array, if any */
+	node_selection: NodeSelection | null;
 	mark_for: (node_index: number) => NodeArrayAttachmentContext | null;
 	annotations_for: (node_index: number) => NodeArrayAttachmentContext[];
 };

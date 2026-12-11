@@ -2,7 +2,7 @@
 import { computed, defineComponent, h, inject, provide, withDirectives } from 'vue';
 import type { PropType, VNode } from 'vue';
 import UnknownNode from './UnknownNode.vue';
-import { serialize_path, calculate_fragment_ranges } from '@svedit/core';
+import { serialize_path, calculate_fragment_ranges, paths_equal } from '@svedit/core';
 import DefaultNodeGap from './NodeGap.vue';
 import DefaultNodeGapMarkers from './NodeGapMarkers.vue';
 import { vAttach } from './attach.js';
@@ -15,8 +15,42 @@ import type {
 	Attachment,
 	Mark,
 	NodeArrayRenderContext,
+	NodeSelection,
 	SveditRenderContext
 } from './types.js';
+
+/** The props of a rendered child node, reused while they stay equal. */
+type ChildProps = {
+	path: DocumentPath;
+	mark: NodeArrayAttachmentContext | null;
+	annotations: NodeArrayAttachmentContext[];
+};
+
+function attachment_context_equal(
+	a: NodeArrayAttachmentContext | null,
+	b: NodeArrayAttachmentContext | null
+): boolean {
+	if (a === b) return true;
+	if (!a || !b) return false;
+	return (
+		a.start_offset === b.start_offset &&
+		a.end_offset === b.end_offset &&
+		a.node_id === b.node_id &&
+		a.index === b.index &&
+		a.node === b.node &&
+		a.is_start === b.is_start &&
+		a.is_middle === b.is_middle &&
+		a.is_end === b.is_end
+	);
+}
+
+function attachment_contexts_equal(
+	a: NodeArrayAttachmentContext[],
+	b: NodeArrayAttachmentContext[]
+): boolean {
+	if (a.length !== b.length) return false;
+	return a.every((context, index) => attachment_context_equal(context, b[index]));
+}
 
 /**
  * Renders a node_array property: the child nodes interleaved with node
@@ -25,6 +59,11 @@ import type {
  * Rendered with a render function so all children are inserted as one
  * flat, keyed list — no Vue fragment anchors (empty text nodes) end up
  * between gaps and nodes inside the contenteditable canvas.
+ *
+ * Child props are cached per key and reused as long as they are equal
+ * (path, mark and annotation context). Vue skips updating a child whose
+ * props keep their identity, so a change in one node leaves its siblings
+ * untouched when the array renders again.
  */
 export default defineComponent({
 	name: 'NodeArrayProperty',
@@ -83,12 +122,56 @@ export default defineComponent({
 			return fragments;
 		}
 
-		function get_node_key(node_id: NodeId, index: number): string {
-			let occurrence = 0;
-			for (let current_index = 0; current_index < index; current_index++) {
-				if (node_ids.value[current_index] === node_id) occurrence += 1;
+		// Keyed by id and occurrence, so repeated references keep stable keys.
+		// One pass over the ids, not one count per item.
+		const keys = computed(() => {
+			const occurrences = new Map<NodeId, number>();
+			return node_ids.value.map((id) => {
+				const occurrence = occurrences.get(id) ?? 0;
+				occurrences.set(id, occurrence + 1);
+				return `${id}:${occurrence}`;
+			});
+		});
+
+		// Not reactive: read and written while rendering
+		const child_props = new Map<
+			string,
+			{ parent_path: DocumentPath; index: number; props: ChildProps }
+		>();
+
+		function get_child_props(
+			key: string,
+			index: number,
+			mark: NodeArrayAttachmentContext | null,
+			annotations: NodeArrayAttachmentContext[]
+		): ChildProps {
+			const cached = child_props.get(key);
+			const parent_path = props.path;
+			const same_path =
+				!!cached &&
+				cached.index === index &&
+				(cached.parent_path === parent_path || paths_equal(cached.parent_path, parent_path));
+			// An equal parent path compares by identity next time
+			if (same_path) cached!.parent_path = parent_path;
+			const next: ChildProps = {
+				path: same_path ? cached!.props.path : [...parent_path, index],
+				mark:
+					cached && attachment_context_equal(cached.props.mark, mark) ? cached.props.mark : mark,
+				annotations:
+					cached && attachment_contexts_equal(cached.props.annotations, annotations)
+						? cached.props.annotations
+						: annotations
+			};
+			if (
+				!cached ||
+				next.path !== cached.props.path ||
+				next.mark !== cached.props.mark ||
+				next.annotations !== cached.props.annotations
+			) {
+				child_props.set(key, { parent_path, index, props: next });
+				return next;
 			}
-			return `${node_id}:${occurrence}`;
+			return cached.props;
 		}
 
 		function get_range_context(
@@ -131,19 +214,27 @@ export default defineComponent({
 			return get_covering_ranges(marks.value, node_index)[0] ?? null;
 		}
 
+		// The node selection in this array. Its gaps read their endpoints from
+		// here, so a selection change re-evaluates only the gaps of the arrays
+		// it enters, leaves or moves in.
+		const node_selection = computed<NodeSelection | null>(() => {
+			const selection = svedit.session.selection;
+			return selection?.type === 'node' && serialize_path(selection.path) === path_str.value
+				? selection
+				: null;
+		});
 		// Mirrors the TextProperty pattern: a `focused` class follows
 		// the model selection. Used by the CSS rule below to hide the empty-array
 		// NodeGap while the caret is in the placeholder, so its <br> isn't a
 		// second arrow-key stop (issue #260).
-		const is_focused = computed(
-			() =>
-				svedit.session.selection?.type === 'node' &&
-				serialize_path(svedit.session.selection.path) === path_str.value
-		);
+		const is_focused = computed(() => node_selection.value !== null);
 
 		provide<NodeArrayRenderContext>('node_array_meta', {
 			get length() {
 				return node_ids.value.length;
+			},
+			get node_selection() {
+				return node_selection.value;
 			},
 			// Lets Node self-serve the marks and annotations covering a child, so
 			// node wrappers can carry range classes without every node component
@@ -162,9 +253,8 @@ export default defineComponent({
 			nodes_slice.forEach((id, slice_index) => {
 				const index = start_index + slice_index;
 				const node = svedit.session.get(id);
-				const mark = get_mark(index);
-				const node_annotations = get_annotation_contexts(index);
-				const key = get_node_key(id, index);
+				const key = keys.value[index];
+				const child = get_child_props(key, index, get_mark(index), get_annotation_contexts(index));
 				// The gap before a node is keyed with the node, so it stays with
 				// the node across reorders (mirrors the keyed each block that
 				// owned both the gap and the node).
@@ -178,16 +268,9 @@ export default defineComponent({
 				);
 				const Component = svedit.session.config.node_components[node.type];
 				if (Component) {
-					children.push(
-						h(Component, {
-							key,
-							path: [...props.path, index],
-							mark,
-							annotations: node_annotations
-						})
-					);
+					children.push(h(Component, { key, ...child }));
 				} else {
-					children.push(h(UnknownNode, { key, path: [...props.path, index] }));
+					children.push(h(UnknownNode, { key, path: child.path }));
 				}
 			});
 			return children;
@@ -199,6 +282,11 @@ export default defineComponent({
 			const extra_style = style_to_string(style);
 			const children: VNode[] = [];
 			const count = node_ids.value.length;
+			// Drops the props of keys that left the array
+			const live_keys = new Set(keys.value);
+			for (const key of child_props.keys()) {
+				if (!live_keys.has(key)) child_props.delete(key);
+			}
 
 			if (count === 0 && svedit.editable) {
 				const placeholder_path = serialize_path([...props.path, 0]);

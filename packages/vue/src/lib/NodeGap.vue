@@ -2,7 +2,7 @@
 import { computed, inject } from 'vue';
 import { serialize_path } from '@svedit/core';
 import { should_position_gap } from './node_visibility.js';
-import type { DocumentPath, SveditRenderContext } from './types.js';
+import type { DocumentPath, NodeArrayRenderContext, SveditRenderContext } from './types.js';
 
 /**
  * ┌─────────────────────────────────────────────────────────────────┐
@@ -56,6 +56,8 @@ import type { DocumentPath, SveditRenderContext } from './types.js';
  * plain `.node-gap` placeholder without editable internals.
  */
 const svedit = inject<SveditRenderContext>('svedit')!;
+// The array's node selection, derived once per array and shared by its gaps
+const node_array = inject<NodeArrayRenderContext | undefined>('node_array_meta', undefined);
 const props = withDefaults(
 	defineProps<{ array_path: DocumentPath; offset: number; count: number; empty?: boolean }>(),
 	{ empty: false }
@@ -81,6 +83,17 @@ const positioned = computed(
 			props.empty
 		)
 );
+
+// A gap holding a node selection endpoint is never culled: the browser
+// moves a selection endpoint out of a display:none element on the next
+// drag or shift+click, which pulls the adjacent node into the selection.
+const is_selection_endpoint = computed(() => {
+	const selection = node_array?.node_selection;
+	return (
+		!!selection &&
+		(selection.anchor_offset === props.offset || selection.focus_offset === props.offset)
+	);
+});
 
 const gap_style = computed(() => {
 	if (!is_editable.value) return '';
@@ -119,7 +132,14 @@ function cycle_z_index(e: MouseEvent) {
 	<div
 		v-if="is_editable"
 		class="node-gap"
-		:class="{ 'gap-before': is_first, 'gap-after': !is_first, empty, last: is_last, positioned }"
+		:class="{
+			'gap-before': is_first,
+			'gap-after': !is_first,
+			empty,
+			last: is_last,
+			positioned,
+			'selection-endpoint': is_selection_endpoint
+		}"
 		:data-type="type"
 		:data-gap-array-path="path_str"
 		:data-gap-offset="offset"
@@ -166,9 +186,11 @@ function cycle_z_index(e: MouseEvent) {
 	 * and DOM Ranges may still point into display:none elements, so
 	 * programmatic node selections targeting off-screen gaps keep working.
 	 * Empty-array gaps are excluded: they must stay clickable/visible even
-	 * before reconcile positions them.
+	 * before reconcile positions them. Gaps holding a node selection
+	 * endpoint are excluded too: they keep a 0×0 box so the browser never
+	 * moves the selection out of them.
 	 */
-.node-gap:not(.positioned):not(.empty) .svedit-selectable {
+.node-gap:not(.positioned):not(.empty):not(.selection-endpoint) .svedit-selectable {
 	display: none;
 }
 
