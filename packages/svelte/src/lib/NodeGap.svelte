@@ -31,9 +31,18 @@
 	 * │    the whitespace above/below (column) or left/right (row) of   │
 	 * │    the first/last node. They only clamp when the consumer       │
 	 * │    explicitly opts in via --node-caret-boundary(-x/-y).         │
-	 * │ 2. Gaps MUST NEVER overlap nodes. They render strictly in the   │
-	 * │    whitespace between nodes (mid gaps) or outside the node      │
-	 * │    array bounds (edge gaps). Never on top of a node.            │
+	 * │ 2. Gaps MUST NEVER cover nodes. They render in the whitespace   │
+	 * │    between nodes (mid gaps) or outside the node array bounds    │
+	 * │    (edge gaps). The geometry allows three overlaps; they are    │
+	 * │    intended, do not "fix" them:                                 │
+	 * │    - A mid gap whose whitespace is narrower than --_gm is       │
+	 * │      centred on it and may overlap each neighbour by up to      │
+	 * │      --_gm / 2 (touching nodes, zero-gap grids).                │
+	 * │    - An edge gap clamped by --node-caret-boundary closer than   │
+	 * │      --_eg to its node keeps its size and reaches into the      │
+	 * │      node by up to --_eg.                                       │
+	 * │    - Edge gaps of a nested array extend outward (rule 1), so    │
+	 * │      they may lie over a touching node of the enclosing array.  │
 	 * └─────────────────────────────────────────────────────────────────┘
 	 *
 	 * Invisible keyboard caret selectable and gap hit area, rendered as a
@@ -291,6 +300,11 @@
 			calc(var(--_mid) + var(--_R) * 9999999px),
 			calc(var(--_s-b) + var(--_C) * 9999999px)
 		);
+		/* The last branch of left is a safety clamp for wrap: it pins the gap
+		   inside the CB when current/next wrap across rows. Disabled in
+		   nowrap/horizontal-scroll where next is side-by-side on the same row
+		   (n-l > s-r) — there the other branches position correctly and this
+		   clamp would wrongly force the gap to CB right minus eg. */
 		left: min(
 			calc(var(--_s-l) + var(--_R) * 9999999px),
 			calc(var(--_s-r) + var(--_C) * 9999999px),
@@ -298,15 +312,10 @@
 				(var(--_s-r) + var(--_n-l)) / 2 - var(--_gm) / 2 + max(0px, var(--_s-r) - var(--_n-l)) *
 					999 + var(--_C) * 9999999px
 			),
-			/* Safety clamp for wrap: pins gap inside CB when current/next
-			   wrap across rows. Disabled in nowrap/horizontal-scroll where
-			   next is side-by-side on the same row (n-l > s-r) — there
-			   the other branches position correctly and this clamp would
-			   wrongly force the gap to CB right minus eg. */
 			calc(
-					100% - var(--_eg) + max(0px, var(--_n-l) - var(--_s-r) + 0.5px) * 9999 + var(--_C) *
-						9999999px
-				)
+				100% - var(--_eg) + max(0px, var(--_n-l) - var(--_s-r) + 0.5px) * 9999 + var(--_C) *
+					9999999px
+			)
 		);
 		right: min(
 			calc(var(--_s-r) + var(--_R) * 9999999px),

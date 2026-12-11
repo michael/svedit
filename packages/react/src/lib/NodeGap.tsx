@@ -16,9 +16,18 @@ import './NodeGap.css';
  * │    the whitespace above/below (column) or left/right (row) of   │
  * │    the first/last node. They only clamp when the consumer       │
  * │    explicitly opts in via --node-caret-boundary(-x/-y).         │
- * │ 2. Gaps MUST NEVER overlap nodes. They render strictly in the   │
- * │    whitespace between nodes (mid gaps) or outside the node      │
- * │    array bounds (edge gaps). Never on top of a node.            │
+ * │ 2. Gaps MUST NEVER cover nodes. They render in the whitespace   │
+ * │    between nodes (mid gaps) or outside the node array bounds    │
+ * │    (edge gaps). The geometry allows three overlaps; they are    │
+ * │    intended, do not "fix" them:                                 │
+ * │    - A mid gap whose whitespace is narrower than --_gm is       │
+ * │      centred on it and may overlap each neighbour by up to      │
+ * │      --_gm / 2 (touching nodes, zero-gap grids).                │
+ * │    - An edge gap clamped by --node-caret-boundary closer than   │
+ * │      --_eg to its node keeps its size and reaches into the      │
+ * │      node by up to --_eg.                                       │
+ * │    - Edge gaps of a nested array extend outward (rule 1), so    │
+ * │      they may lie over a touching node of the enclosing array.  │
  * └─────────────────────────────────────────────────────────────────┘
  *
  * Invisible keyboard caret selectable and gap hit area.

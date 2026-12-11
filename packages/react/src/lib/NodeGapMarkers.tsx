@@ -18,9 +18,19 @@ import './NodeGapMarkers.css';
  * │    whitespace above/below (column) or left/right (row) of the  │
  * │    first/last node. They only clamp inward when the consumer   │
  * │    explicitly opts in via --node-caret-boundary(-x/-y).        │
- * │ 2. Markers MUST NEVER overlap nodes. They render strictly in   │
- * │    the whitespace between nodes (mid markers) or outside the   │
- * │    node array bounds (edge markers). Never on top of a node.  │
+ * │ 2. Markers MUST NEVER cover nodes. Mid markers stay in the      │
+ * │    whitespace between nodes, edge markers outside the node      │
+ * │    array bounds. They follow the gaps, with the same intended   │
+ * │    overlaps (markers have pointer-events: none, so these only   │
+ * │    paint):                                                      │
+ * │    - A mid marker whose whitespace is narrower than --_gm is    │
+ * │      centred on it and may overlap each neighbour by up to      │
+ * │      --_gm / 2.                                                 │
+ * │    - An edge marker clamped by --node-caret-boundary closer     │
+ * │      than --_gm to its node reaches into the node by up to      │
+ * │      --_gm.                                                     │
+ * │    - Edge markers of a nested array extend outward (rule 1), so │
+ * │      they may lie over a touching node of the enclosing array.  │
  * └─────────────────────────────────────────────────────────────────┘
  *
  * Renders insertion gap markers for a single node_array.

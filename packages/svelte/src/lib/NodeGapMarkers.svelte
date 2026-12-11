@@ -13,9 +13,19 @@
 	 * │    whitespace above/below (column) or left/right (row) of the  │
 	 * │    first/last node. They only clamp inward when the consumer   │
 	 * │    explicitly opts in via --node-caret-boundary(-x/-y).        │
-	 * │ 2. Markers MUST NEVER overlap nodes. They render strictly in   │
-	 * │    the whitespace between nodes (mid markers) or outside the   │
-	 * │    node array bounds (edge markers). Never on top of a node.  │
+	 * │ 2. Markers MUST NEVER cover nodes. Mid markers stay in the      │
+	 * │    whitespace between nodes, edge markers outside the node      │
+	 * │    array bounds. They follow the gaps, with the same intended   │
+	 * │    overlaps (markers have pointer-events: none, so these only   │
+	 * │    paint):                                                      │
+	 * │    - A mid marker whose whitespace is narrower than --_gm is    │
+	 * │      centred on it and may overlap each neighbour by up to      │
+	 * │      --_gm / 2.                                                 │
+	 * │    - An edge marker clamped by --node-caret-boundary closer     │
+	 * │      than --_gm to its node reaches into the node by up to      │
+	 * │      --_gm.                                                     │
+	 * │    - Edge markers of a nested array extend outward (rule 1), so │
+	 * │      they may lie over a touching node of the enclosing array.  │
 	 * └─────────────────────────────────────────────────────────────────┘
 	 *
 	 * Insertion gap markers of a single node_array, rendered for the gaps
@@ -284,6 +294,16 @@
 			),
 			calc(anchor(var(--_p) bottom) + var(--_C) * 9999999px)
 		);
+		/* The fourth branch of left is wrap narrowing: it centers the marker in
+		   a gap-width region at prev_right. The + 0.5px disables this branch for
+		   zero-gap grids (items touching) where gap/2 - max(gap,--_gm)/2 would
+		   incorrectly shift left by 8px. */
+		/* The fifth branch of left is a safety clamp for wrap: it pins the
+		   marker inside the CB when prev/next wrap across rows (so the marker
+		   ends at the right edge of row 1). Disabled in nowrap/horizontal-scroll
+		   where p and n are side-by-side on the same row — there the other
+		   branches position correctly and this clamp would wrongly force the
+		   marker to the CB right. */
 		left: min(
 			calc(anchor(var(--_p) left) + var(--_R) * 9999999px),
 			calc(anchor(var(--_p) right) + var(--_C) * 9999999px),
@@ -291,26 +311,17 @@
 				(anchor(var(--_p) right) + anchor(var(--_n) left)) / 2 - var(--_gm) / 2 +
 					max(0px, anchor(var(--_p) right) - anchor(var(--_n) left)) * 9999 + var(--_C) * 9999999px
 			),
-			/* Wrap narrowing: centers marker in a gap-width region at prev_right.
-			   The + 0.5px disables this branch for zero-gap grids (items touching)
-			   where gap/2 - max(gap,--_gm)/2 would incorrectly shift left by 8px. */
 			calc(
-					anchor(var(--_p) right) + (max(0px, anchor(var(--_s) left) - anchor(var(--_f) right))) /
-						2 - max(max(0px, anchor(var(--_s) left) - anchor(var(--_f) right)), var(--_gm)) / 2 +
-						max(0px, anchor(var(--_n) left) - anchor(var(--_p) right)) * 9999 +
-						max(0px, anchor(var(--_f) right) - anchor(var(--_s) left) + 0.5px) * 9999 + var(--_C) *
-						9999999px
-				),
-			/* Safety clamp for wrap: pins marker inside CB when prev/next wrap
-			   across rows (so the marker ends at the right edge of row 1).
-			   Disabled in nowrap/horizontal-scroll where p and n are
-			   side-by-side on the same row — there the other branches
-			   position correctly and this clamp would wrongly force the
-			   marker to the CB right. */
+				anchor(var(--_p) right) + (max(0px, anchor(var(--_s) left) - anchor(var(--_f) right))) / 2 -
+					max(max(0px, anchor(var(--_s) left) - anchor(var(--_f) right)), var(--_gm)) / 2 +
+					max(0px, anchor(var(--_n) left) - anchor(var(--_p) right)) * 9999 +
+					max(0px, anchor(var(--_f) right) - anchor(var(--_s) left) + 0.5px) * 9999 + var(--_C) *
+					9999999px
+			),
 			calc(
-					100% - var(--_gm) + max(0px, anchor(var(--_n) left) - anchor(var(--_p) right) + 0.5px) *
-						9999 + var(--_C) * 9999999px
-				),
+				100% - var(--_gm) + max(0px, anchor(var(--_n) left) - anchor(var(--_p) right) + 0.5px) *
+					9999 + var(--_C) * 9999999px
+			),
 			calc(
 				100% - max(max(0px, anchor(var(--_s) left) - anchor(var(--_f) right)), var(--_gm)) +
 					max(
@@ -322,16 +333,20 @@
 					9999999px
 			)
 		);
+		/* The first branch of right is a CB-right floor, disabled in
+		   nowrap/horizontal-scroll where n extends past CB right
+		   (p_right - n_left > 0 in right context, equivalent to
+		   n_left_body > p_right_body in layout). In that case the marker must
+		   extend past CB right to reach the gap, so right must be allowed to
+		   go negative. */
+		/* In right, the first branch of the max() inside the min() is a
+		   symmetric right-side narrowing. The + 0.5px mirrors the left fix: it
+		   disables the branch for zero-gap grids to prevent an 8px inward shift. */
 		right: max(
-			/* CB-right floor, disabled in nowrap/horizontal-scroll where n
-			   extends past CB right (p_right - n_left > 0 in right context,
-			   equivalent to n_left_body > p_right_body in layout). In that
-			   case the marker must extend past CB right to reach the gap,
-			   so right must be allowed to go negative. */
 			calc(
-					0px + var(--_C) * -9999999px -
-						max(0px, anchor(var(--_p) right) - anchor(var(--_n) left) + 0.5px) * 9999
-				),
+				0px + var(--_C) * -9999999px -
+					max(0px, anchor(var(--_p) right) - anchor(var(--_n) left) + 0.5px) * 9999
+			),
 			min(
 				calc(anchor(var(--_p) right) + var(--_R) * 9999999px),
 				calc(anchor(var(--_n) left) + var(--_C) * 9999999px),
@@ -340,17 +355,15 @@
 						9999999px
 				),
 				max(
-					/* Symmetric right-side narrowing. The + 0.5px mirrors the left
-					   fix: disables for zero-gap grids to prevent 8px inward shift. */
 					calc(
-							anchor(var(--_p) right) -
-								(
-									max(0px, anchor(var(--_f) right) - anchor(var(--_s) left)) +
-										max(max(0px, anchor(var(--_f) right) - anchor(var(--_s) left)), var(--_gm))
-								) /
-								2 - max(0px, anchor(var(--_s) left) - anchor(var(--_f) right) + 0.5px) * 9999 +
-								var(--_C) * 9999999px
-						),
+						anchor(var(--_p) right) -
+							(
+								max(0px, anchor(var(--_f) right) - anchor(var(--_s) left)) +
+									max(max(0px, anchor(var(--_f) right) - anchor(var(--_s) left)), var(--_gm))
+							) /
+							2 - max(0px, anchor(var(--_s) left) - anchor(var(--_f) right) + 0.5px) * 9999 +
+							var(--_C) * 9999999px
+					),
 					calc(
 						anchor(var(--_p) right) - var(--_gm) -
 							max(
@@ -449,16 +462,16 @@
 			calc(min(anchor(var(--_a) right), calc(var(--_b-rl) - var(--_gm))) + var(--_C) * 9999999px),
 			calc(100% - var(--_gm) + var(--_C) * 9999999px)
 		);
+		/* The last branch of right is the column / wrap-layout fill: when the
+		   last item sits within the container (non-overflow), max picks
+		   anchor(--_c right) and the marker stretches to the containers trailing
+		   edge. In row-overflow this branch is dominated by anchor(--_a right),
+		   which is smaller, so the marker follows the trailing node past the
+		   container. */
 		right: max(
 			calc(var(--_b-r) + var(--_C) * -9999999px),
 			calc(anchor(var(--_a) right) + var(--_R) * -9999999px),
 			calc(anchor(var(--_a) right) - var(--_gm) + var(--_C) * -9999999px),
-			/* Column / wrap-layout fill: when the last item sits within
-			   the container (non-overflow), max picks anchor(--_c right)
-			   and the marker stretches to the containers trailing edge.
-			   In row-overflow this branch is dominated by anchor(--_a right)
-			   which is smaller, so the marker follows the trailing node
-			   past the container. */
 			calc(anchor(var(--_c) right) + var(--_C) * -9999999px)
 		);
 	}
@@ -471,6 +484,11 @@
 
 	/* Purpose of this + 0.5px: disable for zero-gap grids (see .gap-mid comment). */
 	.gap-marker.gap-edge.last.pair {
+		/* The fifth branch of left is a safety clamp for wrap: it pins the
+		   marker inside the CB when items 0 and 1 wrap across rows. Disabled in
+		   nowrap/horizontal-scroll where items 0 and 1 are side-by-side on the
+		   same row — there the anchor-based branches position correctly and
+		   this clamp would wrongly force the marker to the CB right. */
 		left: min(
 			calc(anchor(var(--_a) left) + var(--_R) * 9999999px),
 			calc(anchor(var(--_a) right) + var(--_C) * 9999999px),
@@ -482,15 +500,10 @@
 					max(0px, anchor(var(--_a) right) - anchor(var(--_c) right) + 0.5px) * 9999 + var(--_C) *
 					9999999px
 			),
-			/* Safety clamp for wrap: pins marker inside CB when items 0 and 1
-			   wrap across rows. Disabled in nowrap/horizontal-scroll where
-			   items 0 and 1 are side-by-side on the same row — there the
-			   anchor-based branches position correctly and this clamp would
-			   wrongly force the marker to the CB right. */
 			calc(
-					100% - var(--_gm) + max(0px, anchor(var(--_s) left) - anchor(var(--_f) right) + 0.5px) *
-						9999 + var(--_C) * 9999999px
-				),
+				100% - var(--_gm) + max(0px, anchor(var(--_s) left) - anchor(var(--_f) right) + 0.5px) *
+					9999 + var(--_C) * 9999999px
+			),
 			calc(
 				100% - max(max(0px, anchor(var(--_s) left) - anchor(var(--_f) right)), var(--_gm)) +
 					max(
