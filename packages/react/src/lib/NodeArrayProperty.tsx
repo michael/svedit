@@ -111,6 +111,20 @@ function attachment_contexts_equal(
 	return a.every((context, index) => attachment_context_equal(context, b[index]));
 }
 
+/**
+ * The item keys of a node array: id and occurrence, so repeated references
+ * keep stable keys. Built in one pass, since counting the earlier
+ * occurrences for every item is quadratic in the array length.
+ */
+export function item_keys(node_ids: readonly NodeId[]): string[] {
+	const occurrences = new Map<NodeId, number>();
+	return node_ids.map((id) => {
+		const occurrence = occurrences.get(id) ?? 0;
+		occurrences.set(id, occurrence + 1);
+		return `${id}:${occurrence}`;
+	});
+}
+
 type ChildInputs = {
 	Component: AnyComponent;
 	path_str: string;
@@ -118,7 +132,13 @@ type ChildInputs = {
 	annotations: NodeArrayAttachmentContext[];
 };
 
-type GapInputs = { Component: AnyComponent; path_str: string; offset: number; count: number };
+type GapInputs = {
+	Component: AnyComponent;
+	path_str: string;
+	offset: number;
+	count: number;
+	is_selection_endpoint: boolean;
+};
 
 type ElementCache = {
 	nodes: Map<string, { inputs: ChildInputs; element: ReactElement }>;
@@ -147,30 +167,41 @@ export default function NodeArrayProperty({
 	// NodeGap's should_position_gap call to avoid N+1 joins per render.
 	const path_str = serialize_path(path);
 
-	const { session, value, is_focused, editable, config } = useSvedit((context) => {
-		const session = context.session;
-		const value: NodeArray = session.get(path);
-		// Child node types participate in the snapshot so an in-place type
-		// change (which leaves the node array value untouched) still swaps
-		// the rendered component.
-		let types = '';
-		for (const id of value.nodes) types += `${session.get(id)?.type ?? ''},`;
-		for (const mark of value.marks) types += `${session.get(mark.node_id)?.type ?? ''},`;
-		// Mirrors the TextProperty pattern: a `focused` class follows
-		// the model selection. Used by the CSS rule in NodeArrayProperty.css
-		// to hide the empty-array NodeGap while the caret is in the
-		// placeholder, so its <br> isn't a second arrow-key stop (issue #260).
-		const is_focused =
-			session.selection?.type === 'node' && serialize_path(session.selection.path) === path_str;
-		return {
-			session,
-			value,
-			types,
-			is_focused,
-			editable: context.editable,
-			config: session.config
-		};
-	}, shallow_equal);
+	const { session, value, is_focused, anchor_offset, focus_offset, editable, config } = useSvedit(
+		(context) => {
+			const session = context.session;
+			const value: NodeArray = session.get(path);
+			// Child node types participate in the snapshot so an in-place type
+			// change (which leaves the node array value untouched) still swaps
+			// the rendered component.
+			let types = '';
+			for (const id of value.nodes) types += `${session.get(id)?.type ?? ''},`;
+			for (const mark of value.marks) types += `${session.get(mark.node_id)?.type ?? ''},`;
+			// Mirrors the TextProperty pattern: a `focused` class follows
+			// the model selection. Used by the CSS rule in NodeArrayProperty.css
+			// to hide the empty-array NodeGap while the caret is in the
+			// placeholder, so its <br> isn't a second arrow-key stop (issue #260).
+			const selection = session.selection;
+			const node_selection =
+				selection?.type === 'node' && serialize_path(selection.path) === path_str
+					? selection
+					: null;
+			return {
+				session,
+				value,
+				types,
+				is_focused: !!node_selection,
+				// The gaps holding the endpoints of a node selection in this array
+				// are never culled (#372). Derived here once for all gaps, as
+				// plain offsets, so the snapshot stays shallow-comparable.
+				anchor_offset: node_selection?.anchor_offset ?? null,
+				focus_offset: node_selection?.focus_offset ?? null,
+				editable: context.editable,
+				config: session.config
+			};
+		},
+		shallow_equal
+	);
 
 	const NodeGap: AnyComponent = config.system_components?.node_gap ?? DefaultNodeGap;
 	const NodeGapMarkers: AnyComponent =
@@ -179,6 +210,7 @@ export default function NodeArrayProperty({
 	const marks: Mark[] = value.marks;
 	const annotations: Attachment[] = value.annotations;
 	const count = node_ids.length;
+	const keys = useMemo(() => item_keys(node_ids), [node_ids]);
 
 	// Lets Node self-serve the marks and annotations covering a child, so
 	// node wrappers can carry range classes without every node component
@@ -206,22 +238,32 @@ export default function NodeArrayProperty({
 	const cache = useRef<ElementCache>({ nodes: new Map(), gaps: new Map() });
 	const next_cache: ElementCache = { nodes: new Map(), gaps: new Map() };
 
-	function get_node_key(node_id: NodeId, index: number): string {
-		let occurrence = 0;
-		for (let current_index = 0; current_index < index; current_index++) {
-			if (node_ids[current_index] === node_id) occurrence += 1;
-		}
-		return `${node_id}:${occurrence}`;
+	function is_endpoint(offset: number): boolean {
+		return offset === anchor_offset || offset === focus_offset;
 	}
 
 	function gap_element(key: string, offset: number, empty = false): ReactElement {
-		const inputs: GapInputs = { Component: NodeGap, path_str, offset, count };
+		const is_selection_endpoint = is_endpoint(offset);
+		const inputs: GapInputs = {
+			Component: NodeGap,
+			path_str,
+			offset,
+			count,
+			is_selection_endpoint
+		};
 		const cached = cache.current.gaps.get(key);
 		const element =
 			cached && shallow_equal(cached.inputs, inputs) ? (
 				cached.element
 			) : (
-				<NodeGap key={key} array_path={path} offset={offset} count={count} empty={empty} />
+				<NodeGap
+					key={key}
+					array_path={path}
+					offset={offset}
+					count={count}
+					empty={empty}
+					is_selection_endpoint={is_selection_endpoint}
+				/>
 			);
 		next_cache.gaps.set(key, { inputs, element });
 		return element;
@@ -264,7 +306,7 @@ export default function NodeArrayProperty({
 			const node = session.get(id);
 			const mark = get_covering_ranges(session, marks, index)[0] ?? null;
 			const node_annotations = get_covering_ranges(session, annotations, index);
-			const key = get_node_key(id, index);
+			const key = keys[index];
 			// The gap before a node is keyed with the node, so it stays with
 			// the node across reorders.
 			children.push(gap_element(`gap:${key}`, index));
@@ -293,7 +335,13 @@ export default function NodeArrayProperty({
 				data-type="node"
 				style={anchor_style(`--${placeholder_path}`)}
 			>
-				<NodeGap array_path={path} offset={0} count={0} empty={true} />
+				<NodeGap
+					array_path={path}
+					offset={0}
+					count={0}
+					empty={true}
+					is_selection_endpoint={is_endpoint(0)}
+				/>
 			</div>
 		);
 	}

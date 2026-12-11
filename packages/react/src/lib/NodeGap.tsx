@@ -46,6 +46,13 @@ import './NodeGap.css';
  * declaratively (instead of imperative classList toggles) means it
  * survives DOM recreation without a document change (e.g. dev-mode HMR).
  *
+ * A gap holding a node selection endpoint is never culled: the browser
+ * moves a selection endpoint out of a display:none element on the next
+ * drag or shift+click, which pulls the adjacent node into the selection.
+ * NodeArrayProperty derives the endpoints once per array and passes
+ * `is_selection_endpoint`; the gap then carries `.selection-endpoint` and
+ * keeps a 0×0 box. A custom gap that culls must keep that gap rendered too.
+ *
  * `position-visibility: anchors-visible` does NOT skip anchor
  * resolution — the browser resolves all anchor() then hides the
  * result. The `.positioned` class toggle is required to prevent
@@ -63,6 +70,8 @@ export type NodeGapProps = {
 	offset: number;
 	count: number;
 	empty?: boolean;
+	/** Whether this gap holds the anchor or focus of a node selection in its array */
+	is_selection_endpoint?: boolean;
 };
 
 function cycle_z_index(event: PointerEvent<HTMLDivElement>) {
@@ -75,7 +84,13 @@ function cycle_z_index(event: PointerEvent<HTMLDivElement>) {
 	el.setAttribute('data-sent-to-back', '');
 }
 
-export default function NodeGap({ array_path, offset, count, empty = false }: NodeGapProps) {
+export default function NodeGap({
+	array_path,
+	offset,
+	count,
+	empty = false,
+	is_selection_endpoint = false
+}: NodeGapProps) {
 	const svedit = useSveditContext() as SveditRenderContext;
 	const registry = svedit.visibility_registry;
 	const is_first = offset === 0;
@@ -127,7 +142,8 @@ export default function NodeGap({ array_path, offset, count, empty = false }: No
 				is_first ? 'gap-before' : 'gap-after',
 				empty && 'empty',
 				is_last && 'last',
-				positioned && 'positioned'
+				positioned && 'positioned',
+				is_selection_endpoint && 'selection-endpoint'
 			)}
 			data-type={type}
 			data-gap-array-path={path_str}

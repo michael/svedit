@@ -25,9 +25,11 @@
 	 * and DOM Ranges may still point into display:none elements, so
 	 * programmatic node selections targeting off-screen gaps keep working.
 	 * Empty-array gaps are excluded: they must stay clickable/visible even
-	 * before reconcile positions them.
+	 * before reconcile positions them. Gaps holding a node selection
+	 * endpoint are excluded too: they keep a 0×0 box so the browser never
+	 * moves the selection out of them.
 	 */
-.node-gap:not(.positioned):not(.empty) .svedit-selectable {
+.node-gap:not(.positioned):not(.empty):not(.selection-endpoint) .svedit-selectable {
 	display: none;
 }
 

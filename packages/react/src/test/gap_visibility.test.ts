@@ -13,6 +13,11 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { render } from 'vitest-browser-react';
 import { createElement } from 'react';
+import { Session } from '@svedit/core';
+import { document_schema } from '@svedit/demo-shared/src/demo_schema.js';
+import { app_config } from '../routes/demo_config.js';
+import SveditContextProbe from './testing_components/SveditContextProbe.js';
+import type { Document } from '../lib/types.js';
 import SveditTest from './testing_components/SveditTest.js';
 import StoryHmrProxy from './testing_components/StoryHmrProxy.js';
 import {
@@ -25,6 +30,41 @@ import {
 	find_last_gap,
 	find_first_gap
 } from './test_utils.js';
+
+/** Build a session whose page body holds `n` paragraphs. */
+function make_paragraph_session(n: number) {
+	const ids: string[] = [];
+	const nodes: Document['nodes'] = {};
+	for (let i = 0; i < n; i++) {
+		const id = `p_${i}`;
+		nodes[id] = {
+			id,
+			type: 'paragraph',
+			content: {
+				content: `Paragraph ${i}. Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore.`,
+				marks: [],
+				annotations: []
+			}
+		};
+		ids.push(id);
+	}
+	nodes.page_1 = {
+		id: 'page_1',
+		type: 'page',
+		body: { nodes: ids, marks: [], annotations: [] },
+		keywords: [],
+		daily_visitors: [],
+		created_at: '2025-05-30T10:39:59.987Z'
+	};
+	return new Session(
+		document_schema,
+		{ document_id: 'page_1', nodes },
+		{
+			...app_config,
+			system_components: { ...app_config.system_components, overlays: SveditContextProbe }
+		}
+	);
+}
 
 describe('NodeGap visibility & placement', () => {
 	beforeEach(() => {
@@ -516,6 +556,122 @@ describe('NodeGap visibility & placement', () => {
 				expect(node_el.classList.contains('in-view')).toBe(true);
 				expect(node_el.classList.contains('seen')).toBe(true);
 			}
+		});
+	});
+
+	describe('selection endpoint gaps', () => {
+		// The browser moves a selection endpoint out of a display:none
+		// element on the next drag or shift+click, which pulls the
+		// adjacent node into the selection (#372). A culled gap that holds
+		// a node selection endpoint must therefore keep its box.
+		it('keeps a culled gap rendered while it holds a selection endpoint', async () => {
+			const session = make_story_session(20);
+			const { container } = await render(createElement(SveditTest, { session }));
+			await settle();
+
+			const array_el = find_buttons_array(container);
+			array_el.scrollLeft = 0;
+			await settle();
+
+			const last_gap = find_last_gap(array_el);
+			const last_sel = last_gap.querySelector('.svedit-selectable');
+			expect(last_gap.classList.contains('positioned')).toBe(false);
+			expect(getComputedStyle(last_sel).display).toBe('none');
+
+			session.selection = {
+				type: 'node',
+				path: ['page_1', 'body', 0, 'buttons'],
+				anchor_offset: 0,
+				focus_offset: 20
+			};
+			await settle();
+			expect(last_gap.classList.contains('selection-endpoint')).toBe(true);
+			expect(last_gap.classList.contains('positioned')).toBe(false);
+			expect(getComputedStyle(last_sel).display).not.toBe('none');
+
+			session.selection = {
+				type: 'node',
+				path: ['page_1', 'body', 0, 'buttons'],
+				anchor_offset: 0,
+				focus_offset: 0
+			};
+			await settle();
+			expect(last_gap.classList.contains('selection-endpoint')).toBe(false);
+			expect(getComputedStyle(last_sel).display).toBe('none');
+		});
+
+		it('keeps a mid gap culled by nearness rendered while it holds a selection endpoint', async () => {
+			// The #372 scenario: in a long column document, a mid gap far below
+			// the viewport is culled because its flanking nodes left the
+			// overscan zone
+			const COUNT = 120;
+			const OFFSET = 100;
+			const session = make_paragraph_session(COUNT);
+			const { container } = await render(createElement(SveditTest, { session }));
+			await settle({ rafs: 8, ms: 200 });
+
+			const gap = container.querySelector<HTMLElement>(
+				`.node-gap[data-gap-array-path="page_1__body"][data-gap-offset="${OFFSET}"]`
+			)!;
+			const gap_sel = gap.querySelector('.svedit-selectable')!;
+			// The gap itself has no box while culled, so measure the node after it
+			const next_node = container.querySelector(
+				`[data-path="page_1__body__${OFFSET}"][data-type="node"]`
+			)!;
+			expect(next_node.getBoundingClientRect().top).toBeGreaterThan(window.innerHeight + 700);
+			expect(gap.classList.contains('positioned')).toBe(false);
+			expect(getComputedStyle(gap_sel).display).toBe('none');
+
+			session.selection = {
+				type: 'node',
+				path: ['page_1', 'body'],
+				anchor_offset: 1,
+				focus_offset: OFFSET
+			};
+			await settle();
+			expect(gap.classList.contains('positioned')).toBe(false);
+			expect(getComputedStyle(gap_sel).display).not.toBe('none');
+
+			session.selection = {
+				type: 'node',
+				path: ['page_1', 'body'],
+				anchor_offset: 1,
+				focus_offset: 1
+			};
+			await settle();
+			expect(getComputedStyle(gap_sel).display).toBe('none');
+		});
+
+		it('marks only the gaps of the array holding the node selection', async () => {
+			const session = make_story_session(3);
+			const { container } = await render(createElement(SveditTest, { session }));
+			await settle();
+
+			// A node selection in the body: its gaps at 0 and 1 are endpoints,
+			// the buttons array's gaps at the same offsets are not
+			session.selection = {
+				type: 'node',
+				path: ['page_1', 'body'],
+				anchor_offset: 0,
+				focus_offset: 1
+			};
+			await settle();
+			const endpoints = [
+				...container.querySelectorAll<HTMLElement>('.node-gap.selection-endpoint')
+			];
+			expect(
+				endpoints.map((gap) => `${gap.dataset.gapArrayPath}:${gap.dataset.gapOffset}`).sort()
+			).toEqual(['page_1__body:0', 'page_1__body:1']);
+
+			// A text selection marks no gap
+			session.selection = {
+				type: 'text',
+				path: ['page_1', 'body', 0, 'title'],
+				anchor_offset: 0,
+				focus_offset: 0
+			};
+			await settle();
+			expect(container.querySelectorAll('.node-gap.selection-endpoint').length).toBe(0);
 		});
 	});
 });
