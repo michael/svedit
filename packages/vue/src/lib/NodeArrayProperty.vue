@@ -352,7 +352,7 @@ export default defineComponent({
 							class: ['svedit-array-flow', { pair: count >= 2 }],
 							'aria-hidden': 'true',
 							contenteditable: 'false',
-							style: `anchor-name: --flow-${path_str.value}; --_self: --${path_str.value}; --_f: --${first};${second}`
+							style: `anchor-name: --flow-${path_str.value}; --_array: --${path_str.value}; --_f: --${first};${second}`
 						},
 						[h('span')]
 					)
@@ -536,14 +536,14 @@ export default defineComponent({
 		2 *
 			sign(
 				(anchor(var(--_f) self-end, 1px) - anchor(var(--_f) self-start, 0px)) * 1000 +
-					anchor(var(--_self) self-end, 1px) - anchor(var(--_self) self-start, 0px)
+					anchor(var(--_array) self-end, 1px) - anchor(var(--_array) self-start, 0px)
 			) +
 			1
 	);
 	--_d: var(--_wd);
 	--_rg: 0px;
-	left: calc(anchor(var(--_self) center, 50%) + var(--_d) * 1px);
-	right: calc(anchor(var(--_self) center, 50%) + var(--_d) * 1px - var(--_rg));
+	left: calc(anchor(var(--_array) center, 50%) + var(--_d) * 1px);
+	right: calc(anchor(var(--_array) center, 50%) + var(--_d) * 1px - var(--_rg));
 }
 .svedit-array-flow.pair {
 	--_fl: anchor(var(--_f) left, 0px);

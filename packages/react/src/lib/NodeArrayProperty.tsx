@@ -413,7 +413,7 @@ export default function NodeArrayProperty({
 	if (editable && anchored) {
 		const flow_style: Record<string, string> = {
 			anchorName: `--flow-${path_str}`,
-			'--_self': `--${path_str}`,
+			'--_array': `--${path_str}`,
 			'--_f': count ? `--${serialize_path([...path, 0])}` : `--${path_str}`
 		};
 		if (count >= 2) flow_style['--_s'] = `--${serialize_path([...path, 1])}`;
