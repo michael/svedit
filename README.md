@@ -1162,7 +1162,7 @@ So once a session receives ingested changes, a snapshot plus spills can no longe
 
 Undo and redo replay ops that were recorded against the document as it was then. When the document has changed outside the history since (an assignment to `session.doc`, or changes from another client), an entry may no longer apply: a splice may point past the end of a shortened text, or an inverse may reference a node that is gone.
 
-Before replaying, the session checks every op against the current document and validates the nodes it touches, on a draft. Nothing is swapped when that fails. Instead, the entry is dropped with a console warning, together with every entry behind it: every older entry for undo, every later entry for redo, because history is linear. `undo()` and `redo()` then return `undefined`, and no change event is sent.
+Before replaying, the session checks every op against the current document and validates the result on a draft, with the same checks as `session.ingest`: the touched nodes, reference cycles and nodes left unreferenced. So an entry whose replay would nest a block inside itself after a peer moved it is dropped, not sent to peers that would reject it. Nothing is swapped when that fails. Instead, the entry is dropped with a console warning, together with every entry behind it: every older entry for undo, every later entry for redo, because history is linear. `undo()` and `redo()` then return `undefined`, and no change event is sent.
 
 When the ops still apply but the stored selection no longer fits the document, the ops are replayed and the selection is cleared.
 

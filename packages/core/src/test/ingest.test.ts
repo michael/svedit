@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import create_test_session from './create_test_session.js';
 import Session from '../lib/Session.js';
+import { define_document_schema } from '../lib/doc_utils.js';
 import type { DocumentChange, DocumentOperation, Selection } from '../lib/types.js';
 
 // session.ingest applies ops that come from outside the session (a peer, an
@@ -435,6 +436,69 @@ describe('session.ingest history conflict policy', () => {
 		expect(content(session, ['button_1', 'content'])).toBe('Get started');
 		expect(session.selection).toEqual(caret(item_path, 5));
 		expect(session.can_undo).toBe(false);
+	});
+
+	it('drops an entry whose undo would build a reference cycle after an ingest', () => {
+		const schema = define_document_schema({
+			page: {
+				kind: 'document',
+				properties: {
+					body: {
+						type: 'node_array',
+						node_types: ['section', 'paragraph'],
+						default_node_type: 'paragraph'
+					}
+				}
+			},
+			section: {
+				kind: 'block',
+				properties: {
+					items: {
+						type: 'node_array',
+						node_types: ['section', 'paragraph'],
+						default_node_type: 'paragraph'
+					}
+				}
+			},
+			paragraph: { kind: 'text', properties: { content: { type: 'text', allow_newlines: true } } }
+		});
+		const doc = {
+			document_id: 'page',
+			nodes: {
+				page: { id: 'page', type: 'page', body: nodes('C') },
+				C: { id: 'C', type: 'section', items: nodes('A') },
+				A: { id: 'A', type: 'section', items: nodes('B') },
+				B: { id: 'B', type: 'section', items: nodes('p') },
+				p: { id: 'p', type: 'paragraph', content: text('Peer text') }
+			}
+		};
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+		const session = new Session(schema, doc, {});
+		// The local user moves B out to the page: the entry touches page and A
+		const tr = session.tr;
+		tr.set(['page', 'body'], nodes('C', 'B'));
+		tr.set(['A', 'items'], nodes());
+		session.apply(tr);
+		// A peer moves A into B. It touches C and B only, so the entry is kept,
+		// but undoing it would put B back into A: a cycle A -> B -> A that
+		// orphans A, B and the peer's paragraph. Redo replays the same way.
+		session.ingest(
+			[
+				['set', ['C', 'items'], nodes()],
+				['set', ['B', 'items'], nodes('p', 'A')]
+			],
+			{ origin: 'peer' }
+		);
+		expect(session.can_undo).toBe(true);
+		const before = session.doc;
+		const changes = record(session);
+
+		expect(session.undo()).toBeUndefined();
+		expect(session.doc).toBe(before);
+		expect(session.can_undo).toBe(false);
+		expect(changes).toEqual([]);
+		expect(warn).toHaveBeenCalled();
 	});
 });
 

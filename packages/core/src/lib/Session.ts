@@ -20,6 +20,7 @@ import {
 	validate_document,
 	validate_config_components,
 	validate_affected_nodes,
+	validate_ops_result,
 	apply_checked_ops,
 	apply_ops_from_outside,
 	generate_id,
@@ -758,7 +759,7 @@ export default class Session<S extends DocumentSchema = DocumentSchema> {
 	 * Replays history ops on the current document. The ops were recorded
 	 * against the document as it was then; after `session.doc = ...` (or
 	 * changes from outside the session) they may no longer apply. So they
-	 * are checked and the touched nodes validated on a draft before anything
+	 * are checked and the result validated on a draft before anything
 	 * is swapped, and a stored selection that no longer fits is replaced by
 	 * null. Returns false, with nothing changed, when the ops don't apply.
 	 */
@@ -768,7 +769,11 @@ export default class Session<S extends DocumentSchema = DocumentSchema> {
 			const result = apply_checked_ops(this.#schema, this.#current, ops, {
 				allow_unknown_properties: true
 			});
-			validate_affected_nodes(this.#schema, result.doc, result.affected);
+			// The same result check as ingest: an ingest the history conflict
+			// test lets through (it compares node ids only) can still move a
+			// node the entry writes into, and replaying the entry would then
+			// build a reference cycle or orphan nodes, which peers reject
+			validate_ops_result(this.#schema, this.#current, result.doc, result.affected);
 			draft = result.doc;
 		} catch (error) {
 			console.warn('History entry no longer applies to the document:', error);

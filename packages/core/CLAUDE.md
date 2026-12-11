@@ -67,8 +67,9 @@ to adjust.
 `Session.ingest` takes ops that did not come from a transaction. It checks every op and validates the touched
 subgraph on a draft before the swap (including reference cycles, which transactions do not check), keeps the ops
 out of the history and moves the selection with `rebase.ts`. History entries that touched an ingested node are
-dropped with every older one, and undo or redo first checks that an entry's ops still apply. Keep these checks on
-the draft: a failed ingest, undo or redo must leave the session exactly as it was (property 6).
+dropped with every older one, and undo or redo first checks that an entry's ops still apply and runs the same
+result check as ingest (cycles and orphans included). Keep these checks on the draft: a failed ingest, undo or
+redo must leave the session exactly as it was (property 6).
 
 ## Change keys
 
