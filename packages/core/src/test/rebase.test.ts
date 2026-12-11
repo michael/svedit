@@ -348,6 +348,19 @@ describe('rebase_selection: text offsets', () => {
 		expect(rebase(s, after, caret(title, 5)).selection).toEqual(caret(title, 5));
 	});
 
+	it('takes a foreign insert at a range start into the range', () => {
+		// Each boundary keeps the caret tie-break: text inserted at it lands after it
+		const s = setup();
+		const ops: DocumentOperation[] = [['splice', title, 6, 0, 'big ']];
+		expect(rebase(s, ops, text_range(title, 6, 11)).selection).toEqual(text_range(title, 6, 15));
+	});
+
+	it('leaves a foreign insert at a range end outside the range', () => {
+		const s = setup();
+		const ops: DocumentOperation[] = [['splice', title, 11, 0, '!']];
+		expect(rebase(s, ops, text_range(title, 6, 11)).selection).toEqual(text_range(title, 6, 11));
+	});
+
 	it('collapses offsets inside a deleted span to its start', () => {
 		const s = setup();
 		const ops: DocumentOperation[] = [['splice', title, 2, 6, '']];

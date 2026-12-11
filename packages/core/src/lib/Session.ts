@@ -861,8 +861,11 @@ export default class Session<S extends DocumentSchema = DocumentSchema> {
 	 * - The selection follows the nodes it was in: its path is re-resolved
 	 *   by node ids, text offsets follow splices and changed text, node
 	 *   selections follow the blocks they cover. Foreign text inserted right
-	 *   at the caret lands after it. The selection is cleared when its node
-	 *   is gone, and stays the same object when the ops didn't move it.
+	 *   at the caret lands after it; each end of a text range follows the
+	 *   same rule, so text inserted at a range's start joins the range and
+	 *   text inserted at its end stays outside. The selection is cleared
+	 *   when its node is gone, and stays the same object when the ops didn't
+	 *   move it.
 	 * - The ops are not recorded in the undo history: undo reverts only the
 	 *   session's own changes. Local entries that touched a node the ops
 	 *   touched can no longer be undone safely, so the newest such entry and
