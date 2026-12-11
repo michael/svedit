@@ -72,6 +72,10 @@ type Locals = {
 	// it never scrolls and leaves a DOM selection alone that already matches.
 	// The selection layout effect consumes-and-clears it.
 	ingested_selection_version: number | null;
+	// Set when the selection changes outside an ingest (a transaction, an
+	// assignment, a host moving it), until the next render. A pending local
+	// move scrolls even when an ingest moved the selection after it.
+	local_move_pending: boolean;
 	// Set by a pointer down inside the canvas, cleared when the canvas gains
 	// or loses focus.
 	pointer_down_inside: boolean;
@@ -126,6 +130,7 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 		last_rendered_selection_snapshot: null,
 		selection_source_is_dom: false,
 		ingested_selection_version: null,
+		local_move_pending: false,
 		pointer_down_inside: false,
 		focus_returned_by_pointer: false
 	}).current;
@@ -385,9 +390,11 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 		const dom_driven = locals.selection_source_is_dom;
 		locals.selection_source_is_dom = false;
 		const ingest_driven =
+			!locals.local_move_pending &&
 			locals.ingested_selection_version !== null &&
 			session.store.key_version('selection') === locals.ingested_selection_version;
 		locals.ingested_selection_version = null;
+		locals.local_move_pending = false;
 		const focus_returned_by_pointer = locals.focus_returned_by_pointer;
 		locals.focus_returned_by_pointer = false;
 		if (!canvas_focused || focus_returned_by_pointer) return;
@@ -437,18 +444,27 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 	// In vite dev, hold code updates while this session has unsaved edits
 	useEffect(() => hold_dev_reloads(session), [session]);
 
-	// Notes the selection each ingest leaves, see ingested_selection_version
-	// An ingest that left the selection as it was records nothing, so a
-	// pending local move before it in the same task still scrolls.
+	// Notes the selection each ingest leaves, see ingested_selection_version,
+	// and each selection change outside an ingest, see local_move_pending. An
+	// ingest's change event comes before the store's other subscribers in its
+	// flush, so the subscriber can tell the ingest's move from a local one.
 	useEffect(() => {
 		let seen_version = session.store.key_version('selection');
-		return session.on_change(({ origin }) => {
+		const stop_changes = session.on_change(({ origin }) => {
 			const local = origin === 'transaction' || origin === 'undo' || origin === 'redo';
-			const version = session.store.key_version('selection');
 			if (local) locals.ingested_selection_version = null;
-			else if (version !== seen_version) locals.ingested_selection_version = version;
+			else locals.ingested_selection_version = session.store.key_version('selection');
+		});
+		const stop_flushes = session.store.subscribe(() => {
+			const version = session.store.key_version('selection');
+			if (version !== seen_version && version !== locals.ingested_selection_version)
+				locals.local_move_pending = true;
 			seen_version = version;
 		});
+		return () => {
+			stop_changes();
+			stop_flushes();
+		};
 	}, [session, locals]);
 
 	// Native listeners delegate to the handlers of the latest render, so

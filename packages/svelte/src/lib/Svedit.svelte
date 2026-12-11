@@ -61,6 +61,10 @@
 	// since is the ingest's: it moved only to stay on its nodes, so rendering
 	// it never scrolls and leaves a DOM selection alone that already matches.
 	let ingested_selection_version: number | null = null;
+	// Set when the selection changes outside an ingest (a transaction, an
+	// assignment, a host moving it), until the next render. A pending local
+	// move scrolls even when an ingest moved the selection after it.
+	let local_move_pending = false;
 	// Set by a pointer down inside the canvas, cleared when the canvas gains
 	// or loses focus
 	let pointer_down_inside = false;
@@ -111,18 +115,27 @@
 	// In vite dev, hold code updates while this session has unsaved edits
 	$effect(() => hold_dev_reloads(session));
 
-	// Notes the selection each ingest leaves, see ingested_selection_version
-	// An ingest that left the selection as it was records nothing, so a
-	// pending local move before it in the same task still scrolls.
+	// Notes the selection each ingest leaves, see ingested_selection_version,
+	// and each selection change outside an ingest, see local_move_pending. An
+	// ingest's change event comes before the store's other subscribers in its
+	// flush, so the subscriber can tell the ingest's move from a local one.
 	$effect(() => {
 		let seen_version = session.store.key_version('selection');
-		return session.on_change(({ origin }) => {
+		const stop_changes = session.on_change(({ origin }) => {
 			const local = origin === 'transaction' || origin === 'undo' || origin === 'redo';
-			const version = session.store.key_version('selection');
 			if (local) ingested_selection_version = null;
-			else if (version !== seen_version) ingested_selection_version = version;
+			else ingested_selection_version = session.store.key_version('selection');
+		});
+		const stop_flushes = session.store.subscribe(() => {
+			const version = session.store.key_version('selection');
+			if (version !== seen_version && version !== ingested_selection_version)
+				local_move_pending = true;
 			seen_version = version;
 		});
+		return () => {
+			stop_changes();
+			stop_flushes();
+		};
 	});
 
 	const is_focus_inside = () => !!canvas_el?.contains(document.activeElement);
@@ -297,9 +310,11 @@
 		const dom_driven = selection_source_is_dom;
 		selection_source_is_dom = false;
 		const ingest_driven =
+			!local_move_pending &&
 			ingested_selection_version !== null &&
 			session.store.key_version('selection') === ingested_selection_version;
 		ingested_selection_version = null;
+		local_move_pending = false;
 		if (!canvas_focused || focus_returned_by_pointer) return;
 		const snapshot = JSON.stringify(selection);
 		const moved = snapshot !== last_rendered_selection;

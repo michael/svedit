@@ -97,6 +97,10 @@ let selection_source_is_dom = false;
 // scrolls and leaves a DOM selection alone that already matches. The selection
 // watcher consumes-and-clears it.
 let ingested_selection_version: number | null = null;
+// Set when the selection changes outside an ingest (a transaction, an
+// assignment, a host moving it), until the next render. A pending local move
+// scrolls even when an ingest moved the selection after it.
+let local_move_pending = false;
 // Set by a pointer down inside the canvas, cleared when the canvas gains or
 // loses focus.
 let pointer_down_inside = false;
@@ -150,23 +154,30 @@ watchEffect(
 	{ flush: 'post' }
 );
 
-// Notes the selection each ingest leaves, see ingested_selection_version
-// Post flush, so it never runs during server rendering. An ingest that left
-// the selection as it was records nothing, so a pending local move before it
-// in the same task still scrolls.
+// Notes the selection each ingest leaves, see ingested_selection_version,
+// and each selection change outside an ingest, see local_move_pending. An
+// ingest's change event comes before the store's other subscribers in its
+// flush, so the subscriber can tell the ingest's move from a local one. Post
+// flush, so it never runs during server rendering.
 watchEffect(
 	(on_cleanup) => {
 		const session = props.session;
 		let seen_version = session.store.key_version('selection');
-		on_cleanup(
-			session.on_change(({ origin }) => {
-				const local = origin === 'transaction' || origin === 'undo' || origin === 'redo';
-				const version = session.store.key_version('selection');
-				if (local) ingested_selection_version = null;
-				else if (version !== seen_version) ingested_selection_version = version;
-				seen_version = version;
-			})
-		);
+		const stop_changes = session.on_change(({ origin }) => {
+			const local = origin === 'transaction' || origin === 'undo' || origin === 'redo';
+			if (local) ingested_selection_version = null;
+			else ingested_selection_version = session.store.key_version('selection');
+		});
+		const stop_flushes = session.store.subscribe(() => {
+			const version = session.store.key_version('selection');
+			if (version !== seen_version && version !== ingested_selection_version)
+				local_move_pending = true;
+			seen_version = version;
+		});
+		on_cleanup(() => {
+			stop_changes();
+			stop_flushes();
+		});
 	},
 	{ flush: 'post' }
 );
@@ -381,9 +392,11 @@ watch(
 		const dom_driven = selection_source_is_dom;
 		selection_source_is_dom = false;
 		const ingest_driven =
+			!local_move_pending &&
 			ingested_selection_version !== null &&
 			props.session.store.key_version('selection') === ingested_selection_version;
 		ingested_selection_version = null;
+		local_move_pending = false;
 		const returned_by_pointer = focus_returned_by_pointer;
 		focus_returned_by_pointer = false;
 		if (!canvas_focused.value || returned_by_pointer) return;

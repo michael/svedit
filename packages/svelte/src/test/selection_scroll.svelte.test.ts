@@ -946,6 +946,53 @@ describe('text caret reveal', () => {
 			const caret = caret_rect(container, 1);
 			expect(in_window(caret), describe_rect(caret)).toBe(true);
 		});
+
+		it('reveals the caret when an ingest that keeps the selection follows a selection-only move in the same task', async () => {
+			const session = long_text_session(150);
+			const { container } = await render(SveditTest, { session });
+			await settle();
+			focus_canvas(container);
+			add_page_spacer();
+			set_caret(session, 10);
+			await settle();
+			const r = text_el(container).getBoundingClientRect();
+			await scroll_window_by(r.top + r.height / 2 - window.innerHeight / 2);
+			expect(in_window(caret_rect(container, 0))).toBe(false);
+
+			// As a host moving the caret, then flushing queued peer ops
+			set_caret(session, 0);
+			session.ingest([['set', ['story_1', 'title'], text('Remote title')]], { origin: 'peer' });
+			await settle();
+
+			const caret = caret_rect(container, 0);
+			expect(in_window(caret), describe_rect(caret)).toBe(true);
+		});
+
+		it('reveals the caret when an ingest that moves the selection follows a local change in the same task', async () => {
+			const session = long_text_session(150);
+			const { container } = await render(SveditTest, { session });
+			await settle();
+			focus_canvas(container);
+			add_page_spacer();
+			set_caret(session, 10);
+			await settle();
+			const r = text_el(container).getBoundingClientRect();
+			await scroll_window_by(r.top + r.height / 2 - window.innerHeight / 2);
+			expect(in_window(caret_rect(container, 0))).toBe(false);
+
+			set_caret(session, 0);
+			session.apply(session.tr.insert_text('x'));
+			// A queued peer splice at the start of the same text shifts the caret
+			const description_id = session.get(['page_1', 'body', 0]).id;
+			session.ingest([['splice', [description_id, 'description'], 0, 0, 'ab']], {
+				origin: 'peer'
+			});
+			expect(session.selection?.anchor_offset).toBe(3);
+			await settle();
+
+			const caret = caret_rect(container, 3);
+			expect(in_window(caret), describe_rect(caret)).toBe(true);
+		});
 	});
 });
 
