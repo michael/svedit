@@ -15,7 +15,8 @@ import {
 	adjust_ranges_for_insertion,
 	serialize_path,
 	are_ranges_exclusive,
-	for_each_reference
+	for_each_reference,
+	snapshot
 } from './utils.js';
 import type {
 	NodeId,
@@ -824,6 +825,305 @@ function apply_splice(draft: Document, op: DocumentOperation, copy: <T>(value: T
 export function op_node_id(op: DocumentOperation): NodeId {
 	if (op[0] === 'set' || op[0] === 'splice') return op[1][0];
 	return op[0] === 'create' ? op[1].id : op[1];
+}
+
+/**
+ * The nodes a list of ops touched, in the shape a Transaction records them.
+ * Validation uses it to check only what the ops can have invalidated.
+ */
+export type AffectedNodes = {
+	created_node_ids: readonly NodeId[];
+	modified_node_ids: readonly NodeId[];
+	deleted_node_ids: readonly NodeId[];
+	changed_node_types: boolean;
+};
+
+// Element counts per op type; a splice carries prior ranges as a sixth
+// element when it is a lossy inverse
+const OP_LENGTHS: Record<string, number[]> = {
+	set: [3],
+	create: [2],
+	delete: [2],
+	splice: [5, 6]
+};
+
+const describe_op = (op: unknown): string => {
+	try {
+		const text = JSON.stringify(op);
+		return text.length > 120 ? text.slice(0, 117) + '...' : text;
+	} catch {
+		return String(op);
+	}
+};
+
+const is_plain_object = (value: unknown): value is Record<string, unknown> =>
+	typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/**
+ * Checks one op against a document draft before it is applied, with the
+ * guards a Transaction applies when it records the op: a known type and
+ * shape, an existing target node, no id changes, no new node over an
+ * existing id, no deletion of the document node, and splices within the
+ * text. Ops from outside a transaction (other clients, agents, stale
+ * history) pass through here, so a bad op fails with a clear error instead
+ * of writing a node without id or mangling text.
+ *
+ * Values are not validated here; validate the result with
+ * `validate_affected_nodes` once all ops are applied.
+ *
+ * @param options.allow_unknown_properties - Accept a `set` of a property
+ *   the schema does not define (Transaction.set allows it, so the session's
+ *   own history may contain such ops)
+ * @throws {Error} Throws if the op must not be applied to the draft
+ */
+export function check_op(
+	schema: DocumentSchema,
+	draft: Document,
+	op: DocumentOperation,
+	{ allow_unknown_properties = false }: { allow_unknown_properties?: boolean } = {}
+): void {
+	if (!Array.isArray(op) || typeof op[0] !== 'string') {
+		throw new Error(
+			`Invalid operation: ${describe_op(op)}. An op is an array starting with its type.`
+		);
+	}
+	const type = op[0];
+	const lengths = OP_LENGTHS[type];
+	if (!lengths) throw new Error(`Unknown operation type: ${type}`);
+	if (!lengths.includes(op.length)) {
+		throw new Error(
+			`Malformed ${type} operation: ${describe_op(op)}. Expected ${lengths.join(' or ')} elements.`
+		);
+	}
+
+	if (type === 'create') {
+		const node = op[1];
+		if (!is_plain_object(node) || typeof node.id !== 'string' || !is_id_valid(node.id)) {
+			throw new Error(
+				`Malformed create operation: ${describe_op(op)}. Expected a node with a valid id.`
+			);
+		}
+		if (draft.nodes[node.id]) {
+			throw new Error(`Cannot create node ${node.id}: a node with this id already exists.`);
+		}
+		return;
+	}
+
+	if (type === 'delete') {
+		const id = op[1];
+		if (typeof id !== 'string') {
+			throw new Error(`Malformed delete operation: ${describe_op(op)}. Expected a node id.`);
+		}
+		if (!draft.nodes[id]) throw new Error(`Cannot delete node ${id}: it does not exist.`);
+		if (id === draft.document_id) {
+			throw new Error(`Cannot delete node ${id}: it is the document node.`);
+		}
+		return;
+	}
+
+	// set and splice address a property as [node_id, property]
+	const path = op[1];
+	if (
+		!Array.isArray(path) ||
+		path.length !== 2 ||
+		typeof path[0] !== 'string' ||
+		typeof path[1] !== 'string'
+	) {
+		throw new Error(
+			`Malformed ${type} operation: ${describe_op(op)}. Expected a [node_id, property] path.`
+		);
+	}
+	const [id, property] = path;
+	const node = draft.nodes[id];
+	if (!node) throw new Error(`Cannot ${type} ${JSON.stringify(path)}: node ${id} does not exist.`);
+	if (property === 'id') {
+		throw new Error(`Cannot ${type} ${JSON.stringify(path)}: a node id cannot change.`);
+	}
+	const definition = schema[node.type]?.properties?.[property];
+
+	if (type === 'set') {
+		if (property !== 'type' && !definition && !allow_unknown_properties) {
+			throw new Error(
+				`Cannot set ${JSON.stringify(path)}: ${property} is not a property of ${node.type}.`
+			);
+		}
+		return;
+	}
+
+	// splice
+	if (definition?.type !== 'text') {
+		throw new Error(`Cannot splice ${JSON.stringify(path)}: not a text property.`);
+	}
+	const [, , start, delete_count, text, prior_ranges] = op;
+	const content = node[property]?.content;
+	if (
+		typeof content !== 'string' ||
+		typeof text !== 'string' ||
+		!Number.isInteger(start) ||
+		!Number.isInteger(delete_count) ||
+		start < 0 ||
+		delete_count < 0 ||
+		start + delete_count > get_char_length(content)
+	) {
+		throw new Error(
+			`Invalid splice of ${JSON.stringify(path)}: ${describe_op(op)} is out of bounds or malformed.`
+		);
+	}
+	if (
+		op.length === 6 &&
+		!(
+			is_plain_object(prior_ranges) &&
+			Array.isArray(prior_ranges.marks) &&
+			Array.isArray(prior_ranges.annotations)
+		)
+	) {
+		throw new Error(
+			`Invalid splice of ${JSON.stringify(path)}: prior ranges must have marks and annotations arrays.`
+		);
+	}
+}
+
+/**
+ * Applies ops to a copy of a document, checking each op against the draft
+ * so far with `check_op` before it is applied. Values are copied from the
+ * ops. Returns the draft and the nodes the ops touched; the input document
+ * is left untouched, also when an op is rejected. The result is not
+ * validated (see `validate_affected_nodes`).
+ *
+ * @throws {Error} Throws for the first op `check_op` rejects
+ */
+export function apply_checked_ops(
+	schema: DocumentSchema,
+	doc: Document,
+	ops: readonly DocumentOperation[],
+	options: { allow_unknown_properties?: boolean } = {}
+): { doc: Document; affected: AffectedNodes } {
+	const draft: Document = { ...doc, nodes: { ...doc.nodes } };
+	const created = new Set<NodeId>();
+	const modified = new Set<NodeId>();
+	const deleted = new Set<NodeId>();
+	let changed_node_types = false;
+	for (const op of ops) {
+		check_op(schema, draft, op, options);
+		apply_op(draft, op, snapshot);
+		const id = op_node_id(op);
+		if (op[0] === 'create') created.add(id);
+		else if (op[0] === 'delete') deleted.add(id);
+		else {
+			modified.add(id);
+			if (op[0] === 'set' && op[1][1] === 'type') changed_node_types = true;
+		}
+	}
+	return {
+		doc: draft,
+		affected: {
+			created_node_ids: [...created],
+			modified_node_ids: [...modified],
+			deleted_node_ids: [...deleted],
+			changed_node_types
+		}
+	};
+}
+
+/**
+ * Validates the nodes a change can have invalidated: created and modified
+ * nodes, plus nodes still referencing deleted nodes or nodes whose type
+ * changed. This avoids scanning the document on every apply. Shared by
+ * transactions, undo and redo, and ops from outside the session.
+ *
+ * @throws {Error} Throws if an affected node is invalid
+ */
+export function validate_affected_nodes(
+	schema: DocumentSchema,
+	doc: Document,
+	affected: AffectedNodes
+): void {
+	const ids = new Set([...affected.created_node_ids, ...affected.modified_node_ids]);
+	// References to created nodes can only live in created or modified
+	// nodes, so only deletions and type changes need a referrer scan.
+	if (affected.deleted_node_ids.length > 0 || affected.changed_node_types) {
+		const targets = [...ids, ...affected.deleted_node_ids];
+		for (const id of get_referencing_node_ids(schema, doc, targets)) ids.add(id);
+	}
+	for (const id of ids) {
+		const node = doc.nodes[id];
+		if (node) validate_node(node, schema, doc.nodes);
+	}
+}
+
+/**
+ * Validates the result of ops from outside the session (see
+ * `apply_ops_from_outside`) on top of `validate_affected_nodes`: no
+ * reference cycle runs through a created or modified node, and no node lost
+ * its last reference through the ops without being deleted (a node array
+ * set that drops a block, or a splice that collapses an annotation, without
+ * the delete a transaction would add). Nodes the ops create without
+ * referencing them are not reported; `to_json` drops them.
+ *
+ * The cycle walk covers the subgraph reachable from the touched nodes and
+ * the orphan check scans the document once when the ops dropped a
+ * reference, so this is for ingested ops only. Transactions are not
+ * checked for cycles.
+ *
+ * @param previous - The document the ops were applied to
+ * @param doc - The document after the ops
+ * @throws {Error} Throws if the result is invalid
+ */
+export function validate_ops_result(
+	schema: DocumentSchema,
+	previous: Document,
+	doc: Document,
+	affected: AffectedNodes
+): void {
+	validate_affected_nodes(schema, doc, affected);
+
+	const touched = [...affected.created_node_ids, ...affected.modified_node_ids];
+	const cycle = find_reference_cycle(schema, doc.nodes, touched);
+	if (cycle) {
+		throw new Error(
+			`Operations create a reference cycle: ${cycle.join(' -> ')}. A node must not contain itself, directly or through its descendants.`
+		);
+	}
+
+	// Nodes the touched nodes referenced before the ops and that still exist
+	const candidates = new Set<NodeId>();
+	for (const id of [...affected.modified_node_ids, ...affected.deleted_node_ids]) {
+		const node = previous.nodes[id];
+		if (!node) continue;
+		for_each_reference(schema, node, (ref_id) => {
+			if (ref_id !== doc.document_id && doc.nodes[ref_id]) candidates.add(ref_id);
+		});
+	}
+	if (candidates.size === 0) return;
+	for (const node of Object.values(doc.nodes)) {
+		for_each_reference(schema, node, (ref_id) => {
+			if (ref_id !== node.id) candidates.delete(ref_id);
+		});
+		if (candidates.size === 0) return;
+	}
+	throw new Error(
+		`Operations leave node${candidates.size > 1 ? 's' : ''} ${[...candidates].join(', ')} unreferenced. Delete a node in the same ops when its last reference goes away.`
+	);
+}
+
+/**
+ * Applies ops that come from outside the session (another client, an
+ * agent, a server) to a copy of `doc`: every op is checked before it is
+ * applied (`check_op`) and the result is validated (`validate_ops_result`).
+ * Returns the new document and the nodes the ops touched; throws before
+ * returning anything otherwise, so the caller can swap in the result
+ * knowing it is valid. The input document is never modified.
+ *
+ * @throws {Error} Throws if an op is rejected or the result is invalid
+ */
+export function apply_ops_from_outside(
+	schema: DocumentSchema,
+	doc: Document,
+	ops: readonly DocumentOperation[]
+): { doc: Document; affected: AffectedNodes } {
+	const result = apply_checked_ops(schema, doc, ops);
+	validate_ops_result(schema, doc, result.doc, result.affected);
+	return result;
 }
 
 /**

@@ -12,13 +12,12 @@ import {
 	validate_document_schema,
 	validate_document,
 	validate_config_components,
-	validate_node,
+	validate_affected_nodes,
+	apply_checked_ops,
 	generate_id,
-	get_referencing_node_ids,
 	get_selected_attachments,
 	validate_selection
 } from './doc_utils.js';
-import { apply_ops } from './ops.js';
 import type { ResolveTracker, SelectedAttachment } from './doc_utils.js';
 import type {
 	NodeId,
@@ -575,18 +574,7 @@ export default class Session<S extends DocumentSchema = DocumentSchema> {
 	 * @throws {Error} Throws if the transaction result is invalid
 	 */
 	validate_transaction_result(transaction: Transaction): void {
-		const doc = transaction.doc;
-		const affected = new Set([...transaction.created_node_ids, ...transaction.modified_node_ids]);
-		// References to created nodes can only live in created or modified
-		// nodes, so only deletions and type changes need a referrer scan.
-		if (transaction.deleted_node_ids.length > 0 || transaction.changed_node_types) {
-			const targets = [...affected, ...transaction.deleted_node_ids];
-			for (const id of get_referencing_node_ids(this.#schema, doc, targets)) affected.add(id);
-		}
-		for (const id of affected) {
-			const node = doc.nodes[id];
-			if (node) validate_node(node, this.#schema, doc.nodes);
-		}
+		validate_affected_nodes(this.#schema, transaction.doc, transaction);
 	}
 
 	generate_id(): string {
@@ -731,38 +719,96 @@ export default class Session<S extends DocumentSchema = DocumentSchema> {
 		this.history = history;
 	}
 
-	#replay(ops: Transaction['ops'], selection: Selection | null): void {
-		const draft = apply_ops(this.#current, ops);
+	/**
+	 * Replays history ops on the current document. The ops were recorded
+	 * against the document as it was then; after `session.doc = ...` (or
+	 * changes from outside the session) they may no longer apply. So they
+	 * are checked and the touched nodes validated on a draft before anything
+	 * is swapped, and a stored selection that no longer fits is replaced by
+	 * null. Returns false, with nothing changed, when the ops don't apply.
+	 */
+	#replay(ops: Transaction['ops'], selection: Selection | null): boolean {
+		let draft: Document;
+		try {
+			const result = apply_checked_ops(this.#schema, this.#current, ops, {
+				allow_unknown_properties: true
+			});
+			validate_affected_nodes(this.#schema, result.doc, result.affected);
+			draft = result.doc;
+		} catch (error) {
+			console.warn('History entry no longer applies to the document:', error);
+			return false;
+		}
+		try {
+			validate_selection(selection, {
+				get: (path) => resolve(this.#schema, path, (id) => draft.nodes[id]),
+				inspect: (path) => inspect(this.#schema, path, (id) => draft.nodes[id])
+			});
+		} catch (error) {
+			console.warn('Stored selection no longer fits the document, clearing it:', error);
+			selection = null;
+		}
 		this.#store.batch(() => {
 			this.#commit(draft, ops.map(op_node_id));
 			this.selection = selection;
 			// History navigation ends any open typing batch
 			this.last_batch_started = undefined;
 		});
+		return true;
 	}
 
-	// Undo and redo read the private fields (see #apply) and notify once
+	/**
+	 * Drops history entries that can no longer be replayed. Undo is linear,
+	 * so an entry that can't be undone makes every older one unreachable as
+	 * well, and an entry that can't be redone every later one. Dropped
+	 * entries are discarded, not spilled: they were never cut off by the
+	 * history limit.
+	 */
+	#drop_history(direction: 'undo' | 'redo'): void {
+		this.#store.batch(() => {
+			if (direction === 'undo') {
+				this.history = this.#history.slice(this.#history_index + 1);
+				this.history_index = -1;
+			} else {
+				this.history = this.#history.slice(0, this.#history_index + 1);
+			}
+			this.last_batch_started = undefined;
+		});
+		console.warn(
+			direction === 'undo'
+				? 'Dropped the history entry and every older one: undo can no longer reach them.'
+				: 'Dropped the history entry and every later one: redo can no longer reach them.'
+		);
+	}
+
+	// Undo and redo read the private fields (see #apply) and notify once.
+	// An entry that no longer applies is dropped (see #drop_history) and
+	// nothing else changes; then they return undefined.
 	undo(): this | undefined {
 		if (this.#history_index < 0) return;
 		const entry = this.#history[this.#history_index];
 		const ops = [...entry.inverse_ops].reverse();
+		let replayed = false;
 		this.#store.batch(() => {
-			this.#replay(ops, entry.selection_before);
+			replayed = this.#replay(ops, entry.selection_before);
+			if (!replayed) return this.#drop_history('undo');
 			this.history_index = this.#history_index - 1;
 			this.#emit_change({ ops, inverse_ops: [...entry.ops].reverse(), origin: 'undo' });
 		});
-		return this;
+		return replayed ? this : undefined;
 	}
 
 	redo(): this | undefined {
 		if (this.#history_index >= this.#history.length - 1) return;
 		const entry = this.#history[this.#history_index + 1];
+		let replayed = false;
 		this.#store.batch(() => {
+			replayed = this.#replay(entry.ops, entry.selection_after);
+			if (!replayed) return this.#drop_history('redo');
 			this.history_index = this.#history_index + 1;
-			this.#replay(entry.ops, entry.selection_after);
 			this.#emit_change({ ops: entry.ops, inverse_ops: entry.inverse_ops, origin: 'redo' });
 		});
-		return this;
+		return replayed ? this : undefined;
 	}
 
 	/**
