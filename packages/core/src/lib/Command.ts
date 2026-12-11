@@ -1,5 +1,17 @@
-import { insert_default_node, break_text_node, fits_cardinality } from './transforms.js';
-import { can_switch_mark_type, get_selected_range_types } from './doc_utils.js';
+import {
+	insert_default_node,
+	break_text_node,
+	fits_cardinality,
+	exit_break,
+	insert_default_node_before,
+	get_exit_break_caret,
+	get_node_insert_caret_before
+} from './transforms.js';
+import {
+	can_switch_mark_type,
+	get_selected_range_types,
+	get_default_node_type
+} from './doc_utils.js';
 import {
 	is_selection_collapsed,
 	get_char_length,
@@ -7,7 +19,13 @@ import {
 	get_selection_range
 } from './utils.js';
 import type Session from './Session.js';
-import type { DocumentPath, Selection } from './types.js';
+import type {
+	DocumentPath,
+	NodeArrayProperty,
+	NodeProperty,
+	NodeSelection,
+	Selection
+} from './types.js';
 
 // Commands operate on sessions with arbitrary application schemas.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -23,6 +41,20 @@ function has_room(session: CommandSession, path: DocumentPath): boolean {
 	const nodes = session.get(path)?.nodes;
 	return (
 		Array.isArray(nodes) && fits_cardinality(session.inspect(path), nodes.length + 1, nodes.length)
+	);
+}
+
+/**
+ * Whether the default node type of the array at a node caret can go there:
+ * the array has a default node type and room for one more node.
+ */
+function can_insert_default_node_at(session: CommandSession, caret: NodeSelection | null): boolean {
+	if (!caret) return false;
+	const owner = session.get(caret.path.slice(0, -1));
+	const definition = session.schema[owner.type].properties[String(caret.path.at(-1))];
+	return (
+		!!get_default_node_type(definition as NodeProperty | NodeArrayProperty) &&
+		has_room(session, caret.path)
 	);
 }
 
@@ -312,5 +344,45 @@ export class InsertDefaultNodeCommand extends Command {
 		const tr = this.context.session.tr;
 		insert_default_node(tr);
 		this.context.session.apply(tr);
+	}
+}
+
+/**
+ * Leaves nested content with a new default node right after the outermost
+ * node holding the selection (see exit_break), e.g. a paragraph after the
+ * list from inside one of its items. Disabled where there is nothing to
+ * leave, no default node type or no room, so the key falls through to other
+ * keymap scopes.
+ */
+export class ExitBreakCommand extends Command {
+	is_enabled() {
+		const { session, editable } = this.context;
+		if (!editable) return false;
+		return can_insert_default_node_at(session, get_exit_break_caret(session, session.selection));
+	}
+
+	execute() {
+		const tr = this.context.session.tr;
+		if (exit_break(tr)) this.context.session.apply(tr);
+	}
+}
+
+/**
+ * Inserts the default node before the node that owns the text selection,
+ * without splitting its text (see insert_default_node_before). Disabled for
+ * other selections, outside node arrays, without a default node type or
+ * without room, so the key falls through to other keymap scopes.
+ */
+export class InsertDefaultNodeBeforeCommand extends Command {
+	is_enabled() {
+		const { session, editable } = this.context;
+		const selection = session.selection;
+		if (!editable || selection?.type !== 'text') return false;
+		return can_insert_default_node_at(session, get_node_insert_caret_before(session, selection));
+	}
+
+	execute() {
+		const tr = this.context.session.tr;
+		if (insert_default_node_before(tr)) this.context.session.apply(tr);
 	}
 }

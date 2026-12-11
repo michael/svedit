@@ -267,3 +267,208 @@ describe('keymap continuity', () => {
 		expect(session.get(['page_1', 'body', 0, 'buttons']).nodes.length).toBe(1);
 	});
 });
+
+/**
+ * Build a session whose page body holds a paragraph, a hero, a list and an
+ * image grid, so Cmd/Ctrl+Enter can leave each kind of nested content.
+ */
+function make_block_session() {
+	const text = (content: string) => ({ content, marks: [], annotations: [] });
+	return new Session(
+		document_schema,
+		{
+			document_id: 'page_1',
+			nodes: {
+				paragraph_1: { id: 'paragraph_1', type: 'paragraph', content: text('Hello world') },
+				hero_1: {
+					id: 'hero_1',
+					type: 'hero',
+					title: text('Hero title'),
+					description: text('Hero description'),
+					image: ''
+				},
+				list_item_1: { id: 'list_item_1', type: 'list_item', content: text('First item') },
+				list_1: {
+					id: 'list_1',
+					type: 'list',
+					layout: 'square',
+					list_items: { nodes: ['list_item_1'], marks: [], annotations: [] }
+				},
+				image_grid_item_1: {
+					id: 'image_grid_item_1',
+					type: 'image_grid_item',
+					image: '',
+					title: text('Grid title'),
+					description: text('Grid description')
+				},
+				image_grid_1: {
+					id: 'image_grid_1',
+					type: 'image_grid',
+					image_grid_items: { nodes: ['image_grid_item_1'], marks: [], annotations: [] }
+				},
+				page_1: {
+					id: 'page_1',
+					type: 'page',
+					body: {
+						nodes: ['paragraph_1', 'hero_1', 'list_1', 'image_grid_1'],
+						marks: [],
+						annotations: []
+					},
+					keywords: [],
+					daily_visitors: [],
+					created_at: '2025-05-30T10:39:59.987Z'
+				}
+			}
+		},
+		{ ...app_config }
+	);
+}
+
+/** Dispatches Cmd+Enter (or Ctrl+Enter), with Shift if asked. */
+function press_mod_enter(target: Element, { ctrl = false, shift = false } = {}) {
+	target.dispatchEvent(
+		new KeyboardEvent('keydown', {
+			key: 'Enter',
+			metaKey: !ctrl,
+			ctrlKey: ctrl,
+			shiftKey: shift,
+			bubbles: true,
+			cancelable: true
+		})
+	);
+}
+
+describe('exit break and insert before keys', () => {
+	async function mount_focused(session: Session<any>) {
+		const { container } = await render(createElement(SveditTestWithKeymap, { session }));
+		await settle();
+		const canvas = container.querySelector('.svedit-canvas') as HTMLElement;
+		expect(canvas).not.toBeNull();
+		canvas.focus();
+		await settle();
+		return canvas;
+	}
+
+	function body_types(session: Session<any>) {
+		return session
+			.get(['page_1', 'body'])
+			.nodes.map((id: string) => session.get(id).type as string);
+	}
+
+	it('Cmd+Enter in story.title adds a paragraph after the story and moves the caret into it', async () => {
+		const session = make_story_session(1);
+		const canvas = await mount_focused(session);
+		session.selection = {
+			type: 'text',
+			path: ['page_1', 'body', 0, 'title'],
+			anchor_offset: 5,
+			focus_offset: 5
+		};
+		await settle();
+
+		press_mod_enter(canvas);
+		await settle();
+
+		expect(body_types(session)).toEqual(['story', 'paragraph']);
+		expect(session.get(['page_1', 'body', 0, 'title']).content).toBe('Test story');
+		expect(session.get(['page_1', 'body', 0, 'buttons']).nodes.length).toBe(1);
+		expect(session.selection).toEqual({
+			type: 'text',
+			path: ['page_1', 'body', 1, 'content'],
+			anchor_offset: 0,
+			focus_offset: 0
+		});
+	});
+
+	const exit_cases: [string, Array<string | number>, number, boolean][] = [
+		['Cmd+Enter in a hero title', ['page_1', 'body', 1, 'title'], 2, false],
+		['Ctrl+Enter in a list item', ['page_1', 'body', 2, 'list_items', 0, 'content'], 3, true],
+		[
+			'Cmd+Enter in an image grid item title',
+			['page_1', 'body', 3, 'image_grid_items', 0, 'title'],
+			4,
+			false
+		]
+	];
+	for (const [label, path, index, ctrl] of exit_cases) {
+		it(`${label} adds a paragraph after the block, keeping the text`, async () => {
+			const session = make_block_session();
+			const canvas = await mount_focused(session);
+			session.selection = { type: 'text', path, anchor_offset: 1, focus_offset: 1 };
+			await settle();
+			const text_before = session.get(path).content;
+
+			press_mod_enter(canvas, { ctrl });
+			await settle();
+
+			const body = session.get(['page_1', 'body']).nodes;
+			expect(body.length).toBe(5);
+			expect(session.get(body[index]).type).toBe('paragraph');
+			expect(session.get(path).content).toBe(text_before);
+		});
+	}
+
+	it('Cmd+Enter at a node caret between top-level nodes changes nothing', async () => {
+		const session = make_block_session();
+		const canvas = await mount_focused(session);
+		session.selection = {
+			type: 'node',
+			path: ['page_1', 'body'],
+			anchor_offset: 1,
+			focus_offset: 1
+		};
+		await settle();
+
+		press_mod_enter(canvas);
+		await settle();
+
+		expect(session.get(['page_1', 'body']).nodes.length).toBe(4);
+	});
+
+	for (const ctrl of [false, true]) {
+		it(`${ctrl ? 'Ctrl' : 'Cmd'}+Shift+Enter inserts a paragraph before the paragraph, keeping its text`, async () => {
+			const session = make_paragraph_session('Hello world');
+			const canvas = await mount_focused(session);
+			session.selection = {
+				type: 'text',
+				path: ['page_1', 'body', 0, 'content'],
+				anchor_offset: 5,
+				focus_offset: 5
+			};
+			await settle();
+
+			press_mod_enter(canvas, { ctrl, shift: true });
+			await settle();
+
+			const body = session.get(['page_1', 'body']).nodes;
+			expect(body.length).toBe(2);
+			expect(body[1]).toBe('paragraph_1');
+			expect(session.get(['paragraph_1', 'content']).content).toBe('Hello world');
+			expect(session.selection).toEqual({
+				type: 'text',
+				path: ['page_1', 'body', 0, 'content'],
+				anchor_offset: 0,
+				focus_offset: 0
+			});
+		});
+	}
+
+	it('Cmd+Shift+Enter in story.title inserts a paragraph before the story', async () => {
+		const session = make_story_session(1);
+		const canvas = await mount_focused(session);
+		session.selection = {
+			type: 'text',
+			path: ['page_1', 'body', 0, 'title'],
+			anchor_offset: 5,
+			focus_offset: 5
+		};
+		await settle();
+
+		press_mod_enter(canvas, { shift: true });
+		await settle();
+
+		expect(body_types(session)).toEqual(['paragraph', 'story']);
+		expect(session.get(['page_1', 'body', 1, 'title']).content).toBe('Test story');
+		expect(session.get(['page_1', 'body', 1, 'buttons']).nodes.length).toBe(1);
+	});
+});

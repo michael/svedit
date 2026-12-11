@@ -7,7 +7,15 @@ import {
 } from './utils.js';
 import { get_default_node_type, get_default_construction_error } from './doc_utils.js';
 import type Transaction from './Transaction.js';
-import type { DocumentNode, DocumentPath, NodeArrayProperty, NodeProperty } from './types.js';
+import type {
+	DocumentNode,
+	DocumentPath,
+	Inspection,
+	NodeArrayProperty,
+	NodeProperty,
+	NodeSelection,
+	Selection
+} from './types.js';
 
 /**
  * Whether a node array property holding `current_length` nodes may change to
@@ -244,4 +252,117 @@ export function insert_node_of_type(
 		});
 	}
 	return true;
+}
+
+/** Anything that can inspect paths, such as a Session or a Transaction. */
+type PathInspector = { inspect(path: DocumentPath): Inspection };
+
+/**
+ * The node array entries a selection path passes through, outermost first:
+ * each node array on the path with the index of its entry. The selection's
+ * own node array (for a node selection) is not an entry, and single-node
+ * references between arrays add none.
+ */
+function get_node_array_entries(
+	target: PathInspector,
+	selection: Selection | null | undefined
+): { path: DocumentPath; index: number }[] {
+	if (!selection) return [];
+	const entries: { path: DocumentPath; index: number }[] = [];
+	// Single-node references can sit between arrays, so look for indexes
+	for (let position = 1; position < selection.path.length; position++) {
+		const index = selection.path[position];
+		if (typeof index !== 'number') continue;
+		const path = selection.path.slice(0, position);
+		if (target.inspect(path).type !== 'node_array') continue;
+		entries.push({ path, index });
+	}
+	return entries;
+}
+
+function node_caret(path: DocumentPath, offset: number): NodeSelection {
+	return { type: 'node', path, anchor_offset: offset, focus_offset: offset };
+}
+
+/**
+ * The node caret right after the outermost node array entry on the
+ * selection path: after the list for a caret in one of its items, after the
+ * story for a caret in its title or one of its buttons. Null when the
+ * selection lies in no node array entry, e.g. a node caret between
+ * top-level nodes. This is where `exit_break` inserts.
+ */
+export function get_exit_break_caret(
+	target: PathInspector,
+	selection: Selection | null | undefined
+): NodeSelection | null {
+	const outermost = get_node_array_entries(target, selection)[0];
+	return outermost ? node_caret(outermost.path, outermost.index + 1) : null;
+}
+
+/**
+ * The node caret right before the innermost node array entry on the
+ * selection path, the mirror of `Session.get_next_node_insert_caret`:
+ * before the paragraph holding the caret, before the story whose title
+ * holds it, before the list item it is in. Null when the selection lies in
+ * no node array entry. This is where `insert_default_node_before` inserts.
+ */
+export function get_node_insert_caret_before(
+	target: PathInspector,
+	selection: Selection | null | undefined
+): NodeSelection | null {
+	const innermost = get_node_array_entries(target, selection).at(-1);
+	return innermost ? node_caret(innermost.path, innermost.index) : null;
+}
+
+/**
+ * Insert the default node type of the array at `caret` through
+ * `insert_node_of_type`. A refused insert (no default node type, a full
+ * array, an inserter returning false) returns false and leaves the
+ * selection where it was.
+ */
+function insert_default_node_at(tr: Transaction, caret: NodeSelection, label: string): boolean {
+	const owner = tr.get(caret.path.slice(0, -1));
+	const default_type = get_default_node_type(
+		tr.schema[owner.type].properties[String(caret.path.at(-1))] as NodeProperty | NodeArrayProperty
+	);
+	if (!default_type) {
+		console.warn(
+			`Cannot determine default node type for ${label} - no default_node_type and multiple node_types`
+		);
+		return false;
+	}
+	// A full array (max_items) has no room, so the selection is not moved
+	if (!tr.fits(caret.path, tr.get(caret.path).nodes.length + 1)) return false;
+	const selection_before = tr.selection;
+	tr.set_selection(caret);
+	if (insert_node_of_type(tr, default_type)) return true;
+	tr.selection = selection_before;
+	return false;
+}
+
+/**
+ * Leave nested content: insert the default node type of the outermost node
+ * array on the selection path right after the node holding the selection
+ * there (see `get_exit_break_caret`), and move the caret into it. Text is
+ * neither split nor deleted. Returns false when there is nothing to leave,
+ * the array has no default node type or no room.
+ */
+export function exit_break(tr: Transaction): boolean {
+	const caret = get_exit_break_caret(tr, tr.selection);
+	if (!caret) return false;
+	return insert_default_node_at(tr, caret, 'exit_break');
+}
+
+/**
+ * Insert the default node type of the node array before the node that owns
+ * the text selection: before a paragraph in page.body, before a story whose
+ * title holds the caret, before a list item. Unlike break_text_node, nothing
+ * is split or deleted: the node keeps its content, type and identity.
+ * Returns false for other selections, without a default node type or room.
+ */
+export function insert_default_node_before(tr: Transaction): boolean {
+	if (tr.selection?.type !== 'text') return false;
+	const caret = get_node_insert_caret_before(tr, tr.selection);
+	if (!caret) return false;
+	return insert_default_node_at(tr, caret, 'insert_default_node_before');
 }
