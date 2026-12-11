@@ -1,5 +1,5 @@
 import type Session from './Session.js';
-import type { VisibilityRegistryApi } from './node_visibility.js';
+import type { NodeArrayState, VisibilityRegistryApi } from './node_visibility.js';
 import type {
 	DocumentPath,
 	DocumentSchema,
@@ -115,8 +115,22 @@ export type SveditRenderContext<S extends DocumentSchema = DocumentSchema> = Sve
 /** Internal context shared by a node array and its rendered child nodes. */
 export type NodeArrayRenderContext = {
 	length: number;
+	/** The registry state of the node array, see node_visibility.ts */
+	items: NodeArrayState;
+	/** The item key (node id and occurrence) of the node at an index */
+	item_key: (node_index: number) => string | undefined;
+	/** The indexes of the items near the viewport (reactive per index) */
+	near: Set<number>;
+	/** Whether the node array carries its anchor name (its owning node does) */
+	anchored: boolean;
 	/** The node selection in the node array, if any */
 	node_selection: NodeSelection | null;
 	mark_for: (node_index: number) => NodeArrayAttachmentContext | null;
 	annotations_for: (node_index: number) => NodeArrayAttachmentContext[];
+};
+
+/** Internal context a node provides to its properties and node arrays. */
+export type NodeAnchorContext = {
+	/** Whether the node carries its anchor name, which its properties follow */
+	anchored: boolean;
 };

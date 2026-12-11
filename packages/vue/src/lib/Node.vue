@@ -1,5 +1,5 @@
 <script lang="ts">
-import { computed, defineComponent, h, inject, normalizeClass, withDirectives } from 'vue';
+import { computed, defineComponent, h, inject, normalizeClass, provide, withDirectives } from 'vue';
 import type { PropType } from 'vue';
 import { serialize_path } from '@svedit/core';
 import { vAttach } from './attach.js';
@@ -7,6 +7,7 @@ import { style_to_string } from './vue_utils.js';
 import type {
 	DocumentPath,
 	NodeArrayAttachmentContext,
+	NodeAnchorContext,
 	NodeArrayRenderContext,
 	SveditRenderContext
 } from './types.js';
@@ -42,7 +43,36 @@ export default defineComponent({
 			'node_array_meta',
 			undefined
 		);
-		const child_index = computed(() => (node_array_meta ? (props.path.at(-1) as number) : -1));
+		// The index of this node in its node array, -1 when it's not an item of
+		// one (e.g. the root node, or a node referenced by a node property)
+		const child_index = computed(() => {
+			const index = props.path.at(-1);
+			return node_array_meta && typeof index === 'number' ? index : -1;
+		});
+		// The item key (node id and occurrence) this node is registered by. An
+		// element keeps its key while its index shifts, see NodeArrayProperty.
+		const item_key = computed(() =>
+			child_index.value < 0 ? undefined : node_array_meta!.item_key(child_index.value)
+		);
+		// Outside node arrays nodes always carry their anchor name, else while
+		// near the viewport, pinned by the selection, or as one of the first two
+		// nodes of an anchored array (gap markers measure row gaps with them).
+		const anchored = computed(() => {
+			const index = child_index.value;
+			if (index < 0) return true;
+			return (
+				node_array_meta!.near.has(index) ||
+				svedit.visibility_registry.is_pinned(path_str.value) ||
+				(index < 2 && node_array_meta!.anchored)
+			);
+		});
+		// The properties and node arrays of this node carry their anchor names
+		// along with it
+		provide<NodeAnchorContext>('node_anchor', {
+			get anchored() {
+				return anchored.value;
+			}
+		});
 		const is_first = computed(() => node_array_meta && child_index.value === 0);
 		// Marks the node inside a node selection, whose native highlight is
 		// hidden. selection_at only re-evaluates while the selection is in the
@@ -105,17 +135,26 @@ export default defineComponent({
 						'data-path': path_str.value,
 						'data-type': 'node',
 						'data-selected': selected.value ? '' : undefined,
-						style: `anchor-name: --${path_str.value};${style_to_string(style)}`
+						style: `${anchored.value ? `anchor-name: --${path_str.value};` : ''}${style_to_string(style)}`
 					},
 					slots.default?.()
 				),
 				[
 					[
 						vAttach,
-						{
-							key: path_str.value,
-							attach: svedit.visibility_registry.track_node(path_str.value)
-						}
+						// Items register by key, so index shifts don't register them again
+						item_key.value === undefined
+							? {
+									key: path_str.value,
+									attach: svedit.visibility_registry.track_node(null, '')
+								}
+							: {
+									key: item_key.value,
+									attach: svedit.visibility_registry.track_node(
+										node_array_meta!.items,
+										item_key.value
+									)
+								}
 					]
 				]
 			);

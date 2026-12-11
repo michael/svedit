@@ -95,8 +95,13 @@ const is_selection_endpoint = computed(() => {
 	);
 });
 
+// Only gaps with a box need their anchor references and name. Leaving them
+// out elsewhere spares off-screen gaps an anchor name, and a style change
+// when indexes shift.
+const has_box = computed(() => positioned.value || is_selection_endpoint.value || props.empty);
+
 const gap_style = computed(() => {
-	if (!is_editable.value) return '';
+	if (!is_editable.value || !has_box.value) return undefined;
 	const prev_idx = props.offset - 1;
 	const pa = is_first.value
 		? `--${serialize_path([...props.array_path, 0])}`
@@ -111,10 +116,11 @@ const gap_style = computed(() => {
 	return `--_pa:${pa};--_next:${next};--_container:${container}${before_last}`;
 });
 
-const anchor_name = computed(() => {
-	if (!is_editable.value) return '';
-	if (is_first.value) return `--g-${serialize_path([...props.array_path, 0])}-gap-before`;
-	return `--g-${serialize_path([...props.array_path, props.offset - 1])}-gap-after`;
+const selectable_style = computed(() => {
+	if (!is_editable.value || !has_box.value) return undefined;
+	if (is_first.value)
+		return `anchor-name:--g-${serialize_path([...props.array_path, 0])}-gap-before`;
+	return `anchor-name:--g-${serialize_path([...props.array_path, props.offset - 1])}-gap-after`;
 });
 
 function cycle_z_index(e: MouseEvent) {
@@ -145,11 +151,7 @@ function cycle_z_index(e: MouseEvent) {
 		:data-gap-offset="offset"
 		:style="gap_style"
 	>
-		<div
-			class="svedit-selectable"
-			:style="`anchor-name:${anchor_name}`"
-			@pointerdown="cycle_z_index"
-		>
+		<div class="svedit-selectable" :style="selectable_style" @pointerdown="cycle_z_index">
 			<br />
 		</div>
 	</div>

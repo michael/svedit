@@ -1,9 +1,9 @@
 <script lang="ts">
-import { computed, defineComponent, h } from 'vue';
+import { computed, defineComponent, h, inject } from 'vue';
 import type { PropType } from 'vue';
 import { serialize_path } from '@svedit/core';
 import { style_to_string } from './vue_utils.js';
-import type { DocumentPath } from './types.js';
+import type { DocumentPath, NodeAnchorContext } from './types.js';
 
 /**
  * Wraps a non-text property (e.g. an image) and gives it a selectable
@@ -22,6 +22,9 @@ export default defineComponent({
 	},
 	setup(props, { attrs, slots }) {
 		const path_str = computed(() => serialize_path(props.path));
+		// Carries its anchor name along with its node
+		const owner = inject<NodeAnchorContext | undefined>('node_anchor', undefined);
+		const anchored = computed(() => owner?.anchored ?? true);
 
 		return () => {
 			const { class: css_class, style, ...rest } = attrs;
@@ -33,7 +36,7 @@ export default defineComponent({
 					class: css_class,
 					'data-type': 'property',
 					'data-path': path_str.value,
-					style: `anchor-name: --${path_str.value};${extra_style ? ` ${extra_style}` : ''}`
+					style: `${anchored.value ? `anchor-name: --${path_str.value};` : ''}${extra_style ? ` ${extra_style}` : ''}`
 				},
 				[
 					h('div', { class: 'property-selectable' }, [

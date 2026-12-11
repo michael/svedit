@@ -1,273 +1,278 @@
 /**
- * Dual-observer viewport visibility tracking for node arrays.
+ * Viewport visibility tracking for node arrays.
  *
- * ## Why this exists
+ * CSS anchor positioning is O(N): the browser resolves every anchor() of
+ * every positioned element on every layout pass. Node gaps therefore only
+ * get their `.positioned` class (which activates anchor positioning) and
+ * gap markers only render while their nodes are near the viewport. The DOM
+ * structure stays stable either way.
  *
- * CSS anchor positioning is O(N) — the browser must resolve anchor()
- * functions for every positioned element on every layout pass. Gap
- * markers (NodeGapMarkers) also grow at O(N). At ~200+ nodes this
- * causes frame drops during scroll/resize; at 500+ it's unusable.
+ * Anchor names cost every layout pass O(N) too, so nodes and their
+ * properties only carry their `anchor-name` while near the viewport, while
+ * they hold or contain the selection (overlays anchor to it), or as one of
+ * the first two nodes of their array (gap markers measure row gaps with
+ * them). See Node.vue.
  *
- * ## Design principle: structurally stable DOM
+ * ## Registration by item key
  *
- * NodeGap elements are always present in the DOM when editable. The
- * `.positioned` class (which activates anchor() resolution) is gated
- * by viewport visibility. Off-screen NodeGaps remain as zero-size
- * absolute elements with no anchor cost.
+ * Each rendered node array has a NodeArrayState (created by
+ * NodeArrayProperty), which holds its item keys (node id and occurrence)
+ * and the near flag of each key. Node elements register with
+ * `v-attach` + `registry.track_node(array, key)`, node array containers
+ * with `registry.track_array(array)`. The attachment key is the item key,
+ * never the path: inserting or deleting a node shifts the paths of the
+ * nodes after it, and of every node array inside them, but none of them
+ * registers again. Only the published index sets move (see below).
  *
- * ## Element registration via the attach directive
+ * New elements are measured right after the update that mounted them, all
+ * in one pass with every read before the first write, so they share one
+ * layout and there's no flash.
  *
- * Node elements (Node.vue and the empty-array placeholder) register
- * themselves with `v-attach` + `registry.track_node(path)`; node-array
- * containers use `registry.track_array(path)`. The directive re-runs the
- * attachment whenever Vue recreates the element or its path (the
- * attachment key) changes, so observation and per-path state follow the
- * DOM's actual lifecycle — including DOM recreation without a document
- * change (e.g. dev-mode HMR component swaps), which a document-driven
- * reconciliation pass would miss.
+ * ## Published state, by path
  *
- * During keyed updates several elements can change paths at once
- * (e.g. 0→1 while a new element claims 0), and Vue doesn't guarantee
- * directive hook ordering across elements. Per-path ownership maps make
- * unregistration collision-safe: a teardown only clears a path's state
- * if that element still owns the path.
+ * The state consumers read stays keyed by serialized path:
+ * `get_array_indices(array_path)` holds the indexes of an array's near
+ * items, `edge_map` whether its first and last nodes reached the container
+ * edges. NodeArrayProperty passes its current path and keys with
+ * `set_array_keys`, which re-publishes the indexes when they shift. An
+ * array owns the path it publishes under, so arrays trading paths in one
+ * update (nested arrays of shifted nodes) never clear each other's state.
  *
- * ## Two observers
+ * ## Observers
  *
- * **Overscan IO** (`rootMargin: 500px`, threshold `0`) — fills the
- * per-array `array_indices` sets. NodeGap derives its `.positioned`
- * class reactively from them. Registration seeds the state synchronously
- * from one getBoundingClientRect (so there's no unpositioned flash on
- * mount); the IO owns subsequent viewport transitions, including
- * layout-shift-induced ones.
- *
- * **Viewport IO** (`rootMargin: 0`, threshold `[0, 1]`) — toggles
- * view classes (`.in-view`, `.fully-in-view`, …) on node elements.
- * OPT-IN via `session.config.view_classes`. A separate observer is
- * required because the overscan IO fires its thresholds while nodes
- * are still 500px outside the real viewport.
- *
- * **Document scroll listener** (capture, passive) — fills `edge_map`,
- * a per-array `{first, last}` flag indicating whether the leading/
- * trailing node has reached the matching container edge within
- * EDGE_TOLERANCE_PX. IntersectionObserver doesn't re-fire on scrolls
- * inside non-root scroll containers (the intersection ratio doesn't
- * cross any threshold), so this is the only reliable way to track
- * horizontal-overflow scroll position. The handler is hot but cheap:
- * a single `.closest()` early-out (page scroll → null → returns
- * immediately) and a RAF flush that reads only scrollLeft / scrollWidth /
- * clientWidth on the dirty array.
- *
- * **Document changes** — content changes alter an array's scroll
- * extent without recreating the array element, so after Vue updates
- * the DOM all registered arrays re-sync their edge state in one batch.
- *
- * **Array ResizeObserver** — box-size changes (window resize, sidebar
- * toggle, responsive breakpoint) can flip an array between fitting
- * and overflowing without a scroll event or document change; a shared
- * ResizeObserver on registered arrays re-syncs their edge state.
+ * - An overscan IntersectionObserver (500px margin) sets the near flags.
+ * - An optional viewport IntersectionObserver toggles view classes
+ *   (`.in-view`, `.seen`, `.fully-in-view`, `.visible-top`,
+ *   `.visible-bottom`) of near nodes. Opt out with
+ *   `session.config.view_classes = false`.
+ * - The edge state is recomputed on scroll inside the array (the
+ *   IntersectionObserver does not fire there), on array resize (a shared
+ *   ResizeObserver), and after document changes.
  *
  * ## Reactivity
  *
- * State lives in per-array shallow-reactive Sets (array_indices, the
- * single source of truth for node nearness) and a shallow-reactive Map
- * (edge_map). Consumers (NodeGap and NodeGapMarkers, both via computed)
- * read via .has()/.get() — Vue's collection handlers track at per-key
- * granularity, so only consumers whose specific dependencies changed
- * re-evaluate. Because the `.positioned` class is applied declaratively
- * by NodeGap, it survives DOM recreation that happens without a document
- * change (e.g. dev-mode HMR component swaps).
- *
- * View classes are toggled imperatively (no Vue consumers — they're
- * pure CSS hooks for app code).
+ * The index sets, the pinned paths and edge_map are shallow-reactive
+ * collections. Vue tracks `.has()` and `.get()` per key, so a write only
+ * re-evaluates the gaps and nodes whose own entries changed. View classes
+ * are toggled imperatively (they are CSS hooks for app code).
  *
  * @module
  */
 
 import { markRaw, nextTick, onBeforeUnmount, onMounted, shallowReactive, toRaw, watch } from 'vue';
-import { PATH_SEPARATOR } from '@svedit/core';
+import { serialize_path } from '@svedit/core';
+import type { DocumentPath, Selection } from '@svedit/core';
 
-/**
- * Overscan margin around the viewport (px). Nodes within this distance
- * of the viewport get anchor positioning activated and gap markers
- * computed. 500px provides enough buffer for fast scrolling without
- * a measurable FPS hit.
- */
+/** Nodes within this distance (px) of the viewport count as near. */
 const OVERSCAN_PX = 500;
 
 /**
- * Distance (in CSS pixels) the leading/trailing edge of an edge node is
- * allowed to overshoot the array container's matching edge while still
- * counting as "at the edge". Picks up small overflow from sub-pixel
- * layout and gives a forgiving hit area near the boundary so a 1-2px
- * jitter from scroll/animation doesn't cause the edge gap to flicker.
+ * How far (px) an edge node may overshoot its container edge while still
+ * counting as "at the edge". Absorbs sub-pixel layout and scroll jitter.
  */
 const EDGE_TOLERANCE_PX = 10;
 
+/** Item key of the placeholder of an empty node array. */
+export const EMPTY_KEY = '';
+
+type EdgeState = { first: boolean; last: boolean };
+
+function intersects_viewport(rect: DOMRectReadOnly, margin: number): boolean {
+	return (
+		rect.bottom > -margin &&
+		rect.top < window.innerHeight + margin &&
+		rect.right > -margin &&
+		rect.left < window.innerWidth + margin
+	);
+}
+
+function apply_view_classes(el: HTMLElement, in_viewport: boolean, rect: DOMRectReadOnly): void {
+	const classes = el.classList;
+	classes.toggle('in-view', in_viewport);
+	if (!in_viewport) {
+		classes.remove('fully-in-view', 'visible-top', 'visible-bottom');
+		return;
+	}
+	const top_clipped = rect.top < -0.5;
+	const bottom_clipped = rect.bottom > window.innerHeight + 0.5;
+	classes.add('seen');
+	classes.toggle('fully-in-view', !top_clipped && !bottom_clipped);
+	classes.toggle('visible-top', !top_clipped && bottom_clipped);
+	classes.toggle('visible-bottom', top_clipped && !bottom_clipped);
+}
+
 /**
- * Single source of truth for "which node DOM elements are near or in
- * the viewport". Owns the IntersectionObservers and the reactive maps
- * consumed by NodeGap and NodeGapMarkers. Elements register through
- * the track_node / track_array attachments.
+ * The items of a rendered node array, by item key (node id and
+ * occurrence). Not reactive: the registry publishes what consumers read
+ * (see get_array_indices and edge_map).
+ */
+export class NodeArrayState {
+	/** The serialized path the state is published under */
+	path = '';
+	/** The item keys, in order */
+	keys: string[] = [];
+	/** The near flag of each registered item key */
+	near: Map<string, boolean> = new Map();
+	/** The element owning each item key (see track_node) */
+	owners: Map<string, HTMLElement> = new Map();
+	/** Whether the first/last node reached the container edges */
+	edge: EdgeState | undefined = undefined;
+	el: Element | null = null;
+	#index_of: Map<string, number> = new Map();
+
+	constructor() {
+		markRaw(this);
+	}
+
+	set_keys(keys: string[]): void {
+		this.keys = keys;
+		this.#index_of = new Map(keys.map((key, index) => [key, index]));
+	}
+
+	/** The index of an item, -1 if absent. The placeholder is 0 while the array is empty. */
+	index_of(key: string): number {
+		if (key === EMPTY_KEY) return this.keys.length ? -1 : 0;
+		return this.#index_of.get(key) ?? -1;
+	}
+}
+
+/**
+ * The serialized paths of the nodes holding or containing a selection,
+ * which keep their anchor names wherever they are: the nodes along the
+ * selection path, and the nodes of a node selection plus one on each side.
+ */
+function get_selection_pins(
+	selection: Selection | null,
+	get: (path: DocumentPath) => unknown
+): Set<string> {
+	const pins = new Set<string>();
+	if (!selection) return pins;
+	const path = selection.path;
+	path.forEach((segment, index) => {
+		if (typeof segment === 'number') pins.add(serialize_path(path.slice(0, index + 1)));
+	});
+	if (selection.type === 'node') {
+		const start = Math.min(selection.anchor_offset, selection.focus_offset);
+		const end = Math.max(selection.anchor_offset, selection.focus_offset);
+		try {
+			const count = (get(path) as { nodes: unknown[] }).nodes.length;
+			for (let index = Math.max(0, start - 1); index <= end && index < count; index++) {
+				pins.add(serialize_path([...path, index]));
+			}
+		} catch {
+			// A selection that no longer resolves (e.g. after `session.doc = ...`) pins nothing more
+		}
+	}
+	return pins;
+}
+
+type NodeRegistration = { array: NodeArrayState | null; key: string; near: boolean };
+
+/**
+ * Single source of truth for "which node elements are near the viewport".
+ * Owns the observers and the reactive state consumed by Node, NodeGap and
+ * NodeGapMarkers. Elements register through the track_node / track_array
+ * attachments.
  */
 class VisibilityRegistry {
 	/**
-	 * Per-array set of near ("in overscan zone") child indices — the
-	 * single source of truth for node nearness. NodeGap reads via
-	 * `.has(index)`, NodeGapMarkers iterates the set for its array.
-	 * Stable references — once a reactive Set is created for an array path
-	 * it survives re-renders so consumers stay subscribed.
+	 * Per-array set of near child indexes, by serialized array path. Stable
+	 * references: once created for a path, a set survives re-renders so its
+	 * readers stay subscribed.
 	 */
 	#array_indices: Map<string, Set<number>> = new Map();
+	/** The array state publishing under each path */
+	#path_owners: Map<string, NodeArrayState> = new Map();
+
+	/** Per-array edge state, by serialized array path, see NodeArrayState.edge. */
+	edge_map: Map<string, EdgeState> = shallowReactive(new Map());
+
+	/** Serialized paths of the nodes holding or containing the selection */
+	#pins: Set<string> = shallowReactive(new Set());
 
 	/**
-	 * Per-array edge-proximity state. `first` is true when the first
-	 * node's leading edge is within EDGE_TOLERANCE_PX of the array
-	 * container's leading edge; `last` is the symmetric trailing-edge
-	 * check on the last node. Recomputed on scroll, on array box
-	 * resize and after document changes because IntersectionObserver
-	 * only fires on intersection-ratio threshold crossings and would
-	 * otherwise miss horizontal-overflow scroll changes that don't
-	 * change the visibility ratio.
-	 *
-	 * NodeGap and NodeGapMarkers read this to gate edge gaps so they
-	 * only render when the edge node has actually reached the matching
-	 * end of its container.
-	 */
-	edge_map: Map<string, { first: boolean; last: boolean }> = shallowReactive(new Map());
-
-	#io: IntersectionObserver | null = null;
-
-	#view_io: IntersectionObserver | null = null;
-
-	/**
-	 * Re-syncs edge state when a registered array's box changes size
-	 * (window resize, sidebar toggle, responsive breakpoint, late-
-	 * loading content). Size changes can flip an array between fitting
-	 * and overflowing without firing a scroll event or a document
-	 * change, so neither of the other two triggers would catch them.
-	 * Writes are change-detected, so redundant firings are no-ops.
-	 */
-	#array_ro: ResizeObserver | null = null;
-
-	/** Arrays resized since the last frame, synced together in the next one. */
-	#resized_arrays: Set<Element> = new Set();
-	#resize_raf = 0;
-
-	/**
-	 * Registered node elements and the path each was registered under.
-	 * The attachment closure carries the path, so a stale data-path
-	 * attribute can never desync state.
-	 */
-	#registered_paths: Map<HTMLElement, string> = new Map();
-
-	/**
-	 * Which element currently owns a node path. Guards unregistration
-	 * against keyed-update collisions (see module doc).
-	 */
-	#path_owners: Map<string, HTMLElement> = new Map();
-
-	#near_nodes: Set<HTMLElement> = new Set();
-
-	/** Registered node-array container elements. */
-	#array_els: Set<Element> = new Set();
-
-	/** Which element currently owns an array path. */
-	#array_owners: Map<string, Element> = new Map();
-
-	/**
-	 * When true, a second IO (rootMargin 0, actual viewport) toggles
-	 * `.in-view` / `.seen` / `.fully-in-view` / `.visible-top` /
-	 * `.visible-bottom` on node elements — useful for scrollytelling
-	 * and reveal animations.
-	 *
-	 * A separate observer is required because the overscan IO (rootMargin
-	 * 500px) fires its thresholds while nodes are still outside the real
-	 * viewport — by the time a node scrolls into view, both thresholds
-	 * have already been crossed and no further callback fires.
-	 *
-	 * Opt out via `session.config.view_classes = false` to skip the
-	 * second observer entirely.
+	 * Toggle view classes on nodes. Opt out via
+	 * `session.config.view_classes = false`, which skips the second observer.
 	 */
 	view_classes = true;
 
 	/**
-	 * When true, the overscan IO populates array_indices and NodeGap gates
-	 * `.positioned` by viewport proximity. When false, the overscan IO
-	 * is skipped and every registered node counts as near, so every gap
-	 * is `.positioned` and every marker renders.
-	 *
-	 * Disabling makes anchor positioning O(N) over every node in the
-	 * document and is intended for debugging only; large documents
-	 * (hundreds of nodes) can become unresponsive without the culling.
-	 *
-	 * Opt out via `session.config.visibility_culling = false`.
+	 * Gate gaps, markers and anchor names by viewport proximity. Disabling
+	 * it (via `session.config.visibility_culling = false`) positions every
+	 * gap and names every node, which makes large documents slow; intended
+	 * for debugging only.
 	 */
 	visibility_culling = true;
 
+	#nodes: Map<HTMLElement, NodeRegistration> = new Map();
+	#arrays: Map<Element, NodeArrayState> = new Map();
+	#io: IntersectionObserver | null = null;
+	#view_io: IntersectionObserver | null = null;
+	#resize_observer: ResizeObserver | null = null;
+	// Node and array elements to measure after the current update, see #measure
+	#unmeasured: Set<HTMLElement> = new Set();
+	#unsynced: Set<Element> = new Set();
+	#measure_pending = false;
+	// Arrays resized since the last frame, synced together in the next one
+	#resized_arrays: Set<Element> = new Set();
+	#resize_frame = 0;
+
 	constructor() {
-		// Private fields must never be accessed through a reactive proxy.
+		// Private fields must never be accessed through a reactive proxy
 		markRaw(this);
 	}
 
 	start() {
 		if (typeof window === 'undefined') return;
-		// Overscan IO: threshold [0] is enough — #process_near only reads
-		// entry.isIntersecting (a boolean) and writes are change-detected,
-		// so extra firings at threshold[1] would be no-ops.
-		if (this.visibility_culling && !this.#io) {
-			this.#io = new IntersectionObserver((entries) => this.#process_near(entries), {
-				rootMargin: `${OVERSCAN_PX}px`,
-				threshold: [0]
+		this.#io ??= this.visibility_culling
+			? new IntersectionObserver((entries) => this.#process_near(entries), {
+					rootMargin: `${OVERSCAN_PX}px`,
+					threshold: [0]
+				})
+			: null;
+		// Threshold 1 is needed for .fully-in-view
+		this.#view_io ??= this.view_classes
+			? new IntersectionObserver((entries) => this.#process_view(entries), { threshold: [0, 1] })
+			: null;
+		// Edge state changes which gaps are shown, which can resize the arrays again. Syncing in
+		// the next frame keeps that out of the observer's own pass, where the browser reports it
+		// as a ResizeObserver loop.
+		this.#resize_observer ??= new ResizeObserver((entries) => {
+			for (const entry of entries) this.#resized_arrays.add(entry.target);
+			this.#resize_frame ||= requestAnimationFrame(() => {
+				this.#resize_frame = 0;
+				for (const el of this.#resized_arrays) if (el.isConnected) this.sync_edge_state(el);
+				this.#resized_arrays.clear();
 			});
-		}
-		// View IO: threshold [0, 1] is load-bearing — #apply_view_classes
-		// toggles .fully-in-view, which flips when the node crosses the
-		// fully-visible boundary at ratio 1.
-		if (this.view_classes && !this.#view_io) {
-			this.#view_io = new IntersectionObserver((entries) => this.#process_view(entries), {
-				threshold: [0, 1]
-			});
-		}
-		if (!this.#array_ro) {
-			// Edge state changes which gaps are shown, which can resize the arrays again. Syncing in
-			// the next frame keeps that out of the observer's own pass, where the browser reports it
-			// as a ResizeObserver loop.
-			this.#array_ro = new ResizeObserver((entries) => {
-				for (const entry of entries) this.#resized_arrays.add(entry.target);
-				this.#resize_raf ||= requestAnimationFrame(() => {
-					this.#resize_raf = 0;
-					for (const el of this.#resized_arrays) if (el.isConnected) this.sync_edge_state(el);
-					this.#resized_arrays.clear();
-				});
-			});
-		}
+		});
 	}
 
 	stop() {
 		this.#io?.disconnect();
-		this.#io = null;
 		this.#view_io?.disconnect();
-		this.#view_io = null;
-		this.#array_ro?.disconnect();
-		this.#array_ro = null;
-		cancelAnimationFrame(this.#resize_raf);
-		this.#resize_raf = 0;
+		this.#resize_observer?.disconnect();
+		this.#io = this.#view_io = this.#resize_observer = null;
+		cancelAnimationFrame(this.#resize_frame);
+		this.#resize_frame = 0;
 		this.#resized_arrays.clear();
-		this.#registered_paths.clear();
-		this.#path_owners.clear();
-		this.#near_nodes.clear();
-		this.#array_els.clear();
-		this.#array_owners.clear();
+		for (const array of new Set(this.#arrays.values())) {
+			array.near.clear();
+			array.owners.clear();
+			array.edge = undefined;
+		}
+		this.#nodes.clear();
+		this.#arrays.clear();
+		this.#unmeasured.clear();
+		this.#unsynced.clear();
 		this.edge_map.clear();
 		for (const set of this.#array_indices.values()) set.clear();
 	}
 
 	/**
-	 * Returns the (lazily created, stable) reactive Set for an array path.
-	 * Callers should hold the returned reference for the lifetime of the
-	 * subscription — the same set is returned on subsequent calls so
-	 * Vue's per-key tracking remains intact across re-evaluations.
+	 * The (lazily created, stable) reactive set of near child indexes of an
+	 * array path. Hold the returned reference for the lifetime of the
+	 * subscription: Vue's per-key tracking stays intact across
+	 * re-evaluations.
 	 */
 	get_array_indices(array_path_str: string): Set<number> {
 		let set = this.#array_indices.get(array_path_str);
@@ -278,42 +283,139 @@ class VisibilityRegistry {
 		return set;
 	}
 
+	/** Creates the state of a rendered node array, see set_array_keys. */
+	create_array_state(): NodeArrayState {
+		return new NodeArrayState();
+	}
+
 	/**
-	 * Attachment factory for node elements (Node.vue and the
-	 * empty-array placeholder). Registers the element under `path`,
-	 * seeds its near / view-class state synchronously from one BCR, and
-	 * hands the element to the IntersectionObservers for subsequent
-	 * viewport transitions. Re-runs when the element is recreated or
-	 * its path changes; the teardown unregisters collision-safely.
+	 * Sets the path and item keys of a rendered node array, and publishes
+	 * its near indexes and edge state under the path. Call it before the
+	 * array renders (and its items mount) with every change of either.
 	 */
-	track_node(path: string) {
+	set_array_keys(array: NodeArrayState, path: string, keys: string[]): void {
+		if (array.path !== path) {
+			this.#unpublish(array);
+			array.path = path;
+		}
+		array.set_keys(keys);
+		this.#path_owners.set(path, array);
+		const set = this.get_array_indices(path);
+		const target = new Set<number>();
+		for (const [key, near] of array.near) {
+			if (!near) continue;
+			const index = array.index_of(key);
+			if (index !== -1) target.add(index);
+		}
+		for (const index of [...toRaw(set)]) if (!target.has(index)) set.delete(index);
+		for (const index of target) set.add(index);
+		if (array.edge) this.#publish_edge(array);
+	}
+
+	/** Stops publishing an array's state, once its NodeArrayProperty unmounted. */
+	release_array(array: NodeArrayState): void {
+		this.#unpublish(array);
+	}
+
+	#unpublish(array: NodeArrayState): void {
+		if (!array.path || this.#path_owners.get(array.path) !== array) return;
+		this.#path_owners.delete(array.path);
+		this.#array_indices.get(array.path)?.clear();
+		this.edge_map.delete(array.path);
+	}
+
+	#publish_edge(array: NodeArrayState): void {
+		if (this.#path_owners.get(array.path) !== array || !array.edge) return;
+		const previous = toRaw(this.edge_map).get(array.path);
+		if (previous?.first === array.edge.first && previous?.last === array.edge.last) return;
+		this.edge_map.set(array.path, array.edge);
+	}
+
+	#publish_near(array: NodeArrayState, key: string, near: boolean): void {
+		if (this.#path_owners.get(array.path) !== array) return;
+		const index = array.index_of(key);
+		if (index === -1) return;
+		const set = this.get_array_indices(array.path);
+		if (near) set.add(index);
+		else set.delete(index);
+	}
+
+	/** Whether the node at a serialized path holds or contains the selection. */
+	is_pinned(path_str: string): boolean {
+		return this.#pins.has(path_str);
+	}
+
+	/** Pins the nodes holding or containing the selection, see is_pinned. */
+	pin_selection(selection: Selection | null, get: (path: DocumentPath) => unknown): void {
+		const pins = get_selection_pins(selection, get);
+		for (const path_str of [...toRaw(this.#pins)]) {
+			if (!pins.has(path_str)) this.#pins.delete(path_str);
+		}
+		for (const path_str of pins) this.#pins.add(path_str);
+	}
+
+	/**
+	 * Attachment for node elements (Node.vue and the empty-array
+	 * placeholder), registered by their array and item key. Nodes outside
+	 * node arrays (no `array`) only get view classes.
+	 */
+	track_node(array: NodeArrayState | null, key: string) {
 		return (el: HTMLElement) => {
-			this.#register_node(el, path);
-			return () => this.#unregister_node(el, path);
+			this.start();
+			const near = !this.#io || (!!array && this.#seed_near(array, key));
+			this.#nodes.set(el, { array, key, near });
+			this.#io?.observe(el);
+			if (array) {
+				array.owners.set(key, el);
+				array.near.set(key, near);
+				this.#publish_near(array, key, near);
+			}
+			if (this.#io || this.#view_io) this.#schedule_measure(el);
+			return () => {
+				this.#nodes.delete(el);
+				this.#unmeasured.delete(el);
+				this.#io?.unobserve(el);
+				this.#view_io?.unobserve(el);
+				if (array?.owners.get(key) !== el) return;
+				array.owners.delete(key);
+				array.near.delete(key);
+				this.#publish_near(array, key, false);
+			};
 		};
 	}
 
 	/**
-	 * Attachment factory for node-array container elements. Registered
-	 * arrays get their edge state synced on mount, on scroll (via the
-	 * document scroll listener) and after document changes.
+	 * The near flag of a new element until it's measured. It takes over its
+	 * key's flag, even before the element it replaces is removed. A new key
+	 * starts near next to a measured near item (e.g. after splitting a
+	 * text), so the measurement rarely changes it, which would cost another
+	 * layout.
 	 */
-	track_array(path: string) {
+	#seed_near(array: NodeArrayState, key: string): boolean {
+		const known = array.near.get(key);
+		if (known !== undefined) return known;
+		const index = array.index_of(key);
+		if (index === -1) return false;
+		return [array.keys[index - 1], array.keys[index + 1]].some((neighbor) => {
+			const el = neighbor === undefined ? undefined : array.owners.get(neighbor);
+			return !!el && !this.#unmeasured.has(el) && array.near.get(neighbor!) === true;
+		});
+	}
+
+	/** Attachment for node array containers. */
+	track_array(array: NodeArrayState) {
 		return (el: Element) => {
 			this.start();
-			this.#array_els.add(el);
-			this.#array_owners.set(path, el);
-			this.#array_ro?.observe(el);
-			// Sync synchronously — the RO's initial callback fires a frame
-			// later and would flash edge gaps un-positioned on mount.
-			this.sync_edge_state(el);
+			array.el = el;
+			this.#arrays.set(el, array);
+			this.#resize_observer?.observe(el);
+			// Right after the update, as the ResizeObserver's first callback comes a frame later
+			this.#schedule_measure(null, el);
 			return () => {
-				this.#array_els.delete(el);
-				this.#array_ro?.unobserve(el);
-				if (this.#array_owners.get(path) === el) {
-					this.#array_owners.delete(path);
-					this.edge_map.delete(path);
-				}
+				this.#arrays.delete(el);
+				this.#unsynced.delete(el);
+				this.#resize_observer?.unobserve(el);
+				if (array.el === el) array.el = null;
 			};
 		};
 	}
@@ -324,187 +426,139 @@ class VisibilityRegistry {
 	 * this editor without any DOM traversal.
 	 */
 	has_array(el: Element): boolean {
-		return this.#array_els.has(el);
+		return this.#arrays.has(el);
 	}
 
 	/**
-	 * Re-sync edge state for every registered array. Called after
-	 * document changes: content changes alter scroll extents without
-	 * recreating the array element, so the attachments can't see them.
+	 * Re-sync the edge state of arrays after the current update (content
+	 * changes alter scroll extents). Only arrays with near nodes matter; the
+	 * others sync once one of their nodes comes near.
 	 */
 	sync_all_edge_states() {
-		for (const el of this.#array_els) {
-			if (el.isConnected) this.sync_edge_state(el);
+		for (const [el, array] of this.#arrays) {
+			if (toRaw(this.#array_indices.get(array.path))?.size) this.#schedule_measure(null, el);
 		}
-	}
-
-	#register_node(el: HTMLElement, path: string): void {
-		this.start();
-		this.#registered_paths.set(el, path);
-		this.#path_owners.set(path, el);
-		this.#io?.observe(el);
-		this.#view_io?.observe(el);
-
-		// Seed state synchronously so freshly mounted (or recreated)
-		// elements don't wait a frame for the IO's initial callback —
-		// that would flash gaps un-positioned. The IO owns all later
-		// transitions.
-		const needs_rect = this.visibility_culling || this.view_classes;
-		const bcr = needs_rect ? el.getBoundingClientRect() : null;
-		const vh = window.innerHeight;
-		const vw = window.innerWidth;
-		const is_near =
-			!this.visibility_culling ||
-			(bcr!.bottom > -OVERSCAN_PX &&
-				bcr!.top < vh + OVERSCAN_PX &&
-				bcr!.right > -OVERSCAN_PX &&
-				bcr!.left < vw + OVERSCAN_PX);
-		if (is_near) this.#add_near_node(el, path);
-
-		if (this.view_classes) {
-			const in_viewport = bcr!.bottom > 0 && bcr!.top < vh && bcr!.right > 0 && bcr!.left < vw;
-			this.#apply_view_classes(el, in_viewport, bcr!, vh);
-		}
-	}
-
-	#unregister_node(el: HTMLElement, path: string): void {
-		this.#registered_paths.delete(el);
-		this.#near_nodes.delete(el);
-		this.#io?.unobserve(el);
-		this.#view_io?.unobserve(el);
-		// Ownership guard: during keyed updates another element may
-		// have already claimed this path — its state must survive.
-		if (this.#path_owners.get(path) === el) {
-			this.#path_owners.delete(path);
-			const split = this.#split_path(path);
-			if (split) this.#array_indices.get(split.array_path)?.delete(split.index);
-		}
-	}
-
-	#add_near_node(el: HTMLElement, path: string): void {
-		this.#near_nodes.add(el);
-		const split = this.#split_path(path);
-		if (split) this.get_array_indices(split.array_path).add(split.index);
-	}
-
-	#remove_near_node(el: HTMLElement, path: string): void {
-		this.#near_nodes.delete(el);
-		if (this.#path_owners.get(path) !== el) return;
-		const split = this.#split_path(path);
-		if (split) this.#array_indices.get(split.array_path)?.delete(split.index);
 	}
 
 	/**
-	 * Update edge_map for an array from its scrollLeft/scrollWidth/
-	 * clientWidth (and the y-axis equivalents). Returns true when the
-	 * state actually changed. Uses only the array's own scroll metrics
-	 * — no BCRs, no per-node measurements, no querying children — so
-	 * each call is ~6 property reads on one element regardless of how
-	 * many nodes the array has.
-	 *
-	 * For a non-overflowing array (scrollWidth === clientWidth, etc.)
-	 * both checks pass, so first/last gaps stay visible as expected.
-	 * For an overflowing array, first is true only when scrolled to
-	 * the start and last only when scrolled to the end (within
-	 * EDGE_TOLERANCE_PX).
-	 *
-	 * The previous state is read from the raw (untracked) map so this can
-	 * be called transitively from reactive contexts without subscribing
-	 * them to edge_map.
+	 * Measures the new nodes and the arrays to sync once the current update
+	 * is done, together, so they share one layout instead of each forcing
+	 * one between the update's DOM writes. Runs before the next paint.
 	 */
-	sync_edge_state(array_el: Element): boolean {
-		if (!array_el) return false;
-		const path = (array_el as HTMLElement).dataset.path;
-		if (!path) return false;
+	#schedule_measure(el: HTMLElement | null, array_el?: Element): void {
+		if (el) this.#unmeasured.add(el);
+		if (array_el) this.#unsynced.add(array_el);
+		if (this.#measure_pending) return;
+		this.#measure_pending = true;
+		queueMicrotask(() => this.#measure());
+	}
 
-		// Check computed overflow BEFORE touching scroll metrics. Reading
-		// scrollLeft/scrollWidth forces a synchronous layout when the DOM is
-		// dirty, while getComputedStyle only forces style recalc. Non-clipping
-		// arrays — the common case (a plain column body) — resolve to
-		// first=last=true without any scroll-metric read.
+	#measure(): void {
+		this.#measure_pending = false;
+		// All reads come before the first write
+		const measured: [HTMLElement, boolean, DOMRectReadOnly][] = [];
+		for (const el of this.#unmeasured) {
+			const registration = this.#nodes.get(el);
+			if (!registration || !el.isConnected) continue;
+			const rect = el.getBoundingClientRect();
+			const near = !this.#io || intersects_viewport(rect, OVERSCAN_PX);
+			measured.push([el, near, rect]);
+			// The edge state of an array without near nodes may be outdated
+			if (near && registration.array?.el) this.#unsynced.add(registration.array.el);
+		}
+		const edges = [...this.#unsynced].map(
+			(array_el) => [array_el, this.#read_edge(array_el)] as const
+		);
+		this.#unmeasured.clear();
+		this.#unsynced.clear();
+		for (const [array_el, edge] of edges) this.#set_edge(array_el, edge);
+		for (const [el, near, rect] of measured) this.#set_near(el, near, rect);
+	}
+
+	/** Update an array's edge state, see #read_edge. */
+	sync_edge_state(array_el: Element): void {
+		this.#set_edge(array_el, this.#read_edge(array_el));
+	}
+
+	/**
+	 * An array's edge state from its own scroll metrics. Arrays that don't
+	 * clip their overflow are always at both edges, which is resolved from
+	 * computed style alone (no forced layout). Normal wrapping or grid
+	 * arrays often overflow harmlessly while overflow stays visible, so
+	 * only clipping axes read scroll metrics.
+	 */
+	#read_edge(array_el: Element): EdgeState | null {
+		if (!array_el.isConnected || !this.#arrays.has(array_el)) return null;
 		const style = getComputedStyle(array_el);
-		const clips_x = style.overflowX !== 'visible';
-		const clips_y = style.overflowY !== 'visible';
-
-		// Only use scroll metrics on axes where this array actually clips/scrolls.
-		// Normal wrapping/grid node arrays often have harmless layout overflow
-		// (scrollWidth > clientWidth) while overflow remains visible; treating
-		// that as scroll position would incorrectly hide edge gaps.
 		let first = true;
 		let last = true;
-		if (clips_x) {
-			const sl = array_el.scrollLeft;
-			first = sl <= EDGE_TOLERANCE_PX;
-			last = sl + array_el.clientWidth >= array_el.scrollWidth - EDGE_TOLERANCE_PX;
+		if (style.overflowX !== 'visible') {
+			const { scrollLeft, clientWidth, scrollWidth } = array_el;
+			first = scrollLeft <= EDGE_TOLERANCE_PX;
+			last = scrollLeft + clientWidth >= scrollWidth - EDGE_TOLERANCE_PX;
 		}
-		if (clips_y) {
-			const st = array_el.scrollTop;
-			first = first && st <= EDGE_TOLERANCE_PX;
-			last = last && st + array_el.clientHeight >= array_el.scrollHeight - EDGE_TOLERANCE_PX;
+		if (style.overflowY !== 'visible') {
+			const { scrollTop, clientHeight, scrollHeight } = array_el;
+			first &&= scrollTop <= EDGE_TOLERANCE_PX;
+			last &&= scrollTop + clientHeight >= scrollHeight - EDGE_TOLERANCE_PX;
 		}
-
-		const prev = toRaw(this.edge_map).get(path);
-		if (prev && prev.first === first && prev.last === last) return false;
-		this.edge_map.set(path, { first, last });
-		return true;
+		return { first, last };
 	}
 
-	#apply_view_classes(
-		el: HTMLElement,
-		in_viewport: boolean,
-		bcr: DOMRectReadOnly,
-		vh: number
-	): void {
-		const cl = el.classList;
-		cl.toggle('in-view', in_viewport);
-		if (in_viewport) {
-			cl.add('seen');
-			const top_clipped = bcr.top < -0.5;
-			const bottom_clipped = bcr.bottom > vh + 0.5;
-			cl.toggle('fully-in-view', !top_clipped && !bottom_clipped);
-			cl.toggle('visible-top', !top_clipped && bottom_clipped);
-			cl.toggle('visible-bottom', top_clipped && !bottom_clipped);
-		} else {
-			cl.remove('fully-in-view', 'visible-top', 'visible-bottom');
+	#set_edge(array_el: Element, edge: EdgeState | null): void {
+		const array = this.#arrays.get(array_el);
+		if (!array || !edge) return;
+		if (array.edge?.first !== edge.first || array.edge?.last !== edge.last) array.edge = edge;
+		this.#publish_edge(array);
+	}
+
+	#set_near(el: HTMLElement, near: boolean, rect: DOMRectReadOnly): void {
+		const registration = this.#nodes.get(el)!;
+		const { array, key } = registration;
+		registration.near = near;
+		if (array?.owners.get(key) === el) {
+			array.near.set(key, near);
+			this.#publish_near(array, key, near);
 		}
+		this.#watch_view(el, near, rect);
 	}
 
-	#split_path(path: string): { array_path: string; index: number } | null {
-		const sep = path.lastIndexOf(PATH_SEPARATOR);
-		if (sep < 0) return null;
-		const index = parseInt(path.slice(sep + PATH_SEPARATOR.length), 10);
-		if (Number.isNaN(index)) return null;
-		return { array_path: path.slice(0, sep), index };
-	}
-
-	/**
-	 * Overscan IO callback. Manages the array_indices sets; NodeGap
-	 * reacts to the set writes and updates .positioned declaratively.
-	 */
 	#process_near(entries: IntersectionObserverEntry[]): void {
-		for (const entry of entries) {
-			const el = entry.target as HTMLElement;
-			const path = this.#registered_paths.get(el);
-			if (!path || !el.isConnected) continue;
-
-			const is_near = entry.isIntersecting;
-			if (is_near === this.#near_nodes.has(el)) continue;
-			if (is_near) this.#add_near_node(el, path);
-			else this.#remove_near_node(el, path);
+		// A callback can hold several entries of a target, of which the last counts
+		const latest = new Map<HTMLElement, IntersectionObserverEntry>();
+		for (const entry of entries) latest.set(entry.target as HTMLElement, entry);
+		const changed: [HTMLElement, boolean, DOMRectReadOnly][] = [];
+		const arrays = new Set<Element>();
+		for (const [el, { isIntersecting, boundingClientRect }] of latest) {
+			const registration = this.#nodes.get(el);
+			if (!registration || !el.isConnected || isIntersecting === registration.near) continue;
+			changed.push([el, isIntersecting, boundingClientRect]);
+			// The edge state of an array without near nodes may be outdated
+			if (isIntersecting && registration.array?.el) arrays.add(registration.array.el);
 		}
+		// Edge reads before the view class writes, so they don't force a layout
+		for (const array_el of arrays) this.sync_edge_state(array_el);
+		for (const [el, near, rect] of changed) this.#set_near(el, near, rect);
 	}
 
 	/**
-	 * Viewport IO callback. Toggles view classes on node elements.
-	 * Runs on a separate observer with rootMargin 0 so thresholds
-	 * fire at actual viewport edges, not the overscan boundary.
+	 * The viewport observer only watches near nodes, since nodes in view are
+	 * near, which spares it most targets on every frame. View classes are
+	 * applied right away, as its first callback comes a frame later.
 	 */
+	#watch_view(el: HTMLElement, near: boolean, rect: DOMRectReadOnly): void {
+		if (!this.#view_io) return;
+		if (near) this.#view_io.observe(el);
+		else this.#view_io.unobserve(el);
+		if (near || el.classList.contains('in-view'))
+			apply_view_classes(el, near && intersects_viewport(rect, 0), rect);
+	}
+
 	#process_view(entries: IntersectionObserverEntry[]): void {
-		const vh = window.innerHeight;
-		for (const entry of entries) {
-			const el = entry.target as HTMLElement;
-			if (!this.#registered_paths.has(el) || !el.isConnected) continue;
-			this.#apply_view_classes(el, entry.isIntersecting, entry.boundingClientRect, vh);
+		for (const { target, isIntersecting, boundingClientRect } of entries) {
+			const el = target as HTMLElement;
+			if (this.#nodes.has(el) && el.isConnected)
+				apply_view_classes(el, isIntersecting, boundingClientRect);
 		}
 	}
 }
@@ -513,12 +567,12 @@ class VisibilityRegistry {
  * Install the visibility registry on the svedit context.
  *
  * Must be called during the Svedit component's setup: it registers
- * lifecycle hooks on the current component instance.
+ * lifecycle hooks and watchers on the current component instance.
  *
  * Elements register themselves via the track_node / track_array
  * attachments, so registration follows the DOM's actual lifecycle.
  * The IntersectionObservers own viewport changes; document changes
- * only trigger an edge-state re-sync over the registered arrays.
+ * re-sync the edge state of the arrays with near nodes and the pins.
  *
  * @param svedit - Svedit context (session, editable)
  */
@@ -526,6 +580,8 @@ export function create_node_visibility(svedit: {
 	session: {
 		config?: { view_classes?: boolean; visibility_culling?: boolean };
 		doc: unknown;
+		selection: Selection | null;
+		get: (path: DocumentPath) => unknown;
 	};
 	editable: boolean;
 	visibility_registry?: VisibilityRegistryApi;
@@ -536,15 +592,10 @@ export function create_node_visibility(svedit: {
 	svedit.visibility_registry = registry;
 
 	/**
-	 * Scroll listener for nested scroll containers. IntersectionObserver
-	 * doesn't reliably re-fire when the user scrolls inside a non-root
-	 * scrollable element (Chrome's IO samples on viewport scroll, not on
-	 * intermediate scroll-container scrolls), so we listen for scroll
-	 * events on the document in capture phase. The handler is hot but
-	 * cheap: a single `.closest()` check exits in O(1) for the common
-	 * case (page scroll → target is document/body, not an array) and
-	 * coalesces array scrolls into one RAF that reads only scrollLeft /
-	 * scrollWidth / clientWidth — no per-node BCRs.
+	 * Scroll listener for nested scroll containers. The IntersectionObserver
+	 * doesn't fire for scrolling inside them, so array scrolls are caught in
+	 * the capture phase and coalesced into one frame that reads only the
+	 * array's scroll metrics. Page scrolls exit at the `.closest()` check.
 	 */
 	const pending_scroll_arrays: Set<Element> = new Set();
 	let scroll_raf = 0;
@@ -567,9 +618,6 @@ export function create_node_visibility(svedit: {
 		if (typeof window === 'undefined') return;
 		registry.start();
 		document.addEventListener('scroll', on_scroll, { capture: true, passive: true });
-
-		// Initial edge-state sync once the DOM has settled.
-		nextTick().then(() => registry.sync_all_edge_states());
 	});
 
 	onBeforeUnmount(() => {
@@ -579,6 +627,14 @@ export function create_node_visibility(svedit: {
 		pending_scroll_arrays.clear();
 		registry.stop();
 	});
+
+	// The nodes along the selection can change without the selection (e.g.
+	// `session.doc = ...`). Runs before the nodes render.
+	watch(
+		() => [svedit.session.selection, svedit.session.doc],
+		() => registry.pin_selection(svedit.session.selection, (path) => svedit.session.get(path)),
+		{ flush: 'pre', immediate: true }
+	);
 
 	// Structural inputs whose changes can alter array scroll extents
 	// without recreating array elements. Selection intentionally does
@@ -602,8 +658,12 @@ export function create_node_visibility(svedit: {
 export type VisibilityRegistryApi = {
 	edge_map: Map<string, { first: boolean; last: boolean }>;
 	get_array_indices(array_path_str: string): Set<number>;
-	track_node(path: string): (el: HTMLElement) => () => void;
-	track_array(path: string): (el: Element) => () => void;
+	create_array_state(): NodeArrayState;
+	set_array_keys(array: NodeArrayState, path: string, keys: string[]): void;
+	release_array(array: NodeArrayState): void;
+	is_pinned(path_str: string): boolean;
+	track_node(array: NodeArrayState | null, key: string): (el: HTMLElement) => () => void;
+	track_array(array: NodeArrayState): (el: Element) => () => void;
 };
 
 /**

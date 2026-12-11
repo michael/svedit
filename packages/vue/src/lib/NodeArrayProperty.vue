@@ -1,11 +1,21 @@
 <script lang="ts">
-import { computed, defineComponent, h, inject, provide, withDirectives } from 'vue';
+import {
+	computed,
+	defineComponent,
+	h,
+	inject,
+	onUnmounted,
+	provide,
+	watch,
+	withDirectives
+} from 'vue';
 import type { PropType, VNode } from 'vue';
 import UnknownNode from './UnknownNode.vue';
 import { serialize_path, calculate_fragment_ranges, paths_equal } from '@svedit/core';
 import DefaultNodeGap from './NodeGap.vue';
 import DefaultNodeGapMarkers from './NodeGapMarkers.vue';
 import { vAttach } from './attach.js';
+import { EMPTY_KEY } from './node_visibility.js';
 import { item_keys, style_to_string } from './vue_utils.js';
 import type {
 	DocumentPath,
@@ -14,6 +24,7 @@ import type {
 	NodeId,
 	Attachment,
 	Mark,
+	NodeAnchorContext,
 	NodeArrayRenderContext,
 	NodeSelection,
 	SveditRenderContext
@@ -125,6 +136,24 @@ export default defineComponent({
 		// Keyed by id and occurrence, so repeated references keep stable keys
 		const keys = computed(() => item_keys(node_ids.value));
 
+		// The array carries its anchor name while its owning node does (always
+		// outside nodes), and its first two nodes carry theirs while it does
+		const owner = inject<NodeAnchorContext | undefined>('node_anchor', undefined);
+		const anchored = computed(() => owner?.anchored ?? true);
+
+		// Registry state, by item key. The keys and path reach the registry
+		// before the array renders, so its items mount with current keys, and
+		// the near indexes move along when they shift.
+		const registry = svedit.visibility_registry;
+		const items = registry.create_array_state();
+		watch(
+			[path_str, keys],
+			([path, item_keys]) => registry.set_array_keys(items, path, item_keys),
+			{ flush: 'pre', immediate: true }
+		);
+		onUnmounted(() => registry.release_array(items));
+		const near = computed(() => registry.get_array_indices(path_str.value));
+
 		// Not reactive: read and written while rendering
 		const child_props = new Map<
 			string,
@@ -225,6 +254,16 @@ export default defineComponent({
 			get length() {
 				return node_ids.value.length;
 			},
+			items,
+			item_key(node_index: number) {
+				return items.keys[node_index];
+			},
+			get near() {
+				return near.value;
+			},
+			get anchored() {
+				return anchored.value;
+			},
 			get node_selection() {
 				return node_selection.value;
 			},
@@ -299,8 +338,8 @@ export default defineComponent({
 							[
 								vAttach,
 								{
-									key: placeholder_path,
-									attach: svedit.visibility_registry.track_node(placeholder_path)
+									key: 'empty-node-placeholder',
+									attach: registry.track_node(items, EMPTY_KEY)
 								}
 							]
 						]
@@ -347,19 +386,12 @@ export default defineComponent({
 						class: [css_class, { focused: is_focused.value }],
 						'data-type': 'node_array',
 						'data-path': path_str.value,
-						style: `anchor-name: --${path_str.value};${extra_style ? ` ${extra_style}` : ''}`
+						style: `${anchored.value ? `anchor-name: --${path_str.value};` : ''}${extra_style ? ` ${extra_style}` : ''}`
 					},
 					children
 				),
-				[
-					[
-						vAttach,
-						{
-							key: path_str.value,
-							attach: svedit.visibility_registry.track_array(path_str.value)
-						}
-					]
-				]
+				// Registered by its state, so path shifts don't register it again
+				[[vAttach, { key: 'node-array', attach: registry.track_array(items) }]]
 			);
 		};
 	}

@@ -10,7 +10,14 @@ import {
 	calculate_fragment_ranges
 } from '@svedit/core';
 import { style_to_string } from './vue_utils.js';
-import type { DocumentPath, Mark, Fragment, SelectionRange, SveditContext } from './types.js';
+import type {
+	DocumentPath,
+	Mark,
+	Fragment,
+	NodeAnchorContext,
+	SelectionRange,
+	SveditContext
+} from './types.js';
 
 /**
  * Renders an editable text property with inline marks.
@@ -36,6 +43,9 @@ export default defineComponent({
 		const svedit = inject<SveditContext>('svedit')!;
 
 		const path_str = computed(() => serialize_path(props.path));
+		// Carries its anchor name along with its node
+		const owner = inject<NodeAnchorContext | undefined>('node_anchor', undefined);
+		const anchored = computed(() => owner?.anchored ?? true);
 
 		const is_focused = computed(() => {
 			return (
@@ -191,7 +201,7 @@ export default defineComponent({
 					],
 					'data-type': 'text',
 					'data-path': path_str.value,
-					style: `anchor-name: --${path_str.value};${style_to_string(style)}`
+					style: `${anchored.value ? `anchor-name: --${path_str.value};` : ''}${style_to_string(style)}`
 				},
 				children
 			);
