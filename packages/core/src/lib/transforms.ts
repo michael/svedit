@@ -4,16 +4,22 @@ import type Transaction from './Transaction.js';
 import type { DocumentPath, NodeArrayProperty, NodeProperty } from './types.js';
 
 /**
- * Whether a node array property may hold `length` nodes under its
- * `min_items` / `max_items`. Pass the property definition, e.g. from
- * `session.inspect(path)`; definitions without limits always fit.
+ * Whether a node array property holding `current_length` nodes may change to
+ * `length` nodes under its `min_items` / `max_items`. Pass the property
+ * definition, e.g. from `session.inspect(path)`; definitions without limits
+ * always fit. Documents are not validated at load, so an array may already be
+ * out of range: a change is refused only when it breaks a limit and moves no
+ * closer to it, so an under-filled array can still be filled and an overfull
+ * one emptied down to its limit.
  */
 export function fits_cardinality(
 	definition: Record<string, unknown> | null | undefined,
-	length: number
+	length: number,
+	current_length: number
 ): boolean {
-	if (typeof definition?.max_items === 'number' && length > definition.max_items) return false;
-	if (typeof definition?.min_items === 'number' && length < definition.min_items) return false;
+	const { max_items, min_items } = definition ?? {};
+	if (typeof max_items === 'number' && length > max_items && length > current_length) return false;
+	if (typeof min_items === 'number' && length < min_items && length < current_length) return false;
 	return true;
 }
 

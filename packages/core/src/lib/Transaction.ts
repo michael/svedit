@@ -129,12 +129,15 @@ export default class Transaction {
 	}
 
 	/**
-	 * Whether the node array at `path` may hold `length` nodes under its
-	 * schema's `min_items` / `max_items`. Every insert, delete, break, join
-	 * and paste runs this check before it changes anything.
+	 * Whether the node array at `path` may change to `length` nodes under its
+	 * schema's `min_items` / `max_items` (see fits_cardinality: an array
+	 * already out of range may move towards its limits). Every insert,
+	 * delete, break, join and paste runs this check before it changes anything.
 	 */
 	fits(path: DocumentPath, length: number): boolean {
-		return fits_cardinality(this.inspect(path), length);
+		const nodes = this.get(path)?.nodes;
+		const current_length = Array.isArray(nodes) ? nodes.length : length;
+		return fits_cardinality(this.inspect(path), length, current_length);
 	}
 
 	generate_id(): string {

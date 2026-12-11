@@ -425,4 +425,57 @@ describe('node array cardinality', () => {
 		expect(chips[2]).toBe('chip_c');
 		expect(session.get(['page_1', 'chips', 1, 'content']).content).toBe('chip_a');
 	});
+
+	// Documents are not validated at load, so an array can start out of range
+	describe('an array loaded out of range', () => {
+		function select_chips(tr: Transaction, start: number, end: number) {
+			tr.set_selection({
+				type: 'node',
+				path: ['page_1', 'chips'],
+				anchor_offset: start,
+				focus_offset: end
+			});
+		}
+
+		it('can be filled one node at a time below min_items', () => {
+			const session = create_session([], 2, 3);
+			const tr = session.tr;
+			select_chips(tr, 0, 0);
+			tr.create({ id: 'chip_a', type: 'chip', content: text('a') });
+			expect(tr.insert_nodes(['chip_a'])).not.toBe(false);
+			session.apply(tr);
+			expect(chips_of(session)).toEqual(['chip_a']);
+		});
+
+		it('still refuses to delete further below min_items', () => {
+			const session = create_session(['chip_a'], 2, 3);
+			const tr = session.tr;
+			select_chips(tr, 0, 1);
+			tr.delete_selection();
+			expect(tr.ops).toHaveLength(0);
+		});
+
+		it('can be emptied one node at a time above max_items', () => {
+			const session = create_session(['chip_a', 'chip_b', 'chip_c', 'chip_d', 'chip_e'], 1, 3);
+			const tr = session.tr;
+			select_chips(tr, 4, 5);
+			tr.delete_selection();
+			session.apply(tr);
+			expect(chips_of(session)).toEqual(['chip_a', 'chip_b', 'chip_c', 'chip_d']);
+		});
+
+		it('still refuses to insert further above max_items', () => {
+			const session = create_session(['chip_a', 'chip_b', 'chip_c', 'chip_d', 'chip_e'], 1, 3);
+			const tr = session.tr;
+			select_chips(tr, 5, 5);
+			tr.create({ id: 'chip_f', type: 'chip', content: text('f') });
+			expect(tr.insert_nodes(['chip_f'])).toBe(false);
+		});
+
+		it('enables BreakTextNodeCommand below min_items', () => {
+			const session = create_session(['chip_a'], 2, 3);
+			session.selection = text_caret(['page_1', 'chips', 0, 'content'], 1);
+			expect(new BreakTextNodeCommand({ session, editable: true }).is_enabled()).toBe(true);
+		});
+	});
 });

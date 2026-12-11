@@ -21,7 +21,9 @@ export type CommandContext = {
 /** Whether the node array at `path` has room for one more node (max_items). */
 function has_room(session: CommandSession, path: DocumentPath): boolean {
 	const nodes = session.get(path)?.nodes;
-	return Array.isArray(nodes) && fits_cardinality(session.inspect(path), nodes.length + 1);
+	return (
+		Array.isArray(nodes) && fits_cardinality(session.inspect(path), nodes.length + 1, nodes.length)
+	);
 }
 
 /**
