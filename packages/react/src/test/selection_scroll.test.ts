@@ -809,6 +809,127 @@ describe('text caret reveal', () => {
 		expect(caret.bottom, describe_rect(caret)).toBeLessThanOrEqual(band_bottom + 1);
 		expect(caret.bottom, describe_rect(caret)).toBeGreaterThan(band_bottom - 5);
 	});
+
+	describe('after an ingest', () => {
+		const text = (content: string) => ({ content, marks: [], annotations: [] });
+
+		/** The collapsed DOM selection's rect, or null without one. */
+		function dom_caret_rect() {
+			const dom_selection = window.getSelection();
+			if (!dom_selection?.rangeCount || !dom_selection.isCollapsed) return null;
+			return dom_selection.getRangeAt(0).getBoundingClientRect();
+		}
+
+		/** Counts DOM selection writes while `fn` runs and the bindings settle. */
+		async function count_dom_selection_writes(fn: () => void) {
+			const original = Selection.prototype.setBaseAndExtent;
+			let writes = 0;
+			Selection.prototype.setBaseAndExtent = function (...args) {
+				writes++;
+				return original.apply(this, args);
+			};
+			try {
+				fn();
+				await settle();
+			} finally {
+				Selection.prototype.setBaseAndExtent = original;
+			}
+			return writes;
+		}
+
+		it('does not scroll to a caret that a remote insert before it moved', async () => {
+			const session = long_text_session(150);
+			const { container } = await render(createElement(SveditTest, { session }));
+			await settle();
+			focus_canvas(container);
+			add_page_spacer();
+			set_caret(session, 10);
+			await settle();
+			// The user scrolls away to read further down
+			const r = text_el(container).getBoundingClientRect();
+			await scroll_window_by(r.top + r.height / 2 - window.innerHeight / 2);
+			expect(in_window(caret_rect(container, 10))).toBe(false);
+			const scroll_before = window.scrollY;
+
+			const content = session.get(description_path).content;
+			session.ingest([['set', ['story_1', 'description'], text('ab' + content)]], {
+				origin: 'peer'
+			});
+			await settle();
+
+			expect(session.selection).toMatchObject({ anchor_offset: 12, focus_offset: 12 });
+			expect(window.scrollY).toBe(scroll_before);
+			// The DOM selection still follows the moved caret
+			const caret = dom_caret_rect();
+			expect(caret).not.toBeNull();
+			expect(caret.top).toBeCloseTo(caret_rect(container, 12).top, 0);
+			expect(caret.left).toBeCloseTo(caret_rect(container, 12).left, 0);
+		});
+
+		it('does not rewrite the DOM selection when a remote change leaves the caret alone', async () => {
+			const session = long_text_session(150);
+			const { container } = await render(createElement(SveditTest, { session }));
+			await settle();
+			focus_canvas(container);
+			set_caret(session, 5);
+			await settle();
+			const selection_before = session.selection;
+
+			const writes = await count_dom_selection_writes(() =>
+				session.ingest([['set', ['story_1', 'title'], text('Remote title')]], { origin: 'peer' })
+			);
+
+			expect(session.get(['story_1', 'title']).content).toBe('Remote title');
+			expect(session.selection).toBe(selection_before);
+			expect(writes).toBe(0);
+			const caret = dom_caret_rect();
+			expect(caret).not.toBeNull();
+			expect(caret.top).toBeCloseTo(caret_rect(container, 5).top, 0);
+			expect(caret.left).toBeCloseTo(caret_rect(container, 5).left, 0);
+		});
+
+		it('reveals a caret that the user moves after an ingest', async () => {
+			const session = long_text_session(150);
+			const { container } = await render(createElement(SveditTest, { session }));
+			await settle();
+			focus_canvas(container);
+			add_page_spacer();
+			set_caret(session, 10);
+			await settle();
+			session.ingest([['set', ['story_1', 'title'], text('Remote title')]], { origin: 'peer' });
+			await settle();
+			const r = text_el(container).getBoundingClientRect();
+			await scroll_window_by(r.top + r.height / 2 - window.innerHeight / 2);
+			expect(in_window(caret_rect(container, 0))).toBe(false);
+
+			set_caret(session, 0);
+			await settle();
+
+			const caret = caret_rect(container, 0);
+			expect(in_window(caret), describe_rect(caret)).toBe(true);
+		});
+
+		it('reveals the caret when a local change follows an ingest in the same task', async () => {
+			const session = long_text_session(150);
+			const { container } = await render(createElement(SveditTest, { session }));
+			await settle();
+			focus_canvas(container);
+			add_page_spacer();
+			set_caret(session, 10);
+			await settle();
+			const r = text_el(container).getBoundingClientRect();
+			await scroll_window_by(r.top + r.height / 2 - window.innerHeight / 2);
+			expect(in_window(caret_rect(container, 0))).toBe(false);
+
+			session.ingest([['set', ['story_1', 'title'], text('Remote title')]], { origin: 'peer' });
+			set_caret(session, 0);
+			session.apply(session.tr.insert_text('x'));
+			await settle();
+
+			const caret = caret_rect(container, 1);
+			expect(in_window(caret), describe_rect(caret)).toBe(true);
+		});
+	});
 });
 
 describe('node caret reveal in an embedding scroller', () => {

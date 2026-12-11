@@ -56,6 +56,11 @@
 	let last_rendered_selection: string | null = null;
 	// Set when a selection change comes from the DOM, which is already in place
 	let selection_source_is_dom = false;
+	// The selection's change stamp right after the latest ingest (see
+	// session.ingest), until a local change. A selection that hasn't changed
+	// since is the ingest's: it moved only to stay on its nodes, so rendering
+	// it never scrolls and leaves a DOM selection alone that already matches.
+	let ingested_selection_version: number | null = null;
 	// Set by a pointer down inside the canvas, cleared when the canvas gains
 	// or loses focus
 	let pointer_down_inside = false;
@@ -105,6 +110,14 @@
 
 	// In vite dev, hold code updates while this session has unsaved edits
 	$effect(() => hold_dev_reloads(session));
+
+	// Notes the selection each ingest leaves, see ingested_selection_version
+	$effect(() =>
+		session.on_change(({ origin }) => {
+			const local = origin === 'transaction' || origin === 'undo' || origin === 'redo';
+			ingested_selection_version = local ? null : session.store.key_version('selection');
+		})
+	);
 
 	const is_focus_inside = () => !!canvas_el?.contains(document.activeElement);
 
@@ -270,20 +283,26 @@
 	});
 
 	// Render the model selection whenever it (or the document) changes. Not
-	// while blurred, which would steal focus back (e.g. from a dialog).
+	// while blurred, which would steal focus back (e.g. from a dialog). Only
+	// local moves scroll; an ingest's never do.
 	$effect(() => {
 		const selection = session.selection;
 		void session.doc;
 		const dom_driven = selection_source_is_dom;
 		selection_source_is_dom = false;
+		const ingest_driven =
+			ingested_selection_version !== null &&
+			session.store.key_version('selection') === ingested_selection_version;
+		ingested_selection_version = null;
 		if (!canvas_focused || focus_returned_by_pointer) return;
 		const snapshot = JSON.stringify(selection);
+		const moved = snapshot !== last_rendered_selection;
 		untrack(() =>
 			render_selection(
 				session,
 				canvas_el,
-				dom_driven,
-				!dom_driven && snapshot !== last_rendered_selection
+				dom_driven || (ingest_driven && !moved),
+				!dom_driven && !ingest_driven && moved
 			)
 		);
 		last_rendered_selection = snapshot;

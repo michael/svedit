@@ -66,6 +66,12 @@ type Locals = {
 	// to the model. The selection layout effect consumes-and-clears it to
 	// skip rerender on DOM-driven changes (the DOM is already in place).
 	selection_source_is_dom: boolean;
+	// The selection's change stamp right after the latest ingest (see
+	// session.ingest), until a local change. A selection that hasn't changed
+	// since is the ingest's: it moved only to stay on its nodes, so rendering
+	// it never scrolls and leaves a DOM selection alone that already matches.
+	// The selection layout effect consumes-and-clears it.
+	ingested_selection_version: number | null;
 	// Set by a pointer down inside the canvas, cleared when the canvas gains
 	// or loses focus.
 	pointer_down_inside: boolean;
@@ -119,6 +125,7 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 		pushed_keymap: null,
 		last_rendered_selection_snapshot: null,
 		selection_source_is_dom: false,
+		ingested_selection_version: null,
 		pointer_down_inside: false,
 		focus_returned_by_pointer: false
 	}).current;
@@ -371,18 +378,27 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 	// the DOM (layout effect).
 	// Skip when canvas is not focused to avoid stealing focus back
 	// (e.g., when a dialog is open and selection highlight fragments re-render).
-	// Consume the dom-driven flag at the top so it never carries stale
-	// state into the next change, even when we early-return.
+	// Only local moves scroll; an ingest's never do.
+	// Consume the dom-driven and ingest flags at the top so they never carry
+	// stale state into the next change, even when we early-return.
 	useLayoutEffect(() => {
 		const dom_driven = locals.selection_source_is_dom;
 		locals.selection_source_is_dom = false;
+		const ingest_driven =
+			locals.ingested_selection_version !== null &&
+			session.store.key_version('selection') === locals.ingested_selection_version;
+		locals.ingested_selection_version = null;
 		const focus_returned_by_pointer = locals.focus_returned_by_pointer;
 		locals.focus_returned_by_pointer = false;
 		if (!canvas_focused || focus_returned_by_pointer) return;
 		const selection_snapshot = JSON.stringify(session.selection);
-		const should_scroll_selection_into_view =
-			!dom_driven && selection_snapshot !== locals.last_rendered_selection_snapshot;
-		render_selection(session, state.canvas_el, dom_driven, should_scroll_selection_into_view);
+		const moved = selection_snapshot !== locals.last_rendered_selection_snapshot;
+		render_selection(
+			session,
+			state.canvas_el,
+			dom_driven || (ingest_driven && !moved),
+			!dom_driven && !ingest_driven && moved
+		);
 		locals.last_rendered_selection_snapshot = selection_snapshot;
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [selection, doc, canvas_focused]);
@@ -420,6 +436,16 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 
 	// In vite dev, hold code updates while this session has unsaved edits
 	useEffect(() => hold_dev_reloads(session), [session]);
+
+	// Notes the selection each ingest leaves, see ingested_selection_version
+	useEffect(
+		() =>
+			session.on_change(({ origin }) => {
+				const local = origin === 'transaction' || origin === 'undo' || origin === 'redo';
+				locals.ingested_selection_version = local ? null : session.store.key_version('selection');
+			}),
+		[session, locals]
+	);
 
 	// Native listeners delegate to the handlers of the latest render, so
 	// they always see the current session and props.

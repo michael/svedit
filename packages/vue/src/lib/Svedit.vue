@@ -91,6 +91,12 @@ let last_rendered_selection_snapshot: string | null = null;
 // to the model. The selection watcher consumes-and-clears it to skip
 // rerender on DOM-driven changes (the DOM is already in place).
 let selection_source_is_dom = false;
+// The selection's change stamp right after the latest ingest (see
+// session.ingest), until a local change. A selection that hasn't changed since
+// is the ingest's: it moved only to stay on its nodes, so rendering it never
+// scrolls and leaves a DOM selection alone that already matches. The selection
+// watcher consumes-and-clears it.
+let ingested_selection_version: number | null = null;
 // Set by a pointer down inside the canvas, cleared when the canvas gains or
 // loses focus.
 let pointer_down_inside = false;
@@ -140,6 +146,21 @@ watchEffect(
 	(on_cleanup) => {
 		const release = hold_dev_reloads(props.session);
 		if (release) on_cleanup(release);
+	},
+	{ flush: 'post' }
+);
+
+// Notes the selection each ingest leaves, see ingested_selection_version
+// Post flush, so it never runs during server rendering.
+watchEffect(
+	(on_cleanup) => {
+		const session = props.session;
+		on_cleanup(
+			session.on_change(({ origin }) => {
+				const local = origin === 'transaction' || origin === 'undo' || origin === 'redo';
+				ingested_selection_version = local ? null : session.store.key_version('selection');
+			})
+		);
 	},
 	{ flush: 'post' }
 );
@@ -345,20 +366,29 @@ function focus_canvas() {
 // (flush: 'post').
 // Skip when canvas is not focused to avoid stealing focus back
 // (e.g., when a dialog is open and selection highlight fragments re-render).
-// Consume the dom-driven flag at the top so it never carries stale
-// state into the next change, even when we early-return.
+// Only local moves scroll; an ingest's never do.
+// Consume the dom-driven and ingest flags at the top so they never carry
+// stale state into the next change, even when we early-return.
 watch(
 	[() => props.session.selection, () => props.session.doc, canvas_focused],
 	() => {
 		const dom_driven = selection_source_is_dom;
 		selection_source_is_dom = false;
+		const ingest_driven =
+			ingested_selection_version !== null &&
+			props.session.store.key_version('selection') === ingested_selection_version;
+		ingested_selection_version = null;
 		const returned_by_pointer = focus_returned_by_pointer;
 		focus_returned_by_pointer = false;
 		if (!canvas_focused.value || returned_by_pointer) return;
 		const selection_snapshot = JSON.stringify(props.session.selection);
-		const should_scroll_selection_into_view =
-			!dom_driven && selection_snapshot !== last_rendered_selection_snapshot;
-		render_selection(props.session, canvas_el.value, dom_driven, should_scroll_selection_into_view);
+		const moved = selection_snapshot !== last_rendered_selection_snapshot;
+		render_selection(
+			props.session,
+			canvas_el.value,
+			dom_driven || (ingest_driven && !moved),
+			!dom_driven && !ingest_driven && moved
+		);
 		last_rendered_selection_snapshot = selection_snapshot;
 	},
 	{ flush: 'post' }
