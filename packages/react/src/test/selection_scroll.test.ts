@@ -535,6 +535,15 @@ describe('node-selection scroll-into-view (edge gaps of off-screen arrays)', () 
 		const spacer = add_spacer('before');
 		const spacer_after = add_spacer('after');
 		try {
+			// Focusing the canvas may already put the caret at offset 0, so
+			// start elsewhere: only a selection that moves is revealed
+			session.selection = {
+				type: 'node',
+				path: ['page_1', 'body'],
+				anchor_offset: 1,
+				focus_offset: 1
+			};
+			await settle();
 			window.scrollTo(0, document.documentElement.scrollHeight);
 			await settle();
 			expect(intersects_window(body)).toBe(false);
