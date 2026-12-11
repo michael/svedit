@@ -212,11 +212,7 @@ export default class Transaction {
 
 	/** Applies an operation to the draft document (internal). */
 	_apply_op(op: DocumentOperation): void {
-		if (this.applied) {
-			throw new Error(
-				'Transaction has already been applied: its draft is the live document now. Create a new transaction with session.tr.'
-			);
-		}
+		this.#assert_not_applied();
 		if (!this.#is_draft) {
 			this.#doc = { ...this.#doc, nodes: { ...this.#doc.nodes } };
 			this.#is_draft = true;
@@ -224,7 +220,19 @@ export default class Transaction {
 		apply_op(this.#doc, op, snapshot);
 	}
 
+	/** Throws once the transaction is applied, before any op is recorded. */
+	#assert_not_applied(): void {
+		if (this.applied) {
+			throw new Error(
+				'Transaction has already been applied: its draft is the live document now. Create a new transaction with session.tr.'
+			);
+		}
+	}
+
 	#record(op: DocumentOperation, inverse_op: DocumentOperation): void {
+		// The ops arrays are shared with the history entry, so nothing may be
+		// pushed once the transaction is applied
+		this.#assert_not_applied();
 		this.ops.push(op);
 		this.inverse_ops.push(inverse_op);
 		this._apply_op(op);
@@ -394,6 +402,7 @@ export default class Transaction {
 		}
 		// The value is already computed, so the draft gets it directly
 		// instead of splicing a second time
+		this.#assert_not_applied();
 		this.ops.push(op);
 		this.inverse_ops.push(inverse_op);
 		this._apply_op(['set', target, next]);

@@ -311,6 +311,32 @@ describe('reusing an applied transaction', () => {
 		).toThrow('already been applied');
 		expect(session.get(['story_1', 'title']).content).toBe('Applied');
 	});
+
+	it('leaves the history entry unchanged when a later edit throws', () => {
+		// The history entry shares its ops arrays with the transaction, so an
+		// op pushed before the throw used to be replayed by undo.
+		const session = create_test_session();
+		const original = session.get(['story_1', 'title']).content;
+		session.selection = {
+			type: 'text',
+			path: ['story_1', 'title'],
+			anchor_offset: 0,
+			focus_offset: 0
+		};
+		const tr = session.tr;
+		tr.insert_text('X');
+		session.apply(tr);
+		const ops = [...session.history[0].ops];
+		const inverse_ops = [...session.history[0].inverse_ops];
+		expect(() => tr.insert_text('Y')).toThrow('already been applied');
+		expect(() =>
+			tr.set(['story_1', 'title'], { content: 'Sneaky', marks: [], annotations: [] })
+		).toThrow('already been applied');
+		expect(session.history[0].ops).toEqual(ops);
+		expect(session.history[0].inverse_ops).toEqual(inverse_ops);
+		session.undo();
+		expect(session.get(['story_1', 'title']).content).toBe(original);
+	});
 });
 
 describe('text transforms on a top-level text property', () => {
