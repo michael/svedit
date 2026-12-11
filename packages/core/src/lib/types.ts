@@ -576,7 +576,7 @@ export type NodeGapToolsProps = {
 	is_last: boolean;
 };
 
-// ===== HISTORY AND CHANGE EVENTS =====
+// ===== History and change events =====
 
 /**
  * One undo step in `session.history`. Entries are never mutated: a batched
