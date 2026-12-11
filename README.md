@@ -3036,11 +3036,11 @@ React and Vue have the same capture (`pnpm --filter @svedit/react exec vitest ru
 A custom property is not evaluated where it is declared: the browser substitutes its text into every declaration that reads it and walks the result on every layout pass. Chains of intermediates multiply, so check an inset's substituted size before trusting a rewrite of the gap CSS. A few thousand characters per inset is the bar.
 
 ```sh
-node scripts/css_expand.mjs packages/svelte/src/lib/NodeGapMarkers.svelte \
-  gap-marker gap-mid -- left right --max 5000
+node scripts/css_expand.mjs packages/svelte/src/lib/NodeGap.svelte \
+  packages/svelte/src/lib/NodeGapMarkers.svelte gap-marker gap-mid -- left right --max 5000
 ```
 
-The classes name the element; every rule that applies to them contributes its declarations (by importance, specificity and order). Pass `START END` after the file to read only a line range, which you need when a file states a property once per `@container` or `@media` condition, because conditions are ignored. Names the rules do not define (inline style variables, inherited properties) are listed as unresolved and expand to their fallback or `0`; give them values with `--define --name=value`. Selector lists inside `:is()`, `:where()`, `:global()` and `:deep()` count as alternatives, as in a top-level list. `--max N` exits 1 when an expansion is longer than N characters or when no matching rule declares a property, so a selector the script cannot match never passes, `--json` prints one object per property, and `--wrap` puts each substitution in parentheses. The script is a development aid and not part of `pnpm lint`.
+Pass every file whose rules apply to the element: they are read in the order given, as one style sheet. A marker's insets are declared in `NodeGap.svelte` and its `--_near` and `--_far` in `NodeGapMarkers.svelte`, so either file alone fails or under-reports. The classes name the element; every rule that applies to them contributes its declarations (by importance, specificity and order). Pass `START END` after a single file to read only a line range, which you need when a file states a property once per `@container` or `@media` condition, because conditions are ignored. Names the rules do not define (inline style variables, inherited properties) are listed as unresolved and expand to their fallback or `0`; give them values with `--define --name=value`. Selector lists inside `:is()`, `:where()`, `:global()` and `:deep()` count as alternatives, as in a top-level list. `--max N` exits 1 when an expansion is longer than N characters or when no matching rule declares a property, so a selector the script cannot match never passes, `--json` prints one object per property, and `--wrap` puts each substitution in parentheses. The script is a development aid and not part of `pnpm lint`.
 
 ### Publishing
 

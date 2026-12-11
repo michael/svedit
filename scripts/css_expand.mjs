@@ -12,11 +12,14 @@
  * thousand characters per inset is the bar.
  *
  * Usage:
- *   node scripts/css_expand.mjs FILE [START END] CLASS... -- PROPERTY... [options]
+ *   node scripts/css_expand.mjs FILE... [START END] CLASS... -- PROPERTY... [options]
  *
- * FILE is a .svelte, .vue or .css file. With START and END only those lines
- * are read (as raw CSS); without them every <style> block of a .svelte or
- * .vue file, or the whole .css file. Every rule whose selector names only
+ * Each FILE is a .svelte, .vue or .css file. With START and END (one FILE
+ * only) only those lines are read (as raw CSS); without them every <style>
+ * block of a .svelte or .vue file, or the whole .css file. Several files
+ * are read in the order given, as one style sheet, for an element whose
+ * rules several components declare (a gap marker's insets come from
+ * NodeGap, its --_near and --_far from NodeGapMarkers). Every rule whose selector names only
  * classes from CLASS (and whose :not(.x) names none of them) contributes its
  * declarations; the cascade is by !important, then specificity, then order.
  * Each PROPERTY is then expanded from that environment.
@@ -32,9 +35,9 @@
  *                       css-expand.py did (about 15% longer than the browser's
  *                       own substitution; use it to compare with old numbers)
  *
- * Example (a row mid gap's inset):
- *   node scripts/css_expand.mjs packages/svelte/src/lib/NodeGapMarkers.svelte \
- *     gap-marker gap-mid -- left --max 5000
+ * Example (a row mid marker's insets):
+ *   node scripts/css_expand.mjs packages/svelte/src/lib/NodeGap.svelte \
+ *     packages/svelte/src/lib/NodeGapMarkers.svelte gap-marker gap-mid -- left right --max 5000
  *
  * Limits: at-rule conditions (@container, @media, @supports) are ignored, so
  * pass a line range when a file states a property once per condition; other
@@ -54,7 +57,7 @@ import { fileURLToPath } from 'node:url';
 function usage(message) {
 	if (message) console.error(`css_expand: ${message}`);
 	console.error(
-		'usage: node scripts/css_expand.mjs FILE [START END] CLASS... -- PROPERTY... [--max N] [--define NAME=VALUE] [--wrap] [--json]'
+		'usage: node scripts/css_expand.mjs FILE... [START END] CLASS... -- PROPERTY... [--max N] [--define NAME=VALUE] [--wrap] [--json]'
 	);
 	process.exit(2);
 }
@@ -463,12 +466,15 @@ function main(argv) {
 	}
 	const separator = positional.indexOf('--');
 	if (separator === -1) usage('missing -- before the properties');
-	const [file, ...selection] = positional.slice(0, separator);
+	const selection = positional.slice(0, separator);
+	const files = [];
+	while (/\.(svelte|vue|css)$/.test(selection[0] ?? '')) files.push(selection.shift());
 	const properties = positional.slice(separator + 1);
-	if (!file || properties.length === 0) usage();
+	if (files.length === 0 || properties.length === 0) usage();
 	let start;
 	let end;
 	if (/^\d+$/.test(selection[0] ?? '') && /^\d+$/.test(selection[1] ?? '')) {
+		if (files.length > 1) usage('a line range needs a single FILE');
 		start = Number(selection.shift());
 		end = Number(selection.shift());
 	}
@@ -477,7 +483,7 @@ function main(argv) {
 
 	let css;
 	try {
-		css = read_css(file, start, end);
+		css = files.map((file) => read_css(file, start, end)).join('\n');
 	} catch (error) {
 		usage(error.message);
 	}
