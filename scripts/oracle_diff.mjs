@@ -104,6 +104,7 @@ const is_object = (value) => typeof value === 'object' && value !== null && !Arr
  * @param {string} trail
  */
 function walk(state, key, a, b, trail) {
+	if (trail && ignore.has(trail.split('/').at(-1) ?? '')) return;
 	if (is_object(a) && is_object(b)) {
 		const x = /** @type {Record<string, unknown>} */ (a);
 		const y = /** @type {Record<string, unknown>} */ (b);
@@ -113,7 +114,6 @@ function walk(state, key, a, b, trail) {
 		return;
 	}
 	if (JSON.stringify(a) === JSON.stringify(b)) return;
-	if (ignore.has(trail.split('/').at(-1) ?? '')) return;
 	note(key.split(' ')[0] + trail, [state, key, a, b]);
 }
 
