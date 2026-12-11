@@ -24,6 +24,7 @@ import type {
 	TextSelection
 } from './types.js';
 import type Session from './Session.js';
+import { get_caret_rect, is_in_reveal_band, reveal_rect } from './reveal.js';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnySession = Session<any>;
@@ -278,18 +279,6 @@ function reveal_with_edge_gap(el: Element): void {
 	if (!had_style && !el.getAttribute('style')) el.removeAttribute('style');
 }
 
-/** Whether part of an element's border box overlaps the window viewport. */
-function intersects_viewport(el: Element | null | undefined): boolean {
-	if (!el) return false;
-	const rect = el.getBoundingClientRect();
-	return (
-		rect.bottom > 0 &&
-		rect.top < window.innerHeight &&
-		rect.right > 0 &&
-		rect.left < window.innerWidth
-	);
-}
-
 function write_text_selection(
 	session: AnySession,
 	canvas_el: HTMLElement,
@@ -318,8 +307,16 @@ function write_text_selection(
 	if (!scroll) return;
 	// Captured now: the live selection may be gone when the timeout runs
 	const target = focus.node.parentElement;
+	const { node: focus_node, offset: focus_offset } = focus;
 	setTimeout(() => {
-		if (target?.isConnected) scroll_into_view(target);
+		if (!target?.isConnected) return;
+		// Reveal the focus caret itself by the smallest scroll. Revealing the
+		// text element instead would align a tall paragraph's nearest edge,
+		// moving a visible caret or leaving a hidden one hidden.
+		const caret = () => get_caret_rect(focus_node, focus_offset);
+		// No caret geometry (empty text, or text changed since): reveal the element
+		if (caret()) reveal_rect(caret, target);
+		else scroll_into_view(target);
 	}, 0);
 }
 
@@ -387,7 +384,9 @@ function write_node_selection(
 			align_array();
 			return;
 		}
-		if (intersects_viewport(node_before) || intersects_viewport(node_after)) return;
+		// Visible means inside the reveal band: clipped by no scroller around
+		// the node, nor by the window, the visual viewport or scroll-padding
+		if (is_in_reveal_band(node_before) || is_in_reveal_band(node_after)) return;
 		// A selected range's last node is node_before; for a caret, the next node's leading edge is the cursor
 		scroll_into_view(is_selection_collapsed(selection) ? node_after : node_before);
 	}, 0);

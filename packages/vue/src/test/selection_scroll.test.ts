@@ -32,9 +32,10 @@
  *    former when the DOM already matches the model.
  */
 
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { render } from 'vitest-browser-vue';
 import SveditTest from './testing_components/SveditTest.vue';
+import SveditTestInScroller from './testing_components/SveditTestInScroller.vue';
 import {
 	settle,
 	settle_grid,
@@ -474,5 +475,367 @@ describe('node-selection scroll-into-view (edge gaps of off-screen arrays)', () 
 			spacer.remove();
 			spacer_after.remove();
 		}
+	});
+});
+
+describe('text caret reveal', () => {
+	const description_path = ['page_1', 'body', 0, 'description'];
+	const sentence =
+		'Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor. ';
+	const spacers: HTMLElement[] = [];
+
+	beforeEach(() => {
+		window.scrollTo(0, 0);
+	});
+
+	afterEach(() => {
+		for (const spacer of spacers.splice(0)) spacer.remove();
+		window.scrollTo(0, 0);
+	});
+
+	/** A story whose description holds `sentences` sentences. */
+	function long_text_session(sentences: number) {
+		const session = make_story_session(0);
+		const tr = session.tr;
+		tr.set(description_path, {
+			content: sentence.repeat(sentences),
+			marks: [],
+			annotations: []
+		});
+		session.apply(tr);
+		return session;
+	}
+
+	/** A tall block before or after the editor, so the page can scroll it anywhere. */
+	function add_page_spacer(where: 'before' | 'after' = 'after') {
+		const spacer = document.createElement('div');
+		spacer.style.height = '5000px';
+		if (where === 'before') document.body.prepend(spacer);
+		else document.body.append(spacer);
+		spacers.push(spacer);
+	}
+
+	function text_el(container: HTMLElement) {
+		return container.querySelector(
+			'[data-path="page_1__body__0__description"][data-type="text"]'
+		) as HTMLElement;
+	}
+
+	/** The rect of a collapsed range at a character offset of the description. */
+	function caret_rect(container: HTMLElement, offset: number) {
+		const walker = document.createTreeWalker(text_el(container), NodeFilter.SHOW_TEXT);
+		let current = 0;
+		for (let node = walker.nextNode() as Text; node; node = walker.nextNode() as Text) {
+			if (current + node.length >= offset) {
+				const range = document.createRange();
+				range.setStart(node, offset - current);
+				range.collapse(true);
+				return range.getBoundingClientRect();
+			}
+			current += node.length;
+		}
+		throw new Error(`no text at offset ${offset}`);
+	}
+
+	function in_window(r: DOMRect) {
+		return r.top >= 0 && r.bottom <= window.innerHeight;
+	}
+
+	function describe_rect(r: DOMRect) {
+		return JSON.stringify({ top: r.top, bottom: r.bottom, vh: window.innerHeight });
+	}
+
+	function focus_canvas(container: HTMLElement) {
+		const canvas = container.querySelector('.svedit-canvas') as HTMLElement;
+		canvas.focus({ preventScroll: true });
+	}
+
+	/** Scrolls the window by `delta`, waiting for the layout to settle. */
+	async function scroll_window_by(delta: number) {
+		window.scrollTo(0, window.scrollY + delta);
+		await settle();
+	}
+
+	function set_caret(session, offset: number) {
+		session.selection = {
+			type: 'text',
+			path: description_path,
+			anchor_offset: offset,
+			focus_offset: offset
+		};
+	}
+
+	/** The largest offset, in steps of 10, whose caret lies above `max_bottom`. */
+	function offset_above(container: HTMLElement, length: number, max_bottom: number) {
+		let found = 0;
+		for (let offset = 0; offset <= length; offset += 10) {
+			if (caret_rect(container, offset).bottom < max_bottom) found = offset;
+			else break;
+		}
+		return found;
+	}
+
+	it('reveals a caret at the start of a paragraph taller than the window', async () => {
+		const session = long_text_session(150);
+		const { container } = await render(SveditTest, { props: { session } });
+		await settle();
+		const el = text_el(container);
+		expect(el.getBoundingClientRect().height).toBeGreaterThan(window.innerHeight * 2);
+		focus_canvas(container);
+		add_page_spacer();
+		// Both edges of the paragraph off-screen
+		const r = el.getBoundingClientRect();
+		await scroll_window_by(r.top + r.height / 2 - window.innerHeight / 2);
+		expect(in_window(caret_rect(container, 0))).toBe(false);
+
+		set_caret(session, 0);
+		await settle();
+
+		const caret = caret_rect(container, 0);
+		expect(in_window(caret), describe_rect(caret)).toBe(true);
+	});
+
+	it('reveals the caret after undo near the start of a long paragraph scrolled to its end', async () => {
+		const session = long_text_session(150);
+		const { container } = await render(SveditTest, { props: { session } });
+		await settle();
+		focus_canvas(container);
+		set_caret(session, 0);
+		await settle();
+		session.apply(session.tr.insert_text('x'));
+		await settle();
+
+		add_page_spacer();
+		const r = text_el(container).getBoundingClientRect();
+		await scroll_window_by(r.bottom - window.innerHeight + 20);
+		expect(in_window(caret_rect(container, 1))).toBe(false);
+
+		session.undo();
+		await settle();
+
+		expect(session.selection).toMatchObject({ anchor_offset: 0, focus_offset: 0 });
+		const caret = caret_rect(container, 0);
+		expect(in_window(caret), describe_rect(caret)).toBe(true);
+	});
+
+	it('reveals the caret when typing wraps it below the window', async () => {
+		const session = long_text_session(150);
+		const { container } = await render(SveditTest, { props: { session } });
+		await settle();
+		focus_canvas(container);
+		add_page_spacer();
+		const length = sentence.length * 150;
+		// The paragraph's last line sits at the bottom of the window
+		await scroll_window_by(caret_rect(container, length).bottom - window.innerHeight + 2);
+		set_caret(session, length);
+		await settle();
+		const height_before = text_el(container).getBoundingClientRect().height;
+
+		session.apply(session.tr.insert_text(sentence.repeat(2)));
+		await settle();
+
+		expect(text_el(container).getBoundingClientRect().height).toBeGreaterThan(height_before);
+		const caret = caret_rect(container, length + sentence.length * 2);
+		expect(in_window(caret), describe_rect(caret)).toBe(true);
+	});
+
+	it('keeps a visible caret in place when typing in a tall paragraph whose top is visible', async () => {
+		const session = long_text_session(150);
+		const { container } = await render(SveditTest, { props: { session } });
+		await settle();
+		focus_canvas(container);
+		add_page_spacer();
+		await scroll_window_by(text_el(container).getBoundingClientRect().top - 50);
+		const offset = offset_above(container, sentence.length * 150, window.innerHeight - 10);
+		expect(offset).toBeGreaterThan(0);
+		const scroll_before = window.scrollY;
+
+		set_caret(session, offset);
+		await settle();
+		session.apply(session.tr.insert_text('x'));
+		await settle();
+
+		expect(window.scrollY).toBe(scroll_before);
+	});
+
+	it('keeps a visible caret in place when typing in a short paragraph cut off at the bottom', async () => {
+		const session = long_text_session(150);
+		const { container } = await render(SveditTest, { props: { session } });
+		await settle();
+		// Shorten the paragraph to half the window
+		const half = offset_above(
+			container,
+			sentence.length * 150,
+			text_el(container).getBoundingClientRect().top + window.innerHeight / 2
+		);
+		const tr = session.tr;
+		tr.set(description_path, {
+			content: sentence.repeat(150).slice(0, half),
+			marks: [],
+			annotations: []
+		});
+		session.apply(tr);
+		await settle();
+		focus_canvas(container);
+		add_page_spacer('before');
+		add_page_spacer('after');
+		const r = text_el(container).getBoundingClientRect();
+		expect(r.height).toBeLessThan(window.innerHeight);
+		// Only the paragraph's top half is in the window
+		await scroll_window_by(r.top - (window.innerHeight - r.height / 2));
+		expect(text_el(container).getBoundingClientRect().bottom).toBeGreaterThan(window.innerHeight);
+		expect(in_window(caret_rect(container, 0))).toBe(true);
+		const scroll_before = window.scrollY;
+
+		set_caret(session, 0);
+		await settle();
+		session.apply(session.tr.insert_text('x'));
+		await settle();
+
+		expect(window.scrollY).toBe(scroll_before);
+	});
+
+	it('reveals the caret by the adjacent character when the collapsed range has no box', async () => {
+		const session = long_text_session(150);
+		const { container } = await render(SveditTest, { props: { session } });
+		await settle();
+		focus_canvas(container);
+		add_page_spacer();
+		const r = text_el(container).getBoundingClientRect();
+		await scroll_window_by(r.top + r.height / 2 - window.innerHeight / 2);
+		// Collapsed ranges measure empty, as in Safari
+		const original = Range.prototype.getBoundingClientRect;
+		Range.prototype.getBoundingClientRect = function () {
+			return this.collapsed ? new DOMRect(0, 0, 0, 0) : original.call(this);
+		};
+		try {
+			set_caret(session, 0);
+			await settle();
+		} finally {
+			Range.prototype.getBoundingClientRect = original;
+		}
+
+		const caret = caret_rect(container, 0);
+		expect(in_window(caret), describe_rect(caret)).toBe(true);
+	});
+
+	it('keeps the revealed caret above a visual viewport shrunk by the keyboard', async () => {
+		const session = long_text_session(150);
+		const { container } = await render(SveditTest, { props: { session } });
+		await settle();
+		focus_canvas(container);
+		add_page_spacer();
+		const keyboard_top = 300;
+		expect(window.innerHeight).toBeGreaterThan(keyboard_top + 200);
+		await scroll_window_by(text_el(container).getBoundingClientRect().top - 20);
+		// A caret below the keyboard's top edge but inside the layout viewport
+		const offset = offset_above(container, sentence.length * 150, window.innerHeight - 10);
+		expect(caret_rect(container, offset).top).toBeGreaterThan(keyboard_top + 100);
+
+		Object.defineProperty(window, 'visualViewport', {
+			configurable: true,
+			value: {
+				offsetLeft: 0,
+				offsetTop: 0,
+				width: window.innerWidth,
+				height: keyboard_top,
+				scale: 1,
+				addEventListener() {},
+				removeEventListener() {}
+			}
+		});
+		try {
+			set_caret(session, offset);
+			await settle();
+		} finally {
+			delete (window as { visualViewport?: unknown }).visualViewport;
+		}
+
+		const caret = caret_rect(container, offset);
+		expect(caret.top >= 0 && caret.bottom <= keyboard_top + 1, describe_rect(caret)).toBe(true);
+	});
+
+	it('scrolls an embedding scroller, not the window, to reveal the caret', async () => {
+		const session = long_text_session(150);
+		const { container } = await render(SveditTestInScroller, { props: { session, height: 300 } });
+		await settle();
+		const scroller = container.querySelector('.test-scroller') as HTMLElement;
+		focus_canvas(container);
+		const r = text_el(container).getBoundingClientRect();
+		scroller.scrollTop += r.top - scroller.getBoundingClientRect().top + r.height / 2;
+		await settle();
+		const scroll_y = window.scrollY;
+		const inside_scroller = (c: DOMRect) => {
+			const s = scroller.getBoundingClientRect();
+			return c.top >= s.top && c.bottom <= s.bottom;
+		};
+		expect(inside_scroller(caret_rect(container, 0))).toBe(false);
+
+		set_caret(session, 0);
+		await settle();
+
+		const caret = caret_rect(container, 0);
+		expect(inside_scroller(caret), describe_rect(caret)).toBe(true);
+		expect(window.scrollY).toBe(scroll_y);
+	});
+
+	it('keeps the revealed caret clear of the scroller scroll-padding', async () => {
+		const session = long_text_session(150);
+		const { container } = await render(SveditTestInScroller, {
+			props: {
+				session,
+				height: 400,
+				scroll_padding_bottom: 100
+			}
+		});
+		await settle();
+		const scroller = container.querySelector('.test-scroller') as HTMLElement;
+		focus_canvas(container);
+		// Halfway, so the scroller has room to scroll past it
+		const offset = sentence.length * 75;
+		expect(caret_rect(container, offset).top).toBeGreaterThan(
+			scroller.getBoundingClientRect().bottom
+		);
+
+		set_caret(session, offset);
+		await settle();
+
+		const caret = caret_rect(container, offset);
+		const band_bottom = scroller.getBoundingClientRect().bottom - 100;
+		// Inside the band, and moved no further than needed
+		expect(caret.bottom, describe_rect(caret)).toBeLessThanOrEqual(band_bottom + 1);
+		expect(caret.bottom, describe_rect(caret)).toBeGreaterThan(band_bottom - 5);
+	});
+});
+
+describe('node caret reveal in an embedding scroller', () => {
+	it('reveals a middle gap whose flank nodes are clipped by the scroller but inside the window', async () => {
+		const session = make_story_session(3);
+		const { container } = await render(SveditTestInScroller, { props: { session, height: 120 } });
+		await settle();
+		const scroller = container.querySelector('.test-scroller') as HTMLElement;
+		const canvas = container.querySelector('.svedit-canvas') as HTMLElement;
+		canvas.focus({ preventScroll: true });
+		scroller.scrollTop = 0;
+		await settle();
+		const node_after = container.querySelector(
+			'[data-path="page_1__body__0__buttons__1"][data-type="node"]'
+		) as HTMLElement;
+		const s = scroller.getBoundingClientRect();
+		const before = node_after.getBoundingClientRect();
+		// Hidden by the scroller, though the window alone would show it
+		expect(before.top).toBeGreaterThanOrEqual(s.bottom);
+		expect(before.top).toBeLessThan(window.innerHeight);
+
+		session.selection = {
+			type: 'node',
+			path: ['page_1', 'body', 0, 'buttons'],
+			anchor_offset: 1,
+			focus_offset: 1
+		};
+		await settle();
+
+		const after = node_after.getBoundingClientRect();
+		expect(after.bottom > s.top && after.top < s.bottom, JSON.stringify(after)).toBe(true);
 	});
 });
