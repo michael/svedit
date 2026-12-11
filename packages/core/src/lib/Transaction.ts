@@ -828,7 +828,7 @@ export default class Transaction {
 		// into the new content, as the splice did with the caret.
 		const length = caret - start;
 		const inserted_length = get_char_length(replaced_text);
-		const to_inserted = (ranges: Attachment[]): Attachment[] =>
+		const to_inserted = <T extends Attachment>(ranges: T[]): T[] =>
 			!is_complex_text(text.content)
 				? ranges
 				: ranges
@@ -858,7 +858,7 @@ export default class Transaction {
 		const definition = this.inspect(path);
 		const next_marks = this.#restore_marks(
 			text.marks,
-			to_inserted(marks) as Mark[],
+			to_inserted(marks),
 			start,
 			length,
 			definition.mark_types,
