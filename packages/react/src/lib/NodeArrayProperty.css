@@ -39,6 +39,12 @@
  * insets agree. The reference gap takes each node's nearer and further
  * edge (min and max of left and right), which also swap there.
  *
+ * A known limit: the writing direction follows `direction`, not
+ * `flex-direction`. A `row-reverse` row whose first two nodes do not
+ * share a line (a lone node, or the second wrapped away) reads as
+ * running the writing direction's way, so its gaps are mirrored until
+ * a second node joins the first one's line.
+ *
  * Why a box and not a custom property on the array: a custom property
  * holding anchor() is not evaluated where it is declared but
  * substituted, as text, into every declaration that reads it, and read

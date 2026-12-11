@@ -237,6 +237,15 @@ describe('row gap geometry', () => {
 		});
 	}
 
+	// A known limit: without two nodes on one line the flow box reads the
+	// writing direction, which flex-direction does not change. A lone node
+	// in an ltr row-reverse row therefore gets the gaps of a left-to-right
+	// row, mirrored from where the next node will go.
+	it('places the gaps of a row-reverse row with one node by the writing direction', async () => {
+		const container = await setup(['reverse'], 1);
+		expect_row(container, 1, 1);
+	});
+
 	it('keeps the gaps of a row whose only node has no width beside it', async () => {
 		const container = await setup(['zero'], 1);
 		const row = rect(container.querySelector(`[data-type="node_array"][data-path="${ROW}"]`));
