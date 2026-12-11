@@ -77,3 +77,6 @@ export { get_default_construction_error, is_node_type_insertable } from './doc_u
 
 // Config and schema checks
 export { check_config_completeness, validate_config_components } from './doc_utils.js';
+
+// Dev reload hold, called by the editors
+export { hold_dev_reloads } from './dev_hold_reloads.js';

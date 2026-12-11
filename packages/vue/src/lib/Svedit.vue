@@ -23,7 +23,8 @@ import {
 	apply_composition,
 	apply_input,
 	paths_equal,
-	warn_duplicate_paths
+	warn_duplicate_paths,
+	hold_dev_reloads
 } from '@svedit/core';
 import { create_node_visibility } from './node_visibility.js';
 import DefaultNodeSelectionMarkers from './NodeSelectionMarkers.vue';
@@ -130,6 +131,16 @@ defineExpose({ focus_canvas });
 
 // Each path may be mounted once per document
 onMounted(() => warn_duplicate_paths(canvas_el.value));
+
+// In vite dev, hold code updates while this session has unsaved edits.
+// Post flush, so it never runs during server rendering.
+watchEffect(
+	(on_cleanup) => {
+		const release = hold_dev_reloads(props.session);
+		if (release) on_cleanup(release);
+	},
+	{ flush: 'post' }
+);
 
 // Get KeyMapper from context (may be undefined if not provided)
 const key_mapper = inject<KeyMapper | undefined>('key_mapper', undefined);

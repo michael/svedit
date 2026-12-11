@@ -9,7 +9,8 @@
 		apply_composition,
 		apply_input,
 		park_dom_selection,
-		warn_duplicate_paths
+		warn_duplicate_paths,
+		hold_dev_reloads
 	} from '@svedit/core';
 	import { create_node_visibility } from './node_visibility.svelte.js';
 	import { paths_equal } from '@svedit/core';
@@ -100,6 +101,9 @@
 
 	// Each path may be mounted once per document
 	$effect(() => warn_duplicate_paths(canvas_el));
+
+	// In vite dev, hold code updates while this session has unsaved edits
+	$effect(() => hold_dev_reloads(session));
 
 	const is_focus_inside = () => !!canvas_el?.contains(document.activeElement);
 

@@ -25,6 +25,12 @@ export type SessionConfig = DynamicRecord & {
 	 * state it reads keeps the classes current.
 	 */
 	node_gap_class?: (path: DocumentPath, offset: number, session: Session) => string | undefined;
+	/**
+	 * In `vite dev`, an editor whose session has edits holds code updates and
+	 * reloads (stylesheets still apply) and shows a Reload button instead.
+	 * Defaults to true; false lets every update through.
+	 */
+	hold_dev_reloads?: boolean;
 };
 export type CommandRegistry = DynamicRecord;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any

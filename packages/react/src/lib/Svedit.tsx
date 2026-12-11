@@ -26,7 +26,8 @@ import {
 	selections_equal,
 	apply_composition,
 	apply_input,
-	warn_duplicate_paths
+	warn_duplicate_paths,
+	hold_dev_reloads
 } from '@svedit/core';
 import { useNodeVisibility } from './node_visibility.js';
 import { KeyMapperContext, SveditContextObject } from './context.js';
@@ -414,6 +415,9 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 
 	// Each path may be mounted once per document
 	useEffect(() => warn_duplicate_paths(state.canvas_el), [state]);
+
+	// In vite dev, hold code updates while this session has unsaved edits
+	useEffect(() => hold_dev_reloads(session), [session]);
 
 	// Native listeners delegate to the handlers of the latest render, so
 	// they always see the current session and props.
