@@ -76,12 +76,12 @@
 		const near_indices = node_array.items.near_indices();
 		if (near_indices.length === 0) return NO_GAPS;
 		const anchor = (index: number) => `--${path_str}${PATH_SEPARATOR}${index}`;
-		const array = `;--_array:--${path_str};--_flow:--flow-${path_str}`;
+		const array_vars = `;--_array:--${path_str};--_flow:--flow-${path_str}`;
 		const marker = (offset: number, type: string, vars: string): GapMarker => ({
 			key: `${path_str}-gap-${offset}`,
 			offset,
 			type,
-			vars: `${vars}${array}`,
+			vars: `${vars}${array_vars}`,
 			is_first: offset === 0,
 			is_last: offset === count,
 			has_pair: count >= 2

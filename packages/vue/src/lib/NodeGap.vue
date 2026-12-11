@@ -112,17 +112,17 @@ const has_box = computed(() => positioned.value || is_selection_endpoint.value |
 const gap_style = computed(() => {
 	if (!is_editable.value || !has_box.value) return undefined;
 	const prev_idx = props.offset - 1;
-	const pa = is_first.value
+	const ref_anchor = is_first.value
 		? `--${serialize_path([...props.array_path, 0])}`
 		: `--${serialize_path([...props.array_path, prev_idx])}`;
 	const next = `--${serialize_path([...props.array_path, props.offset])}`;
-	const container = `--${serialize_path(props.array_path)}`;
+	const array_anchor = `--${serialize_path(props.array_path)}`;
 	// The last gap also needs the node before the last one, which it must not cover
 	const before_last =
 		is_last.value && props.count >= 2
 			? `;--_bl:--${serialize_path([...props.array_path, props.count - 2])}`
 			: '';
-	return `--_ref:${pa};--_next:${next};--_array:${container};--_flow:--flow-${serialize_path(props.array_path)}${before_last}`;
+	return `--_ref:${ref_anchor};--_next:${next};--_array:${array_anchor};--_flow:--flow-${serialize_path(props.array_path)}${before_last}`;
 });
 
 const selectable_style = computed(() => {

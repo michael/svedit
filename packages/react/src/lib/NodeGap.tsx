@@ -129,13 +129,13 @@ export default function NodeGap({
 	const has_box = positioned || is_selection_endpoint || empty;
 
 	const prev_idx = offset - 1;
-	const pa = is_first
+	const ref_anchor = is_first
 		? `--${serialize_path([...array_path, 0])}`
 		: `--${serialize_path([...array_path, prev_idx])}`;
 	const next = `--${serialize_path([...array_path, offset])}`;
 	const array_str = serialize_path(array_path);
 	const gap_style = {
-		'--_ref': pa,
+		'--_ref': ref_anchor,
 		'--_next': next,
 		'--_array': `--${array_str}`,
 		'--_flow': `--flow-${array_str}`

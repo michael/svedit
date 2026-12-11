@@ -92,7 +92,7 @@ export default defineComponent({
 			const edge_state = registry.edge_map.get(path_str.value);
 			const anchor_prefix = `--${path_str.value}`;
 			const g_prefix = `--g-${path_str.value}`;
-			const container_var = `;--_array:${anchor_prefix};--_flow:--flow-${path_str.value}`;
+			const array_vars = `;--_array:${anchor_prefix};--_flow:--flow-${path_str.value}`;
 			const has_pair = count >= 2;
 
 			const result: GapMarker[] = [];
@@ -103,7 +103,7 @@ export default defineComponent({
 						key: `${path_str.value}-gap-0`,
 						offset: 0,
 						type: 'gap-empty',
-						vars: `--_ct:${g_prefix}${PATH_SEPARATOR}0-gap-before;--_ref:${anchor_prefix}${PATH_SEPARATOR}0${container_var}`,
+						vars: `--_ct:${g_prefix}${PATH_SEPARATOR}0-gap-before;--_ref:${anchor_prefix}${PATH_SEPARATOR}0${array_vars}`,
 						is_first: true,
 						is_last: true,
 						has_pair: false
@@ -161,12 +161,12 @@ export default defineComponent({
 					const adjacent = is_first
 						? `${anchor_prefix}${PATH_SEPARATOR}0`
 						: `${anchor_prefix}${PATH_SEPARATOR}${count - 1}`;
-					vars = `--_ct:${g_anchor};--_ref:${adjacent}${container_var}`;
+					vars = `--_ct:${g_anchor};--_ref:${adjacent}${array_vars}`;
 				} else {
 					type = 'gap-mid';
 					const p_anchor = `${anchor_prefix}${PATH_SEPARATOR}${offset - 1}`;
 					const n_anchor = `${anchor_prefix}${PATH_SEPARATOR}${offset}`;
-					vars = `--_ct:${g_anchor};--_ref:${p_anchor};--_next:${n_anchor}${container_var}`;
+					vars = `--_ct:${g_anchor};--_ref:${p_anchor};--_next:${n_anchor}${array_vars}`;
 				}
 
 				result.push({
