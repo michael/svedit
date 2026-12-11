@@ -42,7 +42,8 @@ import {
 	make_image_grid_session,
 	find_buttons_array,
 	find_image_grid_array,
-	find_last_gap
+	find_last_gap,
+	find_first_gap
 } from './test_utils.js';
 
 function insert_button(session) {
@@ -293,5 +294,185 @@ describe('node-selection: DOM-driven vs. model-driven', () => {
 		// Model-driven (inserter) → render runs → array rescrolls to
 		// new max → new node + trailing cursor visible.
 		expect(arr.scrollLeft).toBeGreaterThan(scroll_before);
+	});
+});
+
+describe('node-selection scroll-into-view (edge gaps of off-screen arrays)', () => {
+	const buttons_path = ['page_1', 'body', 0, 'buttons'];
+
+	beforeEach(() => {
+		window.scrollTo(0, 0);
+	});
+
+	/** A tall block before or after the editor, so the page can scroll the editor out of view. */
+	function add_spacer(where: 'before' | 'after') {
+		const spacer = document.createElement('div');
+		spacer.style.height = '5000px';
+		if (where === 'before') document.body.prepend(spacer);
+		else document.body.append(spacer);
+		return spacer;
+	}
+
+	function intersects_window(el: Element) {
+		const r = el.getBoundingClientRect();
+		return r.bottom > 0 && r.top < window.innerHeight && r.right > 0 && r.left < window.innerWidth;
+	}
+
+	function max_scroll_left(el: Element) {
+		return Math.max(0, el.scrollWidth - el.clientWidth);
+	}
+
+	// Focus moves first, with preventScroll: a later focus() would scroll
+	// the canvas back into view by itself and hide a missing reveal
+	function focus_canvas(container: HTMLElement) {
+		const canvas = container.querySelector('.svedit-canvas') as HTMLElement;
+		canvas.focus({ preventScroll: true });
+	}
+
+	it('reveals the trailing gap of an off-screen row when undo restores a selection of its last node', async () => {
+		const session = make_story_session(20);
+		const { container } = await render(SveditTest, { props: { session } });
+		await settle();
+		const arr = find_buttons_array(container);
+		expect(arr.scrollWidth).toBeGreaterThan(arr.clientWidth + 100);
+		focus_canvas(container);
+		session.selection = { type: 'node', path: buttons_path, anchor_offset: 19, focus_offset: 20 };
+		await settle();
+		delete_selection(session);
+		await settle();
+
+		const spacer = add_spacer('after');
+		try {
+			window.scrollTo(0, document.documentElement.scrollHeight);
+			await settle();
+			expect(intersects_window(arr)).toBe(false);
+
+			session.undo();
+			await settle();
+
+			expect(intersects_window(arr)).toBe(true);
+			expect(arr.scrollLeft).toBeGreaterThanOrEqual(max_scroll_left(arr) - 1);
+			expect(find_last_gap(arr).classList.contains('positioned')).toBe(true);
+		} finally {
+			spacer.remove();
+		}
+	});
+
+	it('reveals the leading gap of an off-screen row when undo restores a caret at gap 0', async () => {
+		const session = make_story_session(20);
+		const { container } = await render(SveditTest, { props: { session } });
+		await settle();
+		const arr = find_buttons_array(container);
+		focus_canvas(container);
+		session.selection = { type: 'node', path: buttons_path, anchor_offset: 0, focus_offset: 0 };
+		await settle();
+		insert_button(session);
+		await settle();
+
+		const spacer = add_spacer('after');
+		try {
+			arr.scrollLeft = arr.scrollWidth;
+			window.scrollTo(0, document.documentElement.scrollHeight);
+			await settle();
+			expect(arr.scrollLeft).toBeGreaterThan(0);
+			expect(intersects_window(arr)).toBe(false);
+
+			session.undo();
+			await settle();
+
+			expect(session.selection).toMatchObject({ type: 'node', anchor_offset: 0, focus_offset: 0 });
+			expect(intersects_window(arr)).toBe(true);
+			expect(arr.scrollLeft).toBe(0);
+			expect(find_first_gap(arr).classList.contains('positioned')).toBe(true);
+		} finally {
+			spacer.remove();
+		}
+	});
+
+	it('scrolls a row clipped by its own overflow to its end even when the last node peeks into the window', async () => {
+		const session = make_story_session(20);
+		const { container } = await render(SveditTest, { props: { session } });
+		await settle();
+		const arr = find_buttons_array(container);
+		arr.scrollLeft = max_scroll_left(arr) - 40;
+		await settle();
+		const last_button = container.querySelector(
+			'[data-path="page_1__body__0__buttons__19"][data-type="node"]'
+		) as HTMLElement;
+		// The last button is cut off by the row but lies inside the window
+		expect(intersects_window(last_button)).toBe(true);
+		expect(find_last_gap(arr).classList.contains('positioned')).toBe(false);
+
+		focus_canvas(container);
+		session.selection = { type: 'node', path: buttons_path, anchor_offset: 20, focus_offset: 20 };
+		await settle();
+
+		expect(arr.scrollLeft).toBeGreaterThanOrEqual(max_scroll_left(arr) - 1);
+		expect(find_last_gap(arr).classList.contains('positioned')).toBe(true);
+	});
+
+	it('reveals an empty off-screen array', async () => {
+		const session = make_story_session(0);
+		const { container } = await render(SveditTest, { props: { session } });
+		await settle();
+		const arr = container.querySelector(
+			'[data-type="node_array"][data-path$="buttons"]'
+		) as HTMLElement;
+		expect(arr).not.toBeNull();
+		focus_canvas(container);
+
+		const spacer = add_spacer('after');
+		try {
+			window.scrollTo(0, document.documentElement.scrollHeight);
+			await settle();
+			expect(intersects_window(arr)).toBe(false);
+
+			session.selection = { type: 'node', path: buttons_path, anchor_offset: 0, focus_offset: 0 };
+			await settle();
+
+			expect(intersects_window(arr)).toBe(true);
+		} finally {
+			spacer.remove();
+		}
+	});
+
+	it('brings the caret gap below the last node into the window, not only the node', async () => {
+		const session = make_story_session(3);
+		const { container } = await render(SveditTest, { props: { session } });
+		await settle();
+		const body = container.querySelector(
+			'[data-type="node_array"][data-path="page_1__body"]'
+		) as HTMLElement;
+		expect(body).not.toBeNull();
+		focus_canvas(container);
+
+		// Content after the editor too, so the page can scroll past its end
+		const spacer = add_spacer('before');
+		const spacer_after = add_spacer('after');
+		try {
+			window.scrollTo(0, 0);
+			await settle();
+			expect(intersects_window(body)).toBe(false);
+
+			session.selection = {
+				type: 'node',
+				path: ['page_1', 'body'],
+				anchor_offset: 1,
+				focus_offset: 1
+			};
+			await settle();
+
+			const gap = find_last_gap(body);
+			expect(gap.classList.contains('positioned')).toBe(true);
+			const r = gap.querySelector('.svedit-selectable')!.getBoundingClientRect();
+			expect(r.height).toBeGreaterThan(0);
+			expect(
+				r.top >= 0 && r.bottom <= window.innerHeight,
+				`gap rect=${JSON.stringify({ t: r.top, b: r.bottom, vh: window.innerHeight })}`
+			).toBe(true);
+		} finally {
+			spacer.remove();
+			spacer_after.remove();
+		}
 	});
 });

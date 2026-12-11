@@ -259,6 +259,25 @@ function select_dom(anchor: Node, anchor_offset: number, focus: Node, focus_offs
 const scroll_into_view = (el: Element | null | undefined) =>
 	el?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 
+/**
+ * Scrolls an edge node (or an empty array) into view together with the edge
+ * gap beside it. Edge gaps extend `--node-caret-edge-gap` beyond the node,
+ * so the node is revealed with that much scroll margin on every side.
+ */
+function reveal_with_edge_gap(el: Element): void {
+	const style = (el as HTMLElement).style;
+	if (!style) return scroll_into_view(el);
+	const had_style = el.hasAttribute('style');
+	const previous = style.getPropertyValue('scroll-margin');
+	const priority = style.getPropertyPriority('scroll-margin');
+	style.setProperty('scroll-margin', 'var(--node-caret-edge-gap, 24px)');
+	scroll_into_view(el);
+	// Restored right away: the scroll target is computed synchronously
+	if (previous) style.setProperty('scroll-margin', previous, priority);
+	else style.removeProperty('scroll-margin');
+	if (!had_style && !el.getAttribute('style')) el.removeAttribute('style');
+}
+
 /** Whether part of an element's border box overlaps the window viewport. */
 function intersects_viewport(el: Element | null | undefined): boolean {
 	if (!el) return false;
@@ -327,9 +346,10 @@ function write_node_selection(
 	select_dom(anchor, 1, focus, 1);
 	if (!scroll) return;
 
-	// Only scroll when the cursor is off-screen: this runs on every
-	// node selection rerender. Gaps have no box, so visibility is judged
-	// from the nodes flanking the cursor (at the focus end of a range).
+	// Scroll is only requested when the logical selection moved. Gaps have
+	// no box until they are positioned, so the reveal targets the nodes
+	// flanking the cursor (at the focus end of a range), or the array
+	// itself when it is empty.
 	const length = session.get(selection.path)?.nodes?.length;
 	if (length === undefined) return;
 	const node_el = (index: number) =>
@@ -344,21 +364,32 @@ function write_node_selection(
 	const node_after = node_el(cursor);
 	setTimeout(() => {
 		// Read layout once Svelte and the browser have settled
-		if (intersects_viewport(node_before) || intersects_viewport(node_after)) return;
-		if (cursor === 0) {
-			array_el.scrollLeft = 0;
-			array_el.scrollTop = 0;
-		} else if (cursor >= length) {
-			const max_left = Math.max(0, array_el.scrollWidth - array_el.clientWidth);
-			const max_top = Math.max(0, array_el.scrollHeight - array_el.clientHeight);
-			array_el.scrollLeft = max_left;
-			array_el.scrollTop = max_top;
-			// An array that doesn't scroll itself needs the document to scroll
-			if (max_left === 0 && max_top === 0) scroll_into_view(node_before);
-		} else {
-			// A selected range's last node is node_before; for a caret, the next node's leading edge is the cursor
-			scroll_into_view(is_selection_collapsed(selection) ? node_after : node_before);
+		if (cursor === 0 || cursor >= length) {
+			// An edge gap: align the array's own scroll first, since a node
+			// clipped by the array still counts as visible in the window
+			const at_start = cursor === 0;
+			const align_array = () => {
+				array_el.scrollLeft = at_start
+					? 0
+					: Math.max(0, array_el.scrollWidth - array_el.clientWidth);
+				array_el.scrollTop = at_start
+					? 0
+					: Math.max(0, array_el.scrollHeight - array_el.clientHeight);
+			};
+			align_array();
+			// Then scroll the ancestors, the document included, so the edge
+			// node and the gap beside it are in view. A no-op when they are.
+			const flank = at_start ? node_after : node_before;
+			const target = flank?.isConnected ? flank : array_el;
+			if (!target.isConnected) return;
+			reveal_with_edge_gap(target);
+			// Revealing the node can pull the array back from its end
+			align_array();
+			return;
 		}
+		if (intersects_viewport(node_before) || intersects_viewport(node_after)) return;
+		// A selected range's last node is node_before; for a caret, the next node's leading edge is the cursor
+		scroll_into_view(is_selection_collapsed(selection) ? node_after : node_before);
 	}, 0);
 }
 
