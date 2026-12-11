@@ -177,28 +177,59 @@ describe('ops from outside the session are checked before they apply', () => {
 		).not.toThrow();
 	});
 
-	it('rejects a splice that collapses an annotation without deleting its node', () => {
-		const session = create_test_session();
-		const schema = session.schema as DocumentSchema;
-		schema.link = { kind: 'annotation', properties: { href: { type: 'string' } } };
-		(schema.story.properties.title as { annotation_types?: string[] }).annotation_types = ['link'];
-		const tr = session.tr;
-		tr.create({ id: 'link_1', type: 'link', href: 'https://example.com' });
-		tr.set(['story_1', 'title'], {
-			content: 'First story',
-			marks: [],
-			annotations: [{ start_offset: 0, end_offset: 5, node_id: 'link_1' }]
+	describe('attachment payload nodes', () => {
+		function annotated_session() {
+			const session = create_test_session();
+			const schema = session.schema as DocumentSchema;
+			schema.link = { kind: 'annotation', properties: { href: { type: 'string' } } };
+			(schema.story.properties.title as { annotation_types?: string[] }).annotation_types = [
+				'link'
+			];
+			const tr = session.tr;
+			tr.create({ id: 'link_1', type: 'link', href: 'https://example.com' });
+			tr.set(['story_1', 'title'], {
+				content: 'First story',
+				marks: [],
+				annotations: [{ start_offset: 0, end_offset: 5, node_id: 'link_1' }]
+			});
+			session.apply(tr);
+			return { session, schema };
+		}
+
+		it('accepts the ops of a transaction that clears an annotated text through set', () => {
+			const { session, schema } = annotated_session();
+			const base = session.doc;
+			// A set does not cascade attachment payloads, so link_1 stays behind
+			// unreferenced on the sender, and a peer must accept the same ops
+			const tr = session.tr;
+			tr.set(['story_1', 'title'], text('Plain'));
+			const ops = [...tr.ops];
+			session.apply(tr);
+			expect(session.doc.nodes.link_1).toBeDefined();
+			const { doc: next } = apply_ops_from_outside(schema, base, ops);
+			expect(next.nodes.story_1.title).toEqual(text('Plain'));
+			expect(next.nodes.link_1).toEqual(session.doc.nodes.link_1);
 		});
-		session.apply(tr);
-		expect(() =>
-			apply_ops_from_outside(schema, session.doc, [['splice', ['story_1', 'title'], 0, 5, '']])
-		).toThrow('leave node link_1 unreferenced');
-		expect(() =>
-			apply_ops_from_outside(schema, session.doc, [
+
+		it('accepts a splice that collapses an annotation, with or without deleting its node', () => {
+			const { session, schema } = annotated_session();
+			const { doc: kept } = apply_ops_from_outside(schema, session.doc, [
+				['splice', ['story_1', 'title'], 0, 5, '']
+			]);
+			expect(kept.nodes.link_1).toBeDefined();
+			const { doc: dropped } = apply_ops_from_outside(schema, session.doc, [
 				['splice', ['story_1', 'title'], 0, 5, ''],
 				['delete', 'link_1']
-			])
-		).not.toThrow();
+			]);
+			expect(dropped.nodes.link_1).toBeUndefined();
+		});
+
+		it('rejects deleting a payload node that is still referenced', () => {
+			const { session, schema } = annotated_session();
+			expect(() => apply_ops_from_outside(schema, session.doc, [['delete', 'link_1']])).toThrow(
+				'references missing node link_1'
+			);
+		});
 	});
 
 	describe('reference cycles', () => {

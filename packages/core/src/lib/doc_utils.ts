@@ -1054,11 +1054,14 @@ export function validate_affected_nodes(
 /**
  * Validates the result of ops from outside the session (see
  * `apply_ops_from_outside`) on top of `validate_affected_nodes`: no
- * reference cycle runs through a created or modified node, and no node lost
- * its last reference through the ops without being deleted (a node array
- * set that drops a block, or a splice that collapses an annotation, without
- * the delete a transaction would add). Nodes the ops create without
- * referencing them are not reported; `to_json` drops them.
+ * reference cycle runs through a created or modified node, and no node held
+ * through a `node` property or a node array entry lost its last reference
+ * through the ops without being deleted (a node array set that drops a
+ * block without the delete a transaction would add). Payload nodes of marks
+ * and annotations are exempt: a transaction's `set` of a text or a node
+ * array drops them without deleting them, so peers must accept that.
+ * Nodes the ops create without referencing them are not reported either;
+ * `to_json` drops unreferenced nodes.
  *
  * The cycle walk covers the subgraph reachable from the touched nodes and
  * the orphan check scans the document once when the ops dropped a
@@ -1085,12 +1088,13 @@ export function validate_ops_result(
 		);
 	}
 
-	// Nodes the touched nodes referenced before the ops and that still exist
+	// Nodes the touched nodes held structurally before the ops and that
+	// still exist. Any remaining reference, attachments included, keeps one.
 	const candidates = new Set<NodeId>();
 	for (const id of [...affected.modified_node_ids, ...affected.deleted_node_ids]) {
 		const node = previous.nodes[id];
 		if (!node) continue;
-		for_each_reference(schema, node, (ref_id) => {
+		for_each_structural_reference(schema, node, (ref_id) => {
 			if (ref_id !== doc.document_id && doc.nodes[ref_id]) candidates.add(ref_id);
 		});
 	}
@@ -1104,6 +1108,26 @@ export function validate_ops_result(
 	throw new Error(
 		`Operations leave node${candidates.size > 1 ? 's' : ''} ${[...candidates].join(', ')} unreferenced. Delete a node in the same ops when its last reference goes away.`
 	);
+}
+
+/**
+ * Like `for_each_reference`, but only `node` properties and node array
+ * entries: the references a transaction cascades deletes along when a set
+ * drops them.
+ */
+function for_each_structural_reference(
+	schema: DocumentSchema,
+	node: DocumentNode,
+	visit: (node_id: NodeId) => void
+): void {
+	const properties = schema[node.type]?.properties;
+	for (const name in properties) {
+		const type = properties[name].type;
+		const value = node[name];
+		if (value == null) continue;
+		if (type === 'node' && typeof value === 'string') visit(value);
+		else if (type === 'node_array') for (const id of value.nodes ?? []) visit(id);
+	}
 }
 
 /**
