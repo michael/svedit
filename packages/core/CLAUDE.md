@@ -58,6 +58,17 @@ to adjust.
 12. **History entries are immutable.** The history array is replaced, never pushed into; a batched apply
     produces a merged entry with fresh arrays, and a transaction's own `ops` and `inverse_ops` are never
     extended after it was applied.
+13. **Change events come after the transition.** `on_change` listeners and `on_history_spill` run once the
+    change is fully applied (after the outermost `store.batch`), in commit order. Delivering them adds no
+    notification, bumps no `version` and tracks no key.
+
+## Ops from outside the session
+
+`Session.ingest` takes ops that did not come from a transaction. It checks every op and validates the touched
+subgraph on a draft before the swap (including reference cycles, which transactions do not check), keeps the ops
+out of the history and moves the selection with `rebase.ts`. History entries that touched an ingested node are
+dropped with every older one, and undo or redo first checks that an entry's ops still apply. Keep these checks on
+the draft: a failed ingest, undo or redo must leave the session exactly as it was (property 6).
 
 ## Change keys
 

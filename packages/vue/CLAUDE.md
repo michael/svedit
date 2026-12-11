@@ -111,7 +111,11 @@ Svedit is a rich content editor template built with Vue 3 that uses a graph-base
 
 - `Svedit.vue` - Main editor component with event handling and selection management
 - `NodeArrayProperty.vue` - Renders containers that hold sequences of nodes
-- `Node.vue` - Wrapper component for document nodes that handles node gap placement and viewport culling
+- `Node.vue` - Wrapper component for document nodes that handles node gap placement and viewport culling,
+  and sets the node selection state attributes (`data-selected`, `data-holds-selection`, `data-caret-before`, `data-caret-after`).
+  A node carries its anchor name only while near the viewport, around the selection or as one of the first two
+  nodes of its array; properties and nested node arrays follow their node through the `node_anchor` provide. Keep this
+  contract identical to the Svelte binding's.
 - `TextProperty.vue` - Handles text rendering and editing with inline annotations
 - Node components (`Story`, `List`, etc.) - Render specific content types
 

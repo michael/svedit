@@ -26,7 +26,9 @@ the Session subclass with this framework's reactivity, node visibility and eleme
 **Testing:**
 
 - `pnpm test:unit` - Run browser tests with Vitest in watch mode (headless)
-- `pnpm test` - Run the browser tests once in headless Chromium (`pnpm test:headed` shows the browser window)
+- `pnpm test` - Run the tests once: the browser tests in headless Chromium (vitest project `browser`,
+  `src/**/*.svelte.test.ts`) and a server-render test in Node (project `ssr`, `src/test/ssr.test.ts`).
+  `pnpm test:headed` shows the browser window.
 - `pnpm check` - Type-check with svelte-check
 
 **Testing Guidelines:**
@@ -123,4 +125,6 @@ the components and the Svelte side of the reactivity.
 ### Tests
 
 `src/test` holds the tests that need Svelte components or reactivity. Framework-free tests (Session,
-Transaction, paste, export) live in `packages/core/src/test`.
+Transaction, paste, export) live in `packages/core/src/test`. Browser test files end in `.svelte.test.ts`;
+`ssr.test.ts` runs in the `ssr` project without a DOM. The exercise sweep (`exercise.svelte.test.ts`) and the
+gap oracle capture (`oracle_capture.svelte.test.ts`) are skipped unless `VITE_EXERCISE` or `VITE_ORACLE` is set.
