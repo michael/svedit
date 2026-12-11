@@ -1,3 +1,9 @@
+/**
+ * A primary press on a region marked data-select="node" selects the region's
+ * node as a whole, before the canvas takes focus. Everything else inside the
+ * region keeps its native behaviour: other buttons and modified clicks, text,
+ * custom properties, node gaps, nested nodes and form fields.
+ */
 import { describe, it, expect } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import SveditTestWithInnerInput from './testing_components/SveditTestWithInnerInput.svelte';
@@ -16,13 +22,6 @@ async function mount_editor(editable: boolean) {
 	const input = container.querySelector('[data-testid="inner-input"]') as HTMLInputElement;
 	return { session, canvas, input };
 }
-
-/**
- * A primary press on a region marked data-select="node" selects the region's
- * node as a whole, before the canvas takes focus. Everything else inside the
- * region keeps its native behaviour: other buttons and modified clicks, text,
- * custom properties, node gaps, nested nodes and form fields.
- */
 
 const BODY = ['page_1', 'body'];
 const STORY = '[data-path="page_1__body__0"][data-type="node"]';
