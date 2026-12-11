@@ -18,7 +18,7 @@
  *
  *   node scripts/check_css_value_comments.mjs     (also part of `pnpm lint`)
  */
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -152,4 +152,9 @@ function main() {
 	console.log('No comments inside CSS declaration values.');
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) main();
+// Node resolves symlinks in import.meta.url but not in argv[1], so compare
+// real paths, or a run through a symlinked path would skip the lint silently
+const is_main =
+	process.argv[1] !== undefined &&
+	realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
+if (is_main) main();
