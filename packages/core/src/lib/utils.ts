@@ -16,6 +16,14 @@ const SEGMENTER = new Intl.Segmenter('en', { granularity: 'grapheme' });
 // one grapheme). Strings without such characters skip Intl.Segmenter.
 const COMPLEX_TEXT = /\r|[\u0300-\uffff]/;
 
+/**
+ * Whether grapheme offsets in a string can differ from UTF-16 offsets, and
+ * so whether grapheme clusters can merge when text is inserted or removed.
+ */
+export function is_complex_text(str: string): boolean {
+	return COMPLEX_TEXT.test(str);
+}
+
 function graphemes(str: string): string[] {
 	return Array.from(SEGMENTER.segment(str), (segment) => segment.segment);
 }

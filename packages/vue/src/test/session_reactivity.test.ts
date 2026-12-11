@@ -169,6 +169,37 @@ describe('session reactivity', () => {
 		expect(seen).toBe('onex');
 		stop();
 	});
+
+	it('reruns a text reader on undo and redo of typing', async () => {
+		// Typing records splice ops; undo and redo must still name the
+		// edited node when they notify
+		const session = create_test_session();
+		const path = ['story_1', 'title'];
+		let runs = 0;
+		let seen: string | undefined;
+		const stop = watchEffect(() => {
+			seen = session.get(path).content;
+			runs += 1;
+		});
+		session.selection = { type: 'text', path, anchor_offset: 0, focus_offset: 0 };
+		session.apply(session.tr.insert_text('x'), { batch: true });
+		session.apply(session.tr.insert_text('y'), { batch: true });
+		await nextTick();
+		expect(session.history.at(-1)!.ops).toEqual([['splice', ['story_1', 'title'], 0, 0, 'xy']]);
+		expect(seen).toBe('xyFirst story');
+		const typed_runs = runs;
+
+		session.undo();
+		await nextTick();
+		expect(seen).toBe('First story');
+		expect(runs).toBe(typed_runs + 1);
+
+		session.redo();
+		await nextTick();
+		expect(seen).toBe('xyFirst story');
+		expect(runs).toBe(typed_runs + 2);
+		stop();
+	});
 });
 
 describe('proxies handed to the session', () => {

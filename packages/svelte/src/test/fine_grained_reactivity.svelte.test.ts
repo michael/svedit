@@ -192,6 +192,34 @@ describe('Session node array slots', () => {
 		destroy();
 	});
 
+	it('re-evaluates the edited text on undo and redo of typing', () => {
+		// Typing records splice ops, so undo and redo must still name the
+		// edited node when they notify
+		const session = make_paragraph_session(5);
+		let contents: string[] = [];
+		const { runs, destroy, reset } = count_runs([0, 1, 2, 3, 4], (i) => {
+			const content = session.get(['page_1', 'body', i, 'content']).content;
+			contents[i] = content;
+			return content;
+		});
+		type_text(session, 2, 'x');
+		flushSync();
+		const typed = contents[2];
+		reset();
+
+		session.undo();
+		flushSync();
+		expect(runs).toEqual([0, 0, 1, 0, 0]);
+		expect(contents[2]).toBe(typed.slice(1));
+
+		session.redo();
+		flushSync();
+		expect(runs).toEqual([0, 0, 2, 0, 0]);
+		expect(contents[2]).toBe(typed);
+		contents = [];
+		destroy();
+	});
+
 	it('follows undo and redo of structural changes', () => {
 		const session = make_paragraph_session(4);
 		let ids: string[] = [];

@@ -421,10 +421,19 @@ describe('batched history entries', () => {
 		const first = session.tr;
 		first.insert_text('a');
 		session.apply(first, { batch: true });
-		const first_op_count = first.ops.length;
+		const first_ops = structuredClone(first.ops);
+		const first_op = first.ops[0];
+		const entry_before = session.history[session.history_index];
+		const entry_ops_before = entry_before.ops;
 		type_char(session, 'b');
-		expect(first.ops.length).toBe(first_op_count);
-		expect(session.history[session.history_index].ops.length).toBe(first_op_count * 2);
+		// Contiguous typing merges into one splice op, in a fresh entry
+		expect(first.ops).toEqual(first_ops);
+		expect(first.ops[0]).toBe(first_op);
+		expect(entry_before.ops).toBe(entry_ops_before);
+		expect(entry_before.ops).toEqual(first_ops);
+		expect(session.history[session.history_index].ops).toEqual([
+			['splice', ['story_1', 'title'], 0, 0, 'ab']
+		]);
 		session.undo();
 		expect(session.get(['story_1', 'title']).content).toBe('First story');
 	});

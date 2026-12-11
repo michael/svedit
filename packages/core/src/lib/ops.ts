@@ -3,7 +3,7 @@ import { snapshot } from './utils.js';
 import type { Document, DocumentOperation } from './types.js';
 
 /** The op types `apply_op` knows. A new op type must be added here as well. */
-const OP_TYPES = new Set(['set', 'create', 'delete']);
+const OP_TYPES = new Set(['set', 'create', 'delete', 'splice']);
 
 /**
  * Applies ops to a document and returns the new document; the input is left

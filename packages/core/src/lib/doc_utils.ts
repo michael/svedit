@@ -8,6 +8,11 @@ import {
 	is_path_string_segment_valid,
 	get_selection_range,
 	get_char_length,
+	char_slice,
+	char_to_utf16_offset,
+	utf16_to_char_offset,
+	adjust_ranges_for_deletion,
+	adjust_ranges_for_insertion,
 	serialize_path,
 	are_ranges_exclusive,
 	for_each_reference
@@ -29,7 +34,8 @@ import type {
 	ValidateDocumentSchema,
 	Inspection,
 	DocumentOperation,
-	SessionConfig
+	SessionConfig,
+	Text
 } from './types.js';
 
 /** Resolves a node id to a node (or undefined when it does not exist). */
@@ -781,11 +787,159 @@ export function apply_op(
 	if (type === 'set') draft.nodes[arg[0]] = { ...draft.nodes[arg[0]], [arg[1]]: copy(value) };
 	else if (type === 'create') draft.nodes[arg.id] = copy(arg);
 	else if (type === 'delete') delete draft.nodes[arg];
+	else if (type === 'splice') apply_splice(draft, op, copy);
+}
+
+// Ops can come from outside a transaction (replay, apply_ops), where nothing
+// checked them, so a malformed splice fails here with a clear error rather
+// than writing wrong content.
+function apply_splice(draft: Document, op: DocumentOperation, copy: <T>(value: T) => T): void {
+	const [, path, start, delete_count, text, prior_ranges] = op;
+	const node = Array.isArray(path) ? draft.nodes[path[0]] : undefined;
+	const current = node?.[path[1]];
+	if (typeof current?.content !== 'string') {
+		throw new Error(`Cannot splice ${JSON.stringify(path)}: not an annotated text value`);
+	}
+	if (
+		!Number.isInteger(start) ||
+		!Number.isInteger(delete_count) ||
+		start < 0 ||
+		delete_count < 0 ||
+		typeof text !== 'string' ||
+		start + delete_count > get_char_length(current.content)
+	) {
+		throw new Error(`Invalid splice of ${JSON.stringify(path)}: out of bounds or malformed`);
+	}
+	const prior = prior_ranges && {
+		marks: copy(prior_ranges.marks),
+		annotations: copy(prior_ranges.annotations)
+	};
+	draft.nodes[node!.id] = {
+		...node!,
+		[path[1]]: splice_text(current, start, delete_count, text, prior).value
+	};
 }
 
 /** The ids of the nodes an operation touches. */
 export function op_node_id(op: DocumentOperation): NodeId {
-	return op[0] === 'set' ? op[1][0] : op[0] === 'create' ? op[1].id : op[1];
+	if (op[0] === 'set' || op[0] === 'splice') return op[1][0];
+	return op[0] === 'create' ? op[1].id : op[1];
+}
+
+/**
+ * Adjusts ranges for replacing `delete_count` items at `start` with
+ * `insert_length` new ones: the deletion first, then the insertion.
+ */
+export function adjust_ranges_for_splice(
+	ranges: Attachment[],
+	start: number,
+	delete_count: number,
+	insert_length: number
+): { ranges: Attachment[]; removed_node_ids: NodeId[] } {
+	const deleted =
+		delete_count > 0
+			? adjust_ranges_for_deletion(ranges, start, start + delete_count)
+			: { ranges, removed_node_ids: [] };
+	return {
+		ranges: adjust_ranges_for_insertion(deleted.ranges, start, insert_length),
+		removed_node_ids: deleted.removed_node_ids
+	};
+}
+
+/**
+ * The text value after replacing `delete_count` grapheme clusters at
+ * `start` with `text`, and the attachment node ids whose ranges collapsed.
+ * The one rule for how a splice moves marks and annotations, used for
+ * forward and inverse splice ops alike. With `prior_ranges` (a lossy
+ * inverse), the ranges are taken as given. The input is never mutated.
+ *
+ * Offsets count grapheme clusters, so the result is only exact when no
+ * cluster merges across the splice edges; Transaction.splice checks that
+ * before it records a splice op.
+ */
+export function splice_text(
+	value: Text,
+	start: number,
+	delete_count: number,
+	text: string,
+	prior_ranges?: { marks: Text['marks']; annotations: Text['annotations'] }
+): { value: Text; removed_node_ids: NodeId[] } {
+	const content =
+		char_slice(value.content, 0, start) + text + char_slice(value.content, start + delete_count);
+	if (prior_ranges) {
+		return {
+			value: { ...value, content, ...prior_ranges },
+			removed_node_ids: []
+		};
+	}
+	const insert_length = get_char_length(text);
+	const marks = adjust_ranges_for_splice(value.marks, start, delete_count, insert_length);
+	const annotations = adjust_ranges_for_splice(
+		value.annotations,
+		start,
+		delete_count,
+		insert_length
+	);
+	return {
+		value: { ...value, content, marks: marks.ranges, annotations: annotations.ranges },
+		removed_node_ids: [...marks.removed_node_ids, ...annotations.removed_node_ids]
+	};
+}
+
+// A grapheme offset for a UTF-16 offset that may fall inside a cluster;
+// such an offset moves to the end of that cluster.
+function utf16_to_char_offset_up(str: string, utf16_offset: number): number {
+	const offset = utf16_to_char_offset(str, utf16_offset);
+	return char_to_utf16_offset(str, offset) < utf16_offset ? offset + 1 : offset;
+}
+
+/**
+ * A splice measured in UTF-16 code units, for edits where grapheme
+ * clusters merge across the splice edges (a combining mark, a Thai or
+ * Indic vowel sign, LF after CR, a regional indicator next to a flag).
+ * Ranges are adjusted in code units and mapped back to grapheme offsets of
+ * the new content: a merged cluster belongs to the range that holds its
+ * first code unit. Returns the new value, the attachment node ids whose
+ * ranges collapsed and the grapheme offset right after the inserted text.
+ */
+export function splice_text_by_code_units(
+	value: Text,
+	start: number,
+	delete_count: number,
+	text: string
+): { value: Text; removed_node_ids: NodeId[]; end_offset: number } {
+	const previous = value.content;
+	const unit_start = char_to_utf16_offset(previous, start);
+	const unit_end = char_to_utf16_offset(previous, start + delete_count);
+	const content = previous.slice(0, unit_start) + text + previous.slice(unit_end);
+	const removed_node_ids: NodeId[] = [];
+	const adjust = <T extends Attachment>(ranges: T[]): T[] => {
+		const in_units = ranges.map((range) => ({
+			...range,
+			start_offset: char_to_utf16_offset(previous, range.start_offset),
+			end_offset: char_to_utf16_offset(previous, range.end_offset)
+		}));
+		const deleted = adjust_ranges_for_deletion(in_units, unit_start, unit_end);
+		removed_node_ids.push(...deleted.removed_node_ids);
+		const next: T[] = [];
+		for (const range of adjust_ranges_for_insertion(deleted.ranges, unit_start, text.length)) {
+			const start_offset = utf16_to_char_offset_up(content, range.start_offset);
+			const end_offset = utf16_to_char_offset_up(content, range.end_offset);
+			if (start_offset >= end_offset) removed_node_ids.push(range.node_id);
+			else next.push({ start_offset, end_offset, node_id: range.node_id } as T);
+		}
+		return next;
+	};
+	return {
+		value: {
+			...value,
+			content,
+			marks: adjust(value.marks),
+			annotations: adjust(value.annotations)
+		},
+		removed_node_ids,
+		end_offset: utf16_to_char_offset_up(content, unit_start + text.length)
+	};
 }
 
 /** Counts how many times a node is referenced in the document. */

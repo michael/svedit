@@ -1,6 +1,5 @@
 import {
 	get_char_length,
-	char_slice,
 	traverse,
 	traverse_ids,
 	get_selection_range,
@@ -9,7 +8,9 @@ import {
 	adjust_ranges_for_insertion,
 	are_ranges_exclusive,
 	for_each_reference,
-	snapshot
+	snapshot,
+	is_complex_text,
+	char_to_utf16_offset
 } from './utils.js';
 import { join_text_node, fits_cardinality } from './transforms.js';
 import {
@@ -25,7 +26,9 @@ import {
 	can_switch_mark_type,
 	get_selected_attachments,
 	get_selected_range_types,
-	validate_selection
+	validate_selection,
+	adjust_ranges_for_splice,
+	splice_text_by_code_units
 } from './doc_utils.js';
 import type { SelectedAttachment } from './doc_utils.js';
 import type {
@@ -42,13 +45,52 @@ import type {
 	DocumentOperation,
 	DynamicRecord,
 	Inspection,
-	SessionConfig
+	SessionConfig,
+	Text
 } from './types.js';
 
 type AttachmentKey = 'marks' | 'annotations';
 
+function ranges_equal(a: Attachment[], b: Attachment[]): boolean {
+	return (
+		a.length === b.length &&
+		a.every(
+			(range, index) =>
+				range.start_offset === b[index].start_offset &&
+				range.end_offset === b[index].end_offset &&
+				range.node_id === b[index].node_id
+		)
+	);
+}
+
 /**
- * Groups document operations (create, delete, set) into one atomic,
+ * Whether a splice of the content keeps every grapheme cluster outside the
+ * edit as it was: the cluster counts add up and the new content breaks
+ * clusters at both edges of the inserted text. Only then are the grapheme
+ * offsets of a splice op exact in both directions.
+ */
+function is_splice_stable(
+	previous: string,
+	start: number,
+	delete_count: number,
+	text: string,
+	unit_start: number,
+	unit_end: number,
+	next: string
+): boolean {
+	const insert_length = get_char_length(text);
+	if (get_char_length(previous.slice(unit_start, unit_end)) !== delete_count) return false;
+	if (get_char_length(next) !== get_char_length(previous) - delete_count + insert_length) {
+		return false;
+	}
+	return (
+		char_to_utf16_offset(next, start) === unit_start &&
+		char_to_utf16_offset(next, start + insert_length) === unit_start + text.length
+	);
+}
+
+/**
+ * Groups document operations (create, delete, set, splice) into one atomic,
  * undoable unit. Every operation records its inverse for undo.
  *
  * The transaction works on a draft of the document: the nodes map is copied
@@ -255,6 +297,136 @@ export default class Transaction {
 		if (property === 'type') this.changed_node_types = true;
 		this._cascade_delete_unreferenced_nodes(removed_node_ids);
 		return this;
+	}
+
+	/**
+	 * Replaces `delete_count` grapheme clusters at `start` of the text
+	 * property at `path` with `text` (insert, delete or replace). Marks and
+	 * annotations move as when typing; attachment nodes whose range
+	 * collapsed are deleted when nothing else references them. Records a
+	 * small `splice` op with an exact inverse. When grapheme clusters merge
+	 * across the edit (a combining accent or a Thai vowel typed after a
+	 * letter), grapheme offsets cannot describe it exactly, and the edit is
+	 * recorded as a whole-value `set` instead.
+	 *
+	 * The transaction's selection is left as it is, as with `set`.
+	 *
+	 * @example
+	 * ```js
+	 * tr.splice(['story_1', 'title'], 0, 5, 'Last'); // 'First story' -> 'Last story'
+	 * ```
+	 *
+	 * @throws {Error} If the path is not a text property, `text` is not a
+	 * string or the range is out of bounds
+	 */
+	splice(path: DocumentPath, start: number, delete_count: number, text: string): this {
+		this.#splice(path, start, delete_count, text);
+		return this;
+	}
+
+	/** Splices and returns the grapheme offset right after the inserted text. */
+	#splice(path: DocumentPath, start: number, delete_count: number, text: string): number {
+		if (this.inspect(path)?.type !== 'text') {
+			throw new Error(`Transaction.splice requires a text property, got ${JSON.stringify(path)}`);
+		}
+		if (typeof text !== 'string') {
+			throw new Error(`Transaction.splice requires a string to insert, got ${typeof text}`);
+		}
+		const node = this.get(path.slice(0, -1));
+		const property = String(path.at(-1));
+		const previous: Text = node[property];
+		const content = previous.content;
+		if (
+			!Number.isInteger(start) ||
+			!Number.isInteger(delete_count) ||
+			start < 0 ||
+			delete_count < 0 ||
+			start + delete_count > get_char_length(content)
+		) {
+			throw new Error(
+				`Transaction.splice range ${start}+${delete_count} is out of bounds for ${JSON.stringify(
+					path
+				)}`
+			);
+		}
+		if (delete_count === 0 && text === '') return start;
+
+		const target = [node.id, property];
+		const unit_start = char_to_utf16_offset(content, start);
+		const unit_end = char_to_utf16_offset(content, start + delete_count);
+		const next_content = content.slice(0, unit_start) + text + content.slice(unit_end);
+		const stable =
+			!(is_complex_text(content) || is_complex_text(text)) ||
+			is_splice_stable(content, start, delete_count, text, unit_start, unit_end, next_content);
+
+		if (!stable) {
+			// Exact like any set, with ranges and the caret derived from the
+			// merged clusters. set only collects removed nodes of node
+			// properties, so collapsed attachments are cascaded here.
+			const spliced = splice_text_by_code_units(previous, start, delete_count, text);
+			this.set(target, spliced.value);
+			this._cascade_delete_unreferenced_nodes(spliced.removed_node_ids);
+			return spliced.end_offset;
+		}
+
+		const insert_length = get_char_length(text);
+		const marks = adjust_ranges_for_splice(previous.marks, start, delete_count, insert_length);
+		const annotations = adjust_ranges_for_splice(
+			previous.annotations,
+			start,
+			delete_count,
+			insert_length
+		);
+		const next: Text = {
+			...previous,
+			content: next_content,
+			marks: marks.ranges,
+			annotations: annotations.ranges
+		};
+		const op: DocumentOperation = ['splice', target, start, delete_count, text];
+		let inverse_op: DocumentOperation = ['splice', target, start, insert_length, ''];
+		if (delete_count > 0) {
+			const deleted_text = content.slice(unit_start, unit_end);
+			// The inverse re-derives ranges by the same rules. When the
+			// deletion dropped or cut a range, that cannot restore it, so the
+			// inverse carries the previous ranges (immutable, copied on apply).
+			const restored_marks = adjust_ranges_for_splice(
+				next.marks,
+				start,
+				insert_length,
+				delete_count
+			);
+			const restored_annotations = adjust_ranges_for_splice(
+				next.annotations,
+				start,
+				insert_length,
+				delete_count
+			);
+			const lossless =
+				ranges_equal(restored_marks.ranges, previous.marks) &&
+				ranges_equal(restored_annotations.ranges, previous.annotations);
+			inverse_op = lossless
+				? ['splice', target, start, insert_length, deleted_text]
+				: [
+						'splice',
+						target,
+						start,
+						insert_length,
+						deleted_text,
+						{ marks: previous.marks, annotations: previous.annotations }
+					];
+		}
+		// The value is already computed, so the draft gets it directly
+		// instead of splicing a second time
+		this.ops.push(op);
+		this.inverse_ops.push(inverse_op);
+		this._apply_op(['set', target, next]);
+		this.#track_node_id(this.modified_node_ids, this.#modified_node_ids, node.id);
+		this._cascade_delete_unreferenced_nodes([
+			...marks.removed_node_ids,
+			...annotations.removed_node_ids
+		]);
+		return start + insert_length;
 	}
 
 	/**
@@ -493,14 +665,18 @@ export default class Transaction {
 	 * checks the array's minimum, insert_nodes the net result of a replace.
 	 */
 	#delete_range(type: 'text' | 'node', path: DocumentPath, start: number, end: number): void {
+		if (type === 'text') {
+			// A deletion that joins clusters can move the offset (see splice)
+			const offset = this.#splice(path, start, end - start, '');
+			this.selection = { type, path, anchor_offset: offset, focus_offset: offset };
+			return;
+		}
 		const value = this.get(path);
 		const marks = adjust_ranges_for_deletion(value.marks, start, end);
 		const annotations = adjust_ranges_for_deletion(value.annotations, start, end);
 		this.set(path, {
 			...value,
-			...(type === 'text'
-				? { content: char_slice(value.content, 0, start) + char_slice(value.content, end) }
-				: { nodes: [...value.nodes.slice(0, start), ...value.nodes.slice(end)] }),
+			nodes: [...value.nodes.slice(0, start), ...value.nodes.slice(end)],
 			marks: marks.ranges,
 			annotations: annotations.ranges
 		});
@@ -647,23 +823,16 @@ export default class Transaction {
 		if (!is_selection_collapsed(this.selection)) this.delete_selection();
 
 		const path = this.selection.path;
-		const value = this.get(path);
 		const start = get_selection_range(this.selection)!.start_offset;
+		// Measured in the new content: a combining mark typed after a letter
+		// joins its cluster and does not move the caret past the next character
+		const caret = this.#splice(path, start, 0, replaced_text);
+		this.selection = { type: 'text', path, anchor_offset: caret, focus_offset: caret };
+		// Plain typing has nothing to restore
+		if (marks.length === 0 && annotations.length === 0) return this;
+
+		const text = this.get(path);
 		const length = get_char_length(replaced_text);
-		const text = {
-			...value,
-			content:
-				char_slice(value.content, 0, start) + replaced_text + char_slice(value.content, start),
-			marks: adjust_ranges_for_insertion(value.marks, start, length),
-			annotations: adjust_ranges_for_insertion(value.annotations, start, length)
-		};
-		this.set(path, text);
-		this.selection = {
-			type: 'text',
-			path,
-			anchor_offset: start + length,
-			focus_offset: start + length
-		};
 
 		const definition = this.inspect(path);
 		const next_marks = this.#restore_marks(

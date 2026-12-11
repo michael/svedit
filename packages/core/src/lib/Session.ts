@@ -44,6 +44,59 @@ import type { Keymap } from './KeyMapper.js';
 
 const BATCH_WINDOW_MS = 1000;
 
+type Operations = HistoryEntry['ops'];
+
+/**
+ * Appends a batched transaction's ops to a history entry's, in fresh arrays.
+ * A single insertion splice that continues the entry's last insertion
+ * splice (same text property, right after it) merges with it, so a typing
+ * burst is one op. Inverses that carry prior ranges never merge. Splices
+ * whose clusters merge were recorded as set ops and never qualify, so the
+ * summed lengths are exact.
+ */
+function append_ops(
+	ops: Operations,
+	inverse_ops: Operations,
+	next_ops: Operations,
+	next_inverse_ops: Operations
+): { ops: Operations; inverse_ops: Operations } {
+	const previous = ops.at(-1);
+	const previous_inverse = inverse_ops.at(-1);
+	const [next] = next_ops;
+	const [next_inverse] = next_inverse_ops;
+	if (
+		next_ops.length === 1 &&
+		previous &&
+		previous_inverse &&
+		is_insertion_splice(previous, previous_inverse) &&
+		is_insertion_splice(next, next_inverse) &&
+		previous[1][0] === next[1][0] &&
+		previous[1][1] === next[1][1] &&
+		next[2] === previous[2] + previous_inverse[3]
+	) {
+		const target = previous[1];
+		return {
+			ops: [...ops.slice(0, -1), ['splice', target, previous[2], 0, previous[4] + next[4]]],
+			inverse_ops: [
+				...inverse_ops.slice(0, -1),
+				['splice', target, previous[2], previous_inverse[3] + next_inverse[3], '']
+			]
+		};
+	}
+	return { ops: [...ops, ...next_ops], inverse_ops: [...inverse_ops, ...next_inverse_ops] };
+}
+
+function is_insertion_splice(op: Operations[number], inverse_op: Operations[number]): boolean {
+	return (
+		op[0] === 'splice' &&
+		op[3] === 0 &&
+		op.length === 5 &&
+		inverse_op[0] === 'splice' &&
+		inverse_op.length === 5 &&
+		inverse_op[4] === ''
+	);
+}
+
 /** Work delivered after a transition: change events and spilled history entries. */
 type PendingDelivery =
 	{ kind: 'change'; change: DocumentChange } | { kind: 'spill'; entries: HistoryEntry[] };
@@ -655,8 +708,7 @@ export default class Session<S extends DocumentSchema = DocumentSchema> {
 		) {
 			history[this.#history_index] = {
 				...entry,
-				ops: [...entry.ops, ...transaction.ops],
-				inverse_ops: [...entry.inverse_ops, ...transaction.inverse_ops],
+				...append_ops(entry.ops, entry.inverse_ops, transaction.ops, transaction.inverse_ops),
 				selection_after: this.#selection
 			};
 		} else {

@@ -623,3 +623,21 @@ export type SessionOptions = {
 	 */
 	on_history_spill?: (entries: HistoryEntry[]) => void;
 };
+
+/**
+ * A text edit as recorded by `tr.splice`, `insert_text` and text
+ * deletions: replace `delete_count` grapheme clusters at `start` of a text
+ * property with `text`; marks and annotations move by the same rules as
+ * typing. A lossy inverse (a deletion dropped or cut a range) carries the
+ * previous ranges as a sixth element, which are restored as given.
+ */
+export type SpliceOperation =
+	| ['splice', [NodeId, string], number, number, string]
+	| [
+			'splice',
+			[NodeId, string],
+			number,
+			number,
+			string,
+			{ marks: Mark[]; annotations: Annotation[] }
+	  ];
