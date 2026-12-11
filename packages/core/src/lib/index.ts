@@ -57,6 +57,7 @@ export {
 	park_dom_selection,
 	warn_duplicate_paths
 } from './dom_selection.js';
+export { node_region_selection } from './dom_selection.js';
 
 export type {
 	HtmlPasteConfig,

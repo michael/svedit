@@ -2,6 +2,7 @@
 import {
 	computed,
 	inject,
+	nextTick,
 	onBeforeUnmount,
 	onMounted,
 	provide,
@@ -24,7 +25,8 @@ import {
 	apply_input,
 	paths_equal,
 	warn_duplicate_paths,
-	hold_dev_reloads
+	hold_dev_reloads,
+	node_region_selection
 } from '@svedit/core';
 import { create_node_visibility } from './node_visibility.js';
 import DefaultNodeSelectionMarkers from './NodeSelectionMarkers.vue';
@@ -314,6 +316,24 @@ function handle_canvas_blur() {
 	}
 }
 
+// A press on a region marked data-select="node" selects its node. The
+// canvas takes focus after the DOM update, so the focus already sees the
+// node selection (inputmode "none": no virtual keyboard on iOS).
+function onpointerdown(event: PointerEvent) {
+	pointer_down_inside = true;
+	if (!editable.value) return;
+	const selection = node_region_selection(props.session, event, canvas_el.value);
+	if (!selection) return;
+	props.session.selection = selection;
+	void nextTick(focus_canvas);
+}
+
+// Cancels the native caret placement and focus change of that press
+function onmousedown(event: MouseEvent) {
+	if (editable.value && node_region_selection(props.session, event, canvas_el.value))
+		event.preventDefault();
+}
+
 function focus_canvas() {
 	canvas_focused.value = true;
 	canvas_el.value?.focus();
@@ -404,7 +424,8 @@ onBeforeUnmount(() => {
 			@compositionend="oncompositionend"
 			@focus="handle_canvas_focus"
 			@blur="handle_canvas_blur"
-			@pointerdown="pointer_down_inside = true"
+			@pointerdown="onpointerdown"
+			@mousedown="onmousedown"
 		>
 			<component :is="RootComponent" :path="root_path" />
 		</div>

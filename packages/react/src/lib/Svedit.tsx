@@ -14,6 +14,7 @@ import {
 	useRef,
 	useState
 } from 'react';
+import { flushSync } from 'react-dom';
 import {
 	serialize_path,
 	copy_selection,
@@ -27,7 +28,8 @@ import {
 	apply_composition,
 	apply_input,
 	warn_duplicate_paths,
-	hold_dev_reloads
+	hold_dev_reloads,
+	node_region_selection
 } from '@svedit/core';
 import { useNodeVisibility } from './node_visibility.js';
 import { KeyMapperContext, SveditContextObject } from './context.js';
@@ -46,7 +48,7 @@ import type {
 	SveditProps
 } from './types.js';
 import type { Keymap } from '@svedit/core';
-import type { FocusEvent } from 'react';
+import type { FocusEvent, MouseEvent, PointerEvent } from 'react';
 
 type Locals = {
 	before_composition_selection: TextSelection | null;
@@ -505,6 +507,26 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 		handle_canvas_blur();
 	};
 
+	// A press on a region marked data-select="node" selects its node. The
+	// selection is committed before the canvas takes focus, so the focus
+	// already sees the node selection (inputmode "none": no virtual keyboard
+	// on iOS).
+	const on_pointer_down = (event: PointerEvent<HTMLDivElement>) => {
+		locals.pointer_down_inside = true;
+		if (!state.editable) return;
+		const selection = node_region_selection(session, event.nativeEvent, state.canvas_el);
+		if (!selection) return;
+		flushSync(() => {
+			session.selection = selection;
+		});
+		focus_canvas();
+	};
+	// Cancels the native caret placement and focus change of that press
+	const on_mouse_down = (event: MouseEvent<HTMLDivElement>) => {
+		if (state.editable && node_region_selection(session, event.nativeEvent, state.canvas_el))
+			event.preventDefault();
+	};
+
 	return (
 		<SveditContextObject.Provider value={context}>
 			<div className={class_names('svedit', editable && 'editable')}>
@@ -538,7 +560,8 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 					spellCheck={spellcheck}
 					onFocus={on_focus}
 					onBlur={on_blur}
-					onPointerDown={() => (locals.pointer_down_inside = true)}
+					onPointerDown={on_pointer_down}
+					onMouseDown={on_mouse_down}
 				>
 					{root_element}
 				</div>

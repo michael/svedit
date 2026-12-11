@@ -10,7 +10,8 @@
 		apply_input,
 		park_dom_selection,
 		warn_duplicate_paths,
-		hold_dev_reloads
+		hold_dev_reloads,
+		node_region_selection
 	} from '@svedit/core';
 	import { create_node_visibility } from './node_visibility.svelte.js';
 	import { paths_equal } from '@svedit/core';
@@ -236,6 +237,23 @@
 	// not leave the session keymap on the app's KeyMapper stack
 	onDestroy(remove_keymap);
 
+	// A press on a region marked data-select="node" selects its node. The
+	// selection is set before the canvas takes focus, so the focus already
+	// sees the node selection (inputmode "none": no virtual keyboard on iOS).
+	function onpointerdown(event: PointerEvent) {
+		pointer_down_inside = true;
+		if (!editable) return;
+		const selection = node_region_selection(session, event, canvas_el);
+		if (!selection) return;
+		session.selection = selection;
+		focus_canvas();
+	}
+
+	// Cancels the native caret placement and focus change of that press
+	function onmousedown(event: MouseEvent) {
+		if (editable && node_region_selection(session, event, canvas_el)) event.preventDefault();
+	}
+
 	function focus_canvas() {
 		flushSync(() => (canvas_focused = true));
 		canvas_el?.focus();
@@ -287,7 +305,7 @@
 		the tap focuses the canvas, so a fresh document needs "text" for the
 		first tap into text to open the keyboard.
 	-->
-	<!-- The pointer down only marks where a focus return comes from -->
+	<!-- The pointer down marks where a focus return comes from and selects data-select="node" regions -->
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div
 		class="svedit-canvas {css_class}"
@@ -301,7 +319,8 @@
 		{oncompositionend}
 		onfocus={handle_canvas_focus}
 		onblur={handle_canvas_blur}
-		onpointerdown={() => (pointer_down_inside = true)}
+		{onpointerdown}
+		{onmousedown}
 		inputmode={session.selection && session.selection.type !== 'text' ? 'none' : 'text'}
 		contenteditable={editable ? 'true' : 'false'}
 		tabindex="-1"

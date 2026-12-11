@@ -14,6 +14,7 @@ import {
 	paths_equal,
 	serialize_path,
 	is_selection_collapsed,
+	is_form_field_event,
 	PATH_SEPARATOR
 } from './utils.js';
 import type {
@@ -232,6 +233,49 @@ export function read_selection<S extends DocumentSchema>(
 	return (
 		read_property_selection() || read_text_selection() || read_node_selection(session, canvas_el)
 	);
+}
+
+/**
+ * The node selection a primary pointer press asks for when it lands on a
+ * region marked `data-select="node"`: the region's own node, selected as a
+ * whole. Returns null for everything the press should handle natively: other
+ * buttons, a press with a modifier key (shift-click extends, ctrl-click opens
+ * the context menu), a form field, and text, custom properties, node gaps
+ * and nested nodes inside the region, which keep their own caret and
+ * selection behaviour.
+ *
+ * Bindings call it on pointerdown to set the selection before they focus the
+ * canvas, and again on mousedown to cancel the native caret placement and
+ * focus change.
+ */
+export function node_region_selection<S extends DocumentSchema>(
+	session: Session<S>,
+	event: MouseEvent,
+	canvas_el: HTMLElement | null | undefined
+): NodeSelection | null {
+	if (!canvas_el || event.button !== 0) return null;
+	if (event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return null;
+	if (is_form_field_event(event)) return null;
+	const first = event.composedPath()[0] ?? event.target;
+	if (!(first instanceof Node)) return null;
+	const target = element_of(first);
+	const region = target?.closest<HTMLElement>('[data-select="node"]');
+	if (!region || region.closest('.svedit-canvas') !== canvas_el) return null;
+	const node_el = region.closest<HTMLElement>(NODE);
+	if (!node_el) return null;
+	// Only the region's own surface: text, properties, gaps and nested nodes
+	// inside it are handled by the browser as everywhere else
+	const inner = target.closest(
+		'[data-type="text"], [data-type="property"], [data-gap-array-path], .empty-node-placeholder'
+	);
+	if (inner && region.contains(inner)) return null;
+	if (target.closest(NODE) !== node_el) return null;
+	const node_path = deserialize_path(node_el.dataset.path!);
+	if (node_path.length < 2) return null;
+	const array_path = node_path.slice(0, -1);
+	if (session.inspect(array_path)?.type !== 'node_array') return null;
+	const index = Number(node_path.at(-1));
+	return { type: 'node', path: array_path, anchor_offset: index, focus_offset: index + 1 };
 }
 
 /** The DOM position of a character offset inside an element's text nodes. */
