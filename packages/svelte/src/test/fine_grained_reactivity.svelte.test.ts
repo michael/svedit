@@ -217,6 +217,43 @@ describe('Session node array slots', () => {
 	});
 });
 
+describe('Session reads of a created node', () => {
+	// Svelte leaves a signal created while a reaction runs out of that
+	// reaction's dependencies. If a node's signal were created lazily by its
+	// first reader, that reader would run once and never again.
+	it('re-run the first reader of a node a transaction created', () => {
+		const session = make_paragraph_session(3);
+		insert_paragraph(session, 1, 'p_new');
+		flushSync();
+
+		let runs = 0;
+		let seen: string | undefined;
+		const destroy = $effect.root(() => {
+			$effect(() => {
+				seen = session.get(['page_1', 'body', 1, 'content']).content;
+				runs += 1;
+			});
+		});
+		flushSync();
+		expect(runs).toBe(1);
+		expect(seen).toBe('p_new');
+
+		type_text(session, 1, 'x');
+		flushSync();
+		expect(runs).toBe(2);
+		expect(seen).toBe('xp_new');
+
+		session.undo();
+		flushSync();
+		expect(seen).toBe('p_new');
+
+		session.redo();
+		flushSync();
+		expect(seen).toBe('xp_new');
+		destroy();
+	});
+});
+
 describe('Session.selection_at', () => {
 	const text_path = (i: number) => ['page_1', 'body', i, 'content'];
 

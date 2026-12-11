@@ -111,6 +111,56 @@ describe('Anchor names', () => {
 		expect(has_anchor(node_el(container, 1))).toBe(true);
 	});
 
+	it('keep gap markers and the node caret in shape at the tail', async () => {
+		// The outcome the first-two rule protects: with the head culled, the
+		// markers' anchor references must still resolve, or every marker and
+		// the node caret collapse into a sliver
+		const session = make_paragraph_session(COUNT);
+		const { container } = await render(SveditTest, { session });
+		await settle_scroll();
+		window.scrollTo(0, document.documentElement.scrollHeight);
+		await settle_scroll();
+		// Culling took effect (nodes 0 and 1 stay named by design)
+		expect(far(node_el(container, 5))).toBe(true);
+		expect(has_anchor(node_el(container, 5))).toBe(false);
+
+		const markers = container.querySelectorAll<HTMLElement>(
+			'.gap-marker[data-gap-array-path="page_1__body"]'
+		);
+		expect(markers.length).toBeGreaterThan(1);
+		for (const marker of markers) {
+			const offset = marker.dataset.gapOffset;
+			expect(marker.getBoundingClientRect().width, `marker ${offset}`).toBeGreaterThan(100);
+			const style = marker.getAttribute('style') ?? '';
+			const refs = Array.from(style.matchAll(/--_[afnps]:\s*--page_1__body__(\d+)(?=;)/g));
+			expect(refs.length, `marker ${offset} references`).toBeGreaterThan(0);
+			for (const [, index] of refs) {
+				expect(has_anchor(node_el(container, Number(index))), `marker ${offset} -> ${index}`).toBe(
+					true
+				);
+			}
+		}
+
+		// A mid gap, and the last edge gap (which reads the pair --_f/--_s)
+		for (const offset of [COUNT - 1, COUNT]) {
+			session.selection = {
+				type: 'node',
+				path: ['page_1', 'body'],
+				anchor_offset: offset,
+				focus_offset: offset
+			};
+			await settle();
+			const active = container.querySelector<HTMLElement>(
+				`.gap-marker.active[data-gap-array-path="page_1__body"][data-gap-offset="${offset}"]`
+			);
+			expect(active, `active marker ${offset}`).not.toBeNull();
+			expect(active!.getBoundingClientRect().width, `active marker ${offset}`).toBeGreaterThan(100);
+			const caret = active!.querySelector('.caret');
+			expect(caret, `caret ${offset}`).not.toBeNull();
+			expect(caret!.getBoundingClientRect().width, `caret ${offset}`).toBeGreaterThan(100);
+		}
+	});
+
 	it('stay on the node holding the selection, wherever it is', async () => {
 		const session = make_paragraph_session(COUNT);
 		const { container } = await render(SveditTest, { session });

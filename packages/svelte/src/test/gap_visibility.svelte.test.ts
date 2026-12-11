@@ -21,6 +21,7 @@ import {
 	settle_grid,
 	make_story_session,
 	make_image_grid_session,
+	make_paragraph_session,
 	find_buttons_array,
 	find_image_grid_array,
 	find_last_gap,
@@ -478,6 +479,48 @@ describe('NodeGap visibility & placement', () => {
 			};
 			await settle();
 			expect(getComputedStyle(last_sel).display).toBe('none');
+		});
+
+		it('keeps a mid gap culled by nearness rendered while it holds a selection endpoint', async () => {
+			// The #372 scenario: in a long column document, a mid gap far below
+			// the viewport is culled because its flanking nodes left the
+			// overscan zone
+			const COUNT = 120;
+			const OFFSET = 100;
+			const session = make_paragraph_session(COUNT);
+			const { container } = await render(SveditTest, { session });
+			await settle({ rafs: 8, ms: 200 });
+
+			const gap = container.querySelector<HTMLElement>(
+				`.node-gap[data-gap-array-path="page_1__body"][data-gap-offset="${OFFSET}"]`
+			)!;
+			const gap_sel = gap.querySelector('.svedit-selectable')!;
+			// The gap itself has no box while culled, so measure the node after it
+			const next_node = container.querySelector(
+				`[data-path="page_1__body__${OFFSET}"][data-type="node"]`
+			)!;
+			expect(next_node.getBoundingClientRect().top).toBeGreaterThan(window.innerHeight + 700);
+			expect(gap.classList.contains('positioned')).toBe(false);
+			expect(getComputedStyle(gap_sel).display).toBe('none');
+
+			session.selection = {
+				type: 'node',
+				path: ['page_1', 'body'],
+				anchor_offset: 1,
+				focus_offset: OFFSET
+			};
+			await settle();
+			expect(gap.classList.contains('positioned')).toBe(false);
+			expect(getComputedStyle(gap_sel).display).not.toBe('none');
+
+			session.selection = {
+				type: 'node',
+				path: ['page_1', 'body'],
+				anchor_offset: 1,
+				focus_offset: 1
+			};
+			await settle();
+			expect(getComputedStyle(gap_sel).display).toBe('none');
 		});
 	});
 

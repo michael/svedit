@@ -129,6 +129,46 @@ describe('session reactivity', () => {
 		expect(runs).toBe(1);
 		stop();
 	});
+
+	it('reruns the first reader of a node a transaction created', async () => {
+		// Svelte leaves a signal created while a reaction runs out of that
+		// reaction's dependencies; this pins the same scenario for Vue's tracker.
+		const session = create_test_session();
+		const t = (content: string) => ({ content, marks: [], annotations: [] });
+		const path = ['page_1', 'body', 3, 'content'];
+		const tr = session.tr;
+		tr.create({ id: 'fresh_1', type: 'paragraph', content: t('one') });
+		tr.set(['page_1', 'body'], {
+			nodes: ['story_1', 'story_1', 'list_1', 'fresh_1'],
+			marks: [],
+			annotations: []
+		});
+		session.apply(tr);
+
+		let runs = 0;
+		let seen: string | undefined;
+		const stop = watchEffect(() => {
+			seen = session.get(path).content;
+			runs += 1;
+		});
+		expect(runs).toBe(1);
+		expect(seen).toBe('one');
+
+		session.selection = { type: 'text', path, anchor_offset: 3, focus_offset: 3 };
+		session.apply(session.tr.insert_text('x'));
+		await nextTick();
+		expect(runs).toBe(2);
+		expect(seen).toBe('onex');
+
+		session.undo();
+		await nextTick();
+		expect(seen).toBe('one');
+
+		session.redo();
+		await nextTick();
+		expect(seen).toBe('onex');
+		stop();
+	});
 });
 
 describe('proxies handed to the session', () => {
