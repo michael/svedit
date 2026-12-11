@@ -475,7 +475,7 @@ describe('node array cardinality', () => {
 
 	it('needs an inserter for a type with a required node array', () => {
 		const session = create_session(['chip_a']);
-		session.schema.group.properties.chips.min_items = 1;
+		(session.schema.group.properties.chips as { min_items?: number }).min_items = 1;
 		expect(get_default_construction_error(session.schema, 'group')).toMatch(/min_items/);
 		expect(is_node_type_insertable(session.schema, session.config, 'group')).toBe(false);
 		const tr = session.tr;
