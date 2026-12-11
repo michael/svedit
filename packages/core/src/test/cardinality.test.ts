@@ -17,8 +17,8 @@ import { copy_selection, paste } from '../lib/clipboard.js';
 import type { DocumentNode, Selection } from '../lib/types.js';
 
 // A page with a chips array that holds `min_items` to `max_items` chips, and
-// a body of groups whose own chips array holds at most two chips.
-function create_schema(min_items: number, max_items: number) {
+// a body of groups whose own chips array holds `group_min_items` to two chips.
+function create_schema(min_items: number, max_items: number, group_min_items = 0) {
 	return define_document_schema({
 		page: {
 			kind: 'document',
@@ -44,6 +44,7 @@ function create_schema(min_items: number, max_items: number) {
 					type: 'node_array',
 					node_types: ['chip'],
 					default_node_type: 'chip',
+					min_items: group_min_items,
 					max_items: 2
 				}
 			}
@@ -67,7 +68,7 @@ function create_session(
 	chips: string[],
 	min_items = 1,
 	max_items = 3,
-	{ groups = {} as Record<string, string[]> } = {}
+	{ groups = {} as Record<string, string[]>, group_min_items = 0 } = {}
 ) {
 	const nodes: Record<string, DocumentNode> = {
 		page_1: {
@@ -87,7 +88,7 @@ function create_session(
 		for (const id of group_chips) nodes[id] = { id, type: 'chip', content: text(id) };
 	}
 	return new Session(
-		create_schema(min_items, max_items),
+		create_schema(min_items, max_items, group_min_items),
 		{ document_id: 'page_1', nodes },
 		{
 			inserters: {
@@ -403,6 +404,28 @@ describe('node array cardinality', () => {
 			anchor_offset: 1,
 			focus_offset: 2
 		});
+	});
+
+	it('refuses a node paste that would drop below min_items instead of falling back', async () => {
+		const session = create_session(['chip_a'], 1, 3, {
+			groups: { group_1: ['chip_g1', 'chip_g2'] },
+			group_min_items: 2
+		});
+		const clipboard = copy_chips(session, 0, 1);
+		const selection: Selection = {
+			type: 'node',
+			path: ['page_1', 'body', 0, 'chips'],
+			anchor_offset: 0,
+			focus_offset: 2
+		};
+		session.selection = selection;
+		const doc = session.doc;
+		const history = session.history;
+		await paste(session, clipboard, ['page_1']);
+		expect(session.doc).toBe(doc);
+		expect(session.history).toBe(history);
+		expect(session.selection).toEqual(selection);
+		expect(session.get(['page_1', 'body']).nodes).toEqual(['group_1']);
 	});
 
 	it('refuses a node paste with no fitting ancestor without a history entry', async () => {

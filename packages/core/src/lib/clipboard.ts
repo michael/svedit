@@ -200,7 +200,8 @@ function nested_arrays_fit(
  * Paste a node payload at a node caret (or the current node selection).
  * Disallowed text-like nodes are converted to the default text node type.
  * If any node can't be inserted, or the array has no room for them
- * (min_items / max_items), the next ancestor caret is tried.
+ * (max_items), the next ancestor caret is tried. A paste that would leave
+ * the array with fewer than min_items nodes is refused.
  */
 function try_node_paste(
 	session: AnySession,
@@ -222,9 +223,13 @@ function try_node_paste(
 	};
 	// Every main node becomes one node, so the net length is known before any is built
 	const { start_offset, end_offset } = get_selection_range(target)!;
-	const net_length =
-		tr.get(target.path).nodes.length - (end_offset - start_offset) + main_nodes.length;
-	if (!tr.fits(target.path, net_length)) return try_next_caret();
+	const current_length = tr.get(target.path).nodes.length;
+	const net_length = current_length - (end_offset - start_offset) + main_nodes.length;
+	if (!tr.fits(target.path, net_length)) {
+		// A paste that grows a full array may fit at the next ancestor caret. One
+		// that would shrink the array below min_items is refused.
+		return net_length > current_length ? try_next_caret() : false;
+	}
 	const text_type = get_default_text_node(definition, session.schema);
 	const text_property = get_text_property_name(text_type, session.schema);
 	// Decide for the pasted nodes before creating any of them or replacing the selection. Mark and
