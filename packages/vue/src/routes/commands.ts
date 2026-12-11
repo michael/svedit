@@ -1,5 +1,10 @@
 import { computed } from 'vue';
-import { Command, is_selection_collapsed } from '@svedit/vue';
+import {
+	Command,
+	is_selection_collapsed,
+	insert_node_of_type,
+	is_node_type_insertable
+} from '@svedit/vue';
 import type { CommandContext, Transaction, DocumentNode, DocumentPath } from '@svedit/vue';
 import {
 	get_closest_switchable_layout,
@@ -161,7 +166,11 @@ export class CycleNodeTypeCommand extends Command {
 		});
 
 		if (is_node_subtree_empty(session, node)) {
-			session.config.inserters[new_type](tr);
+			// The empty node is replaced by a blank one of the new type, from its
+			// inserter or its schema defaults. A type that can't be built, or a
+			// refused insert, leaves the document as it is.
+			if (!is_node_type_insertable(session.schema, session.config, new_type)) return;
+			if (!insert_node_of_type(tr, new_type)) return;
 			const replacement_id = tr.get(node_array_path)?.nodes?.[node_index];
 			if (replacement_id && selected_layout && 'layout' in tr.schema[new_type].properties) {
 				tr.set([replacement_id, 'layout'], selected_layout);

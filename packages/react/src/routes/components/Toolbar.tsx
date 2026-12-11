@@ -1,5 +1,10 @@
 import { useEffect, useState } from 'react';
-import { serialize_path, useVersion } from '@svedit/react';
+import {
+	serialize_path,
+	useVersion,
+	insert_node_of_type,
+	is_node_type_insertable
+} from '@svedit/react';
 import type { CSSProperties, KeyboardEvent, MouseEvent, ReactNode } from 'react';
 import Icon from './Icon.js';
 import NodeNavigator from './NodeNavigator.js';
@@ -116,19 +121,22 @@ export default function Toolbar({
 	}
 	const default_node_type = get_default_node_type();
 
+	// Inserters are optional: a type without one is built from schema defaults
 	const can_insert_default = Boolean(
-		is_node_caret && default_node_type && session.config.inserters?.[default_node_type]
+		is_node_caret &&
+		default_node_type &&
+		is_node_type_insertable(session.schema, session.config, default_node_type)
 	);
 
 	const can_delete = selection_type === 'node' || selection_type === 'property';
 
 	function insert_default_node(event: MouseEvent) {
 		event.preventDefault();
-		const inserter = default_node_type ? session.config.inserters?.[default_node_type] : null;
-		if (!is_node_caret || !inserter) return;
+		if (!can_insert_default || !default_node_type) return;
 
 		const tr = session.tr;
-		inserter(tr);
+		// A full array (max_items) refuses the insert and nothing is applied
+		if (!insert_node_of_type(tr, default_node_type)) return;
 		session.apply(tr);
 	}
 

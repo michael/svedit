@@ -1,7 +1,13 @@
-import { split_text, join_text, get_char_length, is_selection_collapsed } from './utils.js';
-import { get_default_node_type } from './doc_utils.js';
+import {
+	split_text,
+	join_text,
+	get_char_length,
+	is_selection_collapsed,
+	get_selection_range
+} from './utils.js';
+import { get_default_node_type, get_default_construction_error } from './doc_utils.js';
 import type Transaction from './Transaction.js';
-import type { DocumentPath, NodeArrayProperty, NodeProperty } from './types.js';
+import type { DocumentNode, DocumentPath, NodeArrayProperty, NodeProperty } from './types.js';
 
 /**
  * Whether a node array property holding `current_length` nodes may change to
@@ -48,8 +54,10 @@ function get_text_node_in_array(tr: Transaction) {
 }
 
 /**
- * Split the text node at the caret into two nodes. The second node is
- * created through the inserter of the node array's default node type.
+ * Split the text node at the caret into two nodes. The second node is the
+ * node array's default node type, inserted with `insert_node_of_type` and
+ * the text after the caret as its content. Without a custom inserter the
+ * default type must be a text node, otherwise the break returns false.
  */
 export function break_text_node(tr: Transaction): boolean {
 	const target = get_text_node_in_array(tr);
@@ -67,9 +75,16 @@ export function break_text_node(tr: Transaction): boolean {
 		);
 		return false;
 	}
-	const inserter = tr.config?.inserters?.[target_node_type];
-	if (!inserter) {
-		throw new Error(`No inserter function available for node type '${target_node_type}'`);
+	if (typeof tr.config?.inserters?.[target_node_type] !== 'function') {
+		// Built from schema defaults, the new node only takes the right half
+		// as its content when it is a text node; anything else would drop it
+		if (tr.schema[target_node_type]?.kind !== 'text') {
+			console.warn(
+				`Cannot break into node type '${target_node_type}' without an inserter: it is not a text node, so the text after the caret would be lost`
+			);
+			return false;
+		}
+		throw_if_not_constructible(tr, target_node_type);
 	}
 	// A full array (max_items) has no room for the second node
 	if (!tr.fits(array_path, tr.get(array_path).nodes.length + 1)) return false;
@@ -97,8 +112,7 @@ export function break_text_node(tr: Transaction): boolean {
 		anchor_offset: index + 1,
 		focus_offset: index + 1
 	});
-	inserter(tr, right_text);
-	return true;
+	return insert_node_of_type(tr, target_node_type, right_text);
 }
 
 /**
@@ -136,7 +150,11 @@ export function join_text_node(tr: Transaction): boolean {
 	return true;
 }
 
-/** Insert the default node type of the node array at a collapsed node caret. */
+/**
+ * Insert the default node type of the node array at a collapsed node caret,
+ * through `insert_node_of_type`. Returns false when the array has no
+ * default node type or no room.
+ */
 export function insert_default_node(tr: Transaction): boolean {
 	const selection = tr.selection;
 	if (selection?.type !== 'node' || !is_selection_collapsed(selection)) return false;
@@ -145,11 +163,85 @@ export function insert_default_node(tr: Transaction): boolean {
 		tr.schema[owner.type].properties[String(selection.path.at(-1))] as
 			NodeProperty | NodeArrayProperty
 	);
-	const inserter = tr.config?.inserters?.[default_type as string];
-	if (!inserter)
-		throw new Error(`No inserter function available for default node type '${default_type}'`);
+	if (!default_type) {
+		console.warn(
+			'Cannot determine default node type for insert_default_node - no default_node_type and multiple node_types'
+		);
+		return false;
+	}
 	// A full array (max_items) has no room, so the inserter does not run
-	if (!tr.fits(selection.path, tr.get(selection.path).nodes.length + 1)) return false;
-	inserter(tr);
+	return insert_node_of_type(tr, default_type);
+}
+
+/**
+ * Whether the current node selection can take `count` new nodes in place of
+ * the selected ones: the selection is a node selection and the array's net
+ * length fits its `min_items` / `max_items`.
+ */
+export function can_insert_nodes(tr: Transaction, count = 1): boolean {
+	const selection = tr.selection;
+	if (selection?.type !== 'node') return false;
+	const { start_offset, end_offset } = get_selection_range(selection)!;
+	const nodes = tr.get(selection.path)?.nodes;
+	if (!Array.isArray(nodes)) return false;
+	return tr.fits(selection.path, nodes.length - (end_offset - start_offset) + count);
+}
+
+function throw_if_not_constructible(tr: Transaction, node_type: string): void {
+	const error = get_default_construction_error(tr.schema, node_type);
+	if (error) {
+		throw new Error(
+			`Cannot insert node type '${node_type}' from schema defaults (${error}). Define config.inserters['${node_type}'].`
+		);
+	}
+}
+
+/**
+ * Insert a node of `node_type` at the current node selection, replacing the
+ * selected nodes. A custom inserter in `config.inserters[node_type]` always
+ * wins and is called with `(tr, content?)`. Without one, the node is built
+ * from schema defaults: a text node gets `content` (if given) and the text
+ * caret at its start; any other node is left selected.
+ *
+ * Returns false without any change when the selection is not a node
+ * selection, the array does not allow the type, or has no room for another
+ * node (`max_items`), when a custom inserter returns false, or when
+ * `content` is given for a non-text node built from defaults (it would be
+ * lost).
+ *
+ * @throws {Error} Before any change, when there is no custom inserter and
+ *   schema defaults can't build a valid node of the type
+ */
+export function insert_node_of_type(
+	tr: Transaction,
+	node_type: string,
+	content?: DocumentNode[string]
+): boolean {
+	if (!can_insert_nodes(tr)) return false;
+	const array_path = tr.selection.path;
+	const node_types = tr.inspect(array_path)?.node_types;
+	if (Array.isArray(node_types) && !node_types.includes(node_type)) return false;
+
+	const custom_inserter = tr.config?.inserters?.[node_type];
+	if (typeof custom_inserter === 'function') return custom_inserter(tr, content) !== false;
+
+	throw_if_not_constructible(tr, node_type);
+	const is_text = tr.schema[node_type].kind === 'text';
+	if (!is_text && content !== undefined) return false;
+
+	const node: DocumentNode = { id: tr.generate_id(), type: node_type };
+	if (is_text && content !== undefined) node.content = content;
+	tr.create(node);
+	// Room was checked above, so the insert is not refused
+	if (tr.insert_nodes([node.id]) === false) return false;
+	if (is_text) {
+		const index = get_selection_range(tr.selection)!.start_offset;
+		tr.set_selection({
+			type: 'text',
+			path: [...array_path, index, 'content'],
+			anchor_offset: 0,
+			focus_offset: 0
+		});
+	}
 	return true;
 }

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, h, onBeforeUnmount, onMounted, ref } from 'vue';
 import type { VNode } from 'vue';
-import { serialize_path } from '@svedit/vue';
+import { serialize_path, insert_node_of_type, is_node_type_insertable } from '@svedit/vue';
 import Icon from './Icon.vue';
 import NodeNavigator from './NodeNavigator.vue';
 import type { AppSession } from '../demo_session.js';
@@ -47,11 +47,12 @@ const default_node_type = computed(() => {
 	);
 });
 
+// Inserters are optional: a type without one is built from schema defaults
 const can_insert_default = computed(() =>
 	Boolean(
 		is_node_caret.value &&
 		default_node_type.value &&
-		props.session.config.inserters?.[default_node_type.value]
+		is_node_type_insertable(props.session.schema, props.session.config, default_node_type.value)
 	)
 );
 
@@ -61,13 +62,12 @@ const can_delete = computed(
 
 function insert_default_node(event: Event) {
 	event.preventDefault();
-	const inserter = default_node_type.value
-		? props.session.config.inserters?.[default_node_type.value]
-		: null;
-	if (!is_node_caret.value || !inserter) return;
+	const node_type = default_node_type.value;
+	if (!can_insert_default.value || !node_type) return;
 
 	const tr = props.session.tr;
-	inserter(tr);
+	// A full array (max_items) refuses the insert and nothing is applied
+	if (!insert_node_of_type(tr, node_type)) return;
 	props.session.apply(tr);
 }
 

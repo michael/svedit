@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { insert_node_of_type, is_node_type_insertable } from 'svedit';
 	import type { NodeGapToolsProps } from 'svedit';
 	import { get_svedit_context } from '../svedit_context.js';
 
@@ -31,21 +32,26 @@
 		);
 	});
 
-	let inserter = $derived(
-		default_node_type ? svedit.session.config.inserters?.[default_node_type] : null
+	// Inserters are optional: a type without one is built from schema defaults
+	let can_insert = $derived(
+		Boolean(
+			default_node_type &&
+			is_node_type_insertable(svedit.session.schema, svedit.session.config, default_node_type)
+		)
 	);
 
 	function insert_default_node(event: Event) {
 		// Keep canvas focus and the gap selection while the button is pressed
 		event.preventDefault();
-		if (!inserter) return;
+		if (!can_insert || !default_node_type) return;
 		const tr = svedit.session.tr;
-		inserter(tr);
+		// A full array (max_items) refuses the insert and nothing is applied
+		if (!insert_node_of_type(tr, default_node_type)) return;
 		svedit.session.apply(tr);
 	}
 </script>
 
-{#if inserter}
+{#if can_insert}
 	<button
 		class="gap-insert-tool"
 		class:last={is_last}

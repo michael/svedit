@@ -396,6 +396,48 @@ export function validate_node(
 }
 
 /**
+ * Why schema defaults can't build a valid node of `node_type`, or null when
+ * they can. A dry run of what `insert_node_of_type` does without a custom
+ * inserter: fill the defaults, then validate the node (references are not
+ * required, since a node built from defaults has none).
+ */
+export function get_default_construction_error(
+	schema: DocumentSchema,
+	node_type: string
+): string | null {
+	const node_schema = schema[node_type];
+	if (!node_schema) return `unknown node type '${node_type}'`;
+	if (node_schema.kind === 'mark' || node_schema.kind === 'annotation') {
+		return `'${node_type}' is a ${node_schema.kind} type, which is never inserted as a node`;
+	}
+	try {
+		validate_node(
+			fill_node_defaults({ id: 'default_check', type: node_type }, schema),
+			schema,
+			{},
+			{ require_references: false }
+		);
+		return null;
+	} catch (error) {
+		return error instanceof Error ? error.message : String(error);
+	}
+}
+
+/**
+ * Whether `insert_node_of_type` can insert a node of `node_type`: the config
+ * has a custom inserter for it, or schema defaults build a valid node. Room
+ * in the target array (min_items / max_items) is a separate check.
+ */
+export function is_node_type_insertable(
+	schema: DocumentSchema,
+	config: SessionConfig | null | undefined,
+	node_type: string
+): boolean {
+	if (typeof config?.inserters?.[node_type] === 'function') return true;
+	return get_default_construction_error(schema, node_type) === null;
+}
+
+/**
  * Validate a document against its schema.
  *
  * @throws {Error} Throws if the document is invalid
