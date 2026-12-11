@@ -24,8 +24,11 @@ export function is_complex_text(str: string): boolean {
 	return COMPLEX_TEXT.test(str);
 }
 
-function graphemes(str: string): string[] {
-	return Array.from(SEGMENTER.segment(str), (segment) => segment.segment);
+/** The grapheme clusters of a string, in order. */
+export function graphemes(str: string): string[] {
+	return COMPLEX_TEXT.test(str)
+		? Array.from(SEGMENTER.segment(str), (segment) => segment.segment)
+		: str.split('');
 }
 
 /**
@@ -125,6 +128,17 @@ export function char_to_utf16_offset(str: string, char_offset: number): number {
 		utf16_offset += segment.length;
 	}
 	return utf16_offset;
+}
+
+/**
+ * Convert a UTF-16 code unit offset into a grapheme cluster offset, like
+ * `utf16_to_char_offset`, except that an offset inside a cluster moves to
+ * the end of that cluster. So a caret or range edge next to a mark that
+ * merged into its cluster stays after it.
+ */
+export function utf16_to_char_offset_up(str: string, utf16_offset: number): number {
+	const offset = utf16_to_char_offset(str, utf16_offset);
+	return char_to_utf16_offset(str, offset) < utf16_offset ? offset + 1 : offset;
 }
 
 /**

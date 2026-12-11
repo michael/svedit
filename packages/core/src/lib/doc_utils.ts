@@ -10,7 +10,7 @@ import {
 	get_char_length,
 	char_slice,
 	char_to_utf16_offset,
-	utf16_to_char_offset,
+	utf16_to_char_offset_up,
 	adjust_ranges_for_deletion,
 	adjust_ranges_for_insertion,
 	serialize_path,
@@ -1327,13 +1327,6 @@ export function splice_text(
 		value: { ...value, content, marks: marks.ranges, annotations: annotations.ranges },
 		removed_node_ids: [...marks.removed_node_ids, ...annotations.removed_node_ids]
 	};
-}
-
-// A grapheme offset for a UTF-16 offset that may fall inside a cluster;
-// such an offset moves to the end of that cluster.
-export function utf16_to_char_offset_up(str: string, utf16_offset: number): number {
-	const offset = utf16_to_char_offset(str, utf16_offset);
-	return char_to_utf16_offset(str, offset) < utf16_offset ? offset + 1 : offset;
 }
 
 /**

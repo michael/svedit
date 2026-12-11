@@ -10,7 +10,8 @@ import {
 	for_each_reference,
 	snapshot,
 	is_complex_text,
-	char_to_utf16_offset
+	char_to_utf16_offset,
+	utf16_to_char_offset_up
 } from './utils.js';
 import { join_text_node, fits_cardinality } from './transforms.js';
 import {
@@ -29,8 +30,7 @@ import {
 	validate_selection,
 	adjust_ranges_for_splice,
 	splice_text_by_code_units,
-	is_splice_stable,
-	utf16_to_char_offset_up
+	is_splice_stable
 } from './doc_utils.js';
 import type { SelectedAttachment } from './doc_utils.js';
 import type {

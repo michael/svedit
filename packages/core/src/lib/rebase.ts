@@ -2,8 +2,8 @@ import { property_type, resolve, inspect, validate_selection } from './doc_utils
 import {
 	char_to_utf16_offset,
 	get_char_length,
-	is_complex_text,
-	utf16_to_char_offset
+	graphemes,
+	utf16_to_char_offset_up
 } from './utils.js';
 import type {
 	Document,
@@ -23,8 +23,6 @@ import type {
 // its occurrence among equal ids (the scheme of the bindings' item keys,
 // `id:occurrence`), and found again in the new document. So a block
 // inserted, deleted or moved above the caret leaves the caret on its block.
-
-const SEGMENTER = new Intl.Segmenter('en', { granularity: 'grapheme' });
 
 type Step =
 	| { property: string; kind: 'node'; id: NodeId }
@@ -165,22 +163,6 @@ export function rebase_path(
 
 // ===== Text offsets =====
 
-function graphemes(str: string): string[] {
-	return is_complex_text(str)
-		? Array.from(SEGMENTER.segment(str), (segment) => segment.segment)
-		: str.split('');
-}
-
-/**
- * A grapheme offset for a UTF-16 offset; an offset inside a cluster moves
- * to the end of that cluster, so a caret next to a mark that merged into
- * its cluster stays after it.
- */
-function char_offset_up(str: string, utf16_offset: number): number {
-	const offset = utf16_to_char_offset(str, utf16_offset);
-	return char_to_utf16_offset(str, offset) < utf16_offset ? offset + 1 : offset;
-}
-
 /**
  * Maps grapheme offsets across a splice of `before` (`delete_count`
  * graphemes at `start` replaced by `text`). Offsets at or before the start
@@ -207,7 +189,7 @@ export function map_offsets_through_splice(
 		offsets: offsets.map((offset) => {
 			const unit = char_to_utf16_offset(before, offset);
 			const mapped = unit <= unit_start ? unit : unit >= unit_end ? unit + shift : unit_start;
-			return char_offset_up(content, mapped);
+			return utf16_to_char_offset_up(content, mapped);
 		})
 	};
 }
