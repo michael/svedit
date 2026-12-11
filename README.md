@@ -46,6 +46,10 @@ import '@svedit/vue/svedit.css'; // Vue
 
 If you prefer to start from a running app, the [hello-svedit](https://github.com/michael/hello-svedit) template is a minimal SvelteKit project; for React and Vue, the demos in [`packages/react/src/routes`](packages/react/src/routes) and [`packages/vue/src/routes`](packages/vue/src/routes) are the reference. The demos share one schema ([`demo_schema.ts`](packages/demo-shared/src/demo_schema.ts)); each has its own config ([`demo_config.ts`](packages/svelte/src/routes/demo_config.ts)), toolbar and overlays you can copy and adapt.
 
+### Browser support
+
+Node gaps and their markers are placed with CSS anchor positioning, and their insets use `sign()`, `abs()` and `anchor-size()` as well. That sets the minimum to Chrome and Edge 138, Safari 26 and Firefox 147. Chromium browsers from 125 to 137 support anchor positioning but not all of these functions in an inset: there the gap and marker insets are invalid, so gap hit areas and insertion markers collapse, in column layouts too. Chromium-based browsers that lag behind Chrome's releases are affected the same way.
+
 ## Quick start
 
 A Svedit app has three framework-neutral parts — a schema, a document and a config — plus one node component per node type and a page that mounts `<Svedit>`. The schema and document below are shared by all three examples.
