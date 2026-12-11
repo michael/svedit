@@ -50,6 +50,19 @@ export function is_chrome_desktop_browser(): boolean {
 }
 
 /**
+ * Whether an event comes from a form field (an input, textarea or select),
+ * such as a form an app renders inside the canvas. A form field edits itself,
+ * so the editor leaves its input, composition and clipboard events alone.
+ *
+ * Reads the innermost target of an open shadow tree, so a field inside a web
+ * component counts as well. A field in a closed shadow tree is not seen.
+ */
+export function is_form_field_event(event: Event): boolean {
+	const target = event.composedPath()[0] ?? event.target;
+	return target instanceof Element && !!target.closest('input, textarea, select');
+}
+
+/**
  * Get the length of a string in grapheme clusters, so emojis and other
  * complex Unicode sequences count as single characters.
  *

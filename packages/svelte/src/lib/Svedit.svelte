@@ -1,6 +1,6 @@
 <script lang="ts" generics="S extends DocumentSchema">
 	import { flushSync, getContext, onDestroy, setContext, untrack } from 'svelte';
-	import { copy_selection, paste } from '@svedit/core';
+	import { copy_selection, paste, is_form_field_event, is_selection_collapsed } from '@svedit/core';
 	import {
 		read_selection,
 		read_target_selection,
@@ -54,6 +54,13 @@
 	let last_rendered_selection: string | null = null;
 	// Set when a selection change comes from the DOM, which is already in place
 	let selection_source_is_dom = false;
+	// Set by a pointer down inside the canvas, cleared when the canvas gains
+	// or loses focus
+	let pointer_down_inside = false;
+	// Set when a click returns focus to the canvas from an element inside it
+	// (an input, a <summary>). The browser places the clicked caret, so the
+	// render on refocus must not put the old selection back over it.
+	let focus_returned_by_pointer = false;
 
 	/** Expose function so parent can call it */
 	export { focus_canvas };
@@ -97,6 +104,8 @@
 	const is_focus_inside = () => !!canvas_el?.contains(document.activeElement);
 
 	function onbeforeinput(event: InputEvent) {
+		// Read mode has no editing host of its own, and a form field edits itself
+		if (!editable || is_form_field_event(event)) return;
 		// Let the native undo through that oncompositionend triggers
 		if (event.inputType === 'historyUndo' && is_composing) return;
 		// While composing, only remember where the composition started;
@@ -109,7 +118,8 @@
 	}
 
 	/** Composition (e.g. dead keys for accents) starts */
-	function oncompositionstart() {
+	function oncompositionstart(event: CompositionEvent) {
+		if (!editable || is_form_field_event(event)) return;
 		if (session.selection?.type !== 'text') {
 			window.getSelection()?.removeAllRanges();
 			setTimeout(() => render_selection(session, canvas_el), 0);
@@ -122,16 +132,28 @@
 
 	/** Composition (e.g. 'à' after a backtick) is complete */
 	function oncompositionend(event: CompositionEvent) {
+		if (is_form_field_event(event)) return;
+		// Read mode never starts a composition and applies none, but one that
+		// started while editing must still end, or keydowns stay skipped
+		if (!editable) {
+			if (is_composing) end_composition();
+			before_composition_selection = null;
+			return;
+		}
 		if (!is_focus_inside()) return;
 		if (session.selection?.type === 'text' && canvas_el) {
 			apply_composition(session, canvas_el, before_composition_selection, event.data);
-			// A little timeout keeps Safari from handling the Enter that confirmed a diacritic
-			setTimeout(() => {
-				if (key_mapper) key_mapper.skip_onkeydown = false;
-				is_composing = false;
-			}, 100);
+			end_composition();
 		}
 		before_composition_selection = null;
+	}
+
+	function end_composition() {
+		// A little timeout keeps Safari from handling the Enter that confirmed a diacritic
+		setTimeout(() => {
+			if (key_mapper) key_mapper.skip_onkeydown = false;
+			is_composing = false;
+		}, 100);
 	}
 
 	/** Map the DOM selection to the model */
@@ -151,7 +173,10 @@
 	}
 
 	function oncopy(event: ClipboardEvent, delete_selection = false) {
-		if (!editable || !is_focus_inside()) return;
+		if (!editable || !is_focus_inside() || is_form_field_event(event)) return;
+		// A caret selects nothing: let the event pass, so neither the clipboard
+		// nor the document changes (a cut would delete like Backspace)
+		if (!session.selection || is_selection_collapsed(session.selection)) return;
 		event.preventDefault();
 		event.stopPropagation();
 		copy_selection(session, event.clipboardData);
@@ -163,7 +188,7 @@
 	}
 
 	function onpaste(event: ClipboardEvent) {
-		if (!editable || !is_focus_inside()) return;
+		if (!editable || !is_focus_inside() || is_form_field_event(event)) return;
 		event.preventDefault();
 		paste(session, event.clipboardData, root_path);
 	}
@@ -171,8 +196,17 @@
 	// flushSync removes or renders selection highlight spans immediately:
 	// before the browser processes a click's selection on focus, and before a
 	// popover anchors itself to the highlight on blur.
-	function handle_canvas_focus() {
+	function handle_canvas_focus(event: FocusEvent) {
+		// Only a click: focus that returns by keyboard or script gets the model selection
+		focus_returned_by_pointer =
+			pointer_down_inside &&
+			!canvas_focused &&
+			event.relatedTarget instanceof Node &&
+			!!canvas_el?.contains(event.relatedTarget);
+		pointer_down_inside = false;
 		flushSync(() => (canvas_focused = true));
+		// The flush above ran the render: the flag never reaches a later one
+		focus_returned_by_pointer = false;
 		if (key_mapper && !pushed_keymap) {
 			pushed_keymap = session.keymap;
 			key_mapper.push_scope(pushed_keymap);
@@ -180,6 +214,7 @@
 	}
 
 	function handle_canvas_blur() {
+		pointer_down_inside = false;
 		flushSync(() => (canvas_focused = false));
 		remove_keymap();
 	}
@@ -219,7 +254,7 @@
 		void session.doc;
 		const dom_driven = selection_source_is_dom;
 		selection_source_is_dom = false;
-		if (!canvas_focused) return;
+		if (!canvas_focused || focus_returned_by_pointer) return;
 		const snapshot = JSON.stringify(selection);
 		untrack(() =>
 			render_selection(
@@ -248,6 +283,8 @@
 		the tap focuses the canvas, so a fresh document needs "text" for the
 		first tap into text to open the keyboard.
 	-->
+	<!-- The pointer down only marks where a focus return comes from -->
+	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div
 		class="svedit-canvas {css_class}"
 		class:hide-selection={editable && session.selection?.type === 'node'}
@@ -260,6 +297,7 @@
 		{oncompositionend}
 		onfocus={handle_canvas_focus}
 		onblur={handle_canvas_blur}
+		onpointerdown={() => (pointer_down_inside = true)}
 		inputmode={session.selection && session.selection.type !== 'text' ? 'none' : 'text'}
 		contenteditable={editable ? 'true' : 'false'}
 		tabindex="-1"

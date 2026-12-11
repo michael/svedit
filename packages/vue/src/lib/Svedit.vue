@@ -14,6 +14,8 @@ import {
 import {
 	copy_selection,
 	paste,
+	is_form_field_event,
+	is_selection_collapsed,
 	read_selection,
 	read_target_selection,
 	render_selection,
@@ -78,6 +80,14 @@ let last_rendered_selection_snapshot: string | null = null;
 // to the model. The selection watcher consumes-and-clears it to skip
 // rerender on DOM-driven changes (the DOM is already in place).
 let selection_source_is_dom = false;
+// Set by a pointer down inside the canvas, cleared when the canvas gains or
+// loses focus.
+let pointer_down_inside = false;
+// Set when a click returns focus to the canvas from an element inside it (an
+// input, a <summary>). The browser places the clicked caret, so the render on
+// refocus must not put the old selection back over it. The selection watcher
+// consumes-and-clears it.
+let focus_returned_by_pointer = false;
 
 // let is_mobile = computed(() => is_mobile_browser());
 // let is_chrome_desktop = computed(() => is_chrome_desktop_browser());
@@ -126,6 +136,8 @@ watchEffect(
 );
 
 function onbeforeinput(event: InputEvent) {
+	// Read mode has no editing host of its own, and a form field edits itself
+	if (!editable.value || is_form_field_event(event)) return;
 	// Let the native undo through that oncompositionend triggers
 	if (event.inputType === 'historyUndo' && is_composing.value) return;
 	// While composing, only remember where the composition started;
@@ -141,7 +153,8 @@ function onbeforeinput(event: InputEvent) {
  * Handles composition start events for input methods like dead keys
  * This occurs when user starts typing a composed character (e.g., backtick for accents)
  */
-function oncompositionstart(/*event*/) {
+function oncompositionstart(event: CompositionEvent) {
+	if (!editable.value || is_form_field_event(event)) return;
 	if (props.session.selection?.type !== 'text') {
 		// Remove all ranges - completely clears the selection
 		window.getSelection()?.removeAllRanges();
@@ -166,22 +179,33 @@ function oncompositionstart(/*event*/) {
  */
 function oncompositionend(event: CompositionEvent) {
 	const session = props.session;
+	if (is_form_field_event(event)) return;
+	// Read mode never starts a composition and applies none, but one that
+	// started while editing must still end, or keydowns stay skipped
+	if (!editable.value) {
+		if (is_composing.value) end_composition();
+		before_composition_selection = null;
+		return;
+	}
 	if (!canvas_el.value?.contains(document.activeElement)) return;
 	if (session.selection?.type === 'text') {
 		apply_composition(session, canvas_el.value, before_composition_selection, event.data);
-
-		// NOTE: We need a little timeout to nudge Safari into not handling the
-		// ENTER press when confirming a diacritic
-		setTimeout(() => {
-			if (key_mapper) key_mapper.skip_onkeydown = false;
-			is_composing.value = false;
-		}, 100);
+		end_composition();
 	}
 
 	// Reset before_composition_selection, so we are ready for capturing the starting selection
 	// of the next composition.
 	before_composition_selection = null;
 	return;
+}
+
+function end_composition() {
+	// NOTE: We need a little timeout to nudge Safari into not handling the
+	// ENTER press when confirming a diacritic
+	setTimeout(() => {
+		if (key_mapper) key_mapper.skip_onkeydown = false;
+		is_composing.value = false;
+	}, 100);
 }
 
 // Map DOM selection to internal model
@@ -211,6 +235,10 @@ function oncopy(event: ClipboardEvent, delete_selection = false) {
 	// Only handle copy events if editable and focus is within the canvas
 	if (!editable.value) return;
 	if (!canvas_el.value?.contains(document.activeElement)) return;
+	if (is_form_field_event(event)) return;
+	// A caret selects nothing: let the event pass, so neither the clipboard
+	// nor the document changes (a cut would delete like Backspace)
+	if (!session.selection || is_selection_collapsed(session.selection)) return;
 
 	event.preventDefault();
 	event.stopPropagation();
@@ -228,6 +256,7 @@ async function onpaste(event: ClipboardEvent) {
 	// Only handle paste events if editable and focus is within the canvas
 	if (!editable.value) return;
 	if (!canvas_el.value?.contains(document.activeElement)) return;
+	if (is_form_field_event(event)) return;
 	event.preventDefault();
 	await paste(session, event.clipboardData, props.path);
 }
@@ -241,7 +270,14 @@ let pushed_keymap: Keymap | null = null;
 // The focused state flips synchronously; Vue flushes the DOM update (e.g.
 // removal of selection highlight spans) in the microtask right after this
 // event handler, before the browser processes the click's selection.
-function handle_canvas_focus() {
+function handle_canvas_focus(event: FocusEvent) {
+	// Only a click: focus that returns by keyboard or script gets the model selection
+	focus_returned_by_pointer =
+		pointer_down_inside &&
+		!canvas_focused.value &&
+		event.relatedTarget instanceof Node &&
+		!!canvas_el.value?.contains(event.relatedTarget);
+	pointer_down_inside = false;
 	canvas_focused.value = true;
 	if (key_mapper && !pushed_keymap) {
 		pushed_keymap = props.session.keymap;
@@ -251,6 +287,7 @@ function handle_canvas_focus() {
 
 // Handle blur - remove the document's keymap from the stack.
 function handle_canvas_blur() {
+	pointer_down_inside = false;
 	canvas_focused.value = false;
 	if (key_mapper && pushed_keymap) {
 		key_mapper.remove_scope(pushed_keymap);
@@ -276,7 +313,9 @@ watch(
 	() => {
 		const dom_driven = selection_source_is_dom;
 		selection_source_is_dom = false;
-		if (!canvas_focused.value) return;
+		const returned_by_pointer = focus_returned_by_pointer;
+		focus_returned_by_pointer = false;
+		if (!canvas_focused.value || returned_by_pointer) return;
 		const selection_snapshot = JSON.stringify(props.session.selection);
 		const should_scroll_selection_into_view =
 			!dom_driven && selection_snapshot !== last_rendered_selection_snapshot;
@@ -346,6 +385,7 @@ onBeforeUnmount(() => {
 			@compositionend="oncompositionend"
 			@focus="handle_canvas_focus"
 			@blur="handle_canvas_blur"
+			@pointerdown="pointer_down_inside = true"
 		>
 			<component :is="RootComponent" :path="path" />
 		</div>
