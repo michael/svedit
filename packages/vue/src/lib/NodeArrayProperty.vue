@@ -241,13 +241,12 @@ export default defineComponent({
 		}
 
 		// The node selection in this array. Its gaps read their endpoints from
-		// here, so a selection change re-evaluates only the gaps of the arrays
-		// it enters, leaves or moves in.
+		// here. Read through the owning node's focus cell, so a selection
+		// change re-evaluates only the arrays (and their gaps) of the nodes it
+		// enters, leaves or moves in, not every array on every caret move.
 		const node_selection = computed<NodeSelection | null>(() => {
-			const selection = svedit.session.selection;
-			return selection?.type === 'node' && serialize_path(selection.path) === path_str.value
-				? selection
-				: null;
+			const selection = svedit.session.selection_at(props.path);
+			return selection?.type === 'node' ? selection : null;
 		});
 		// Mirrors the TextProperty pattern: a `focused` class follows
 		// the model selection. Used by the CSS rule below to hide the empty-array

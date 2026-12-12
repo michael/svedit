@@ -4,7 +4,6 @@ import type { PropType, VNode } from 'vue';
 import {
 	char_slice,
 	get_char_length,
-	paths_equal,
 	serialize_path,
 	get_selection_range,
 	calculate_fragment_ranges
@@ -47,12 +46,9 @@ export default defineComponent({
 		const owner = inject<NodeAnchorContext | undefined>('node_anchor', undefined);
 		const anchored = computed(() => owner?.anchored ?? true);
 
-		const is_focused = computed(() => {
-			return (
-				svedit.session.selection?.type === 'text' &&
-				paths_equal(props.path, svedit.session.selection.path)
-			);
-		});
+		// Only re-evaluates while the selection is in the node owning this text
+		const selection = computed(() => svedit.session.selection_at(props.path));
+		const is_focused = computed(() => selection.value?.type === 'text');
 
 		const plain_text = computed(() => svedit.session.get(props.path).content);
 		// A string has zero grapheme clusters iff it has zero code units, so a
@@ -63,12 +59,8 @@ export default defineComponent({
 		);
 
 		const is_collapsed = computed(() => {
-			const selection = svedit.session.selection;
-			return (
-				is_focused.value &&
-				selection?.type === 'text' &&
-				selection.anchor_offset === selection.focus_offset
-			);
+			const current = selection.value;
+			return current?.type === 'text' && current.anchor_offset === current.focus_offset;
 		});
 
 		// Get selection highlight range if it does not touch marks.
@@ -81,7 +73,7 @@ export default defineComponent({
 			if (is_collapsed.value) return null;
 			if (!is_focused.value) return null;
 			if (svedit.session.selected_marks.length > 0) return null;
-			const sel = svedit.session.selection;
+			const sel = selection.value;
 			if (!sel || sel.type !== 'text') return null;
 			return get_selection_range(sel);
 		});

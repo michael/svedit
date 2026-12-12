@@ -85,17 +85,11 @@ export default defineComponent({
 		});
 		const is_first = computed(() => node_array_meta && child_index.value === 0);
 		// Marks the node inside a node selection, whose native highlight is
-		// hidden. selection_at only re-evaluates while the selection is in the
-		// node owning this node's array.
-		const selected = computed(() => {
-			if (child_index.value < 0) return false;
-			const selection = svedit.session.selection_at(props.path.slice(0, -1));
-			return (
-				selection?.type === 'node' &&
-				child_index.value >= Math.min(selection.anchor_offset, selection.focus_offset) &&
-				child_index.value < Math.max(selection.anchor_offset, selection.focus_offset)
-			);
-		});
+		// hidden. Read from the node's pin, so a node selection moving in a
+		// large array updates only the nodes entering or leaving it.
+		const selected = computed(
+			() => child_index.value >= 0 && svedit.visibility_registry.is_selected(path_str.value)
+		);
 		// Marks the node the selection lies inside, at any depth, and the nodes
 		// on either side of a node caret. Items read their pins, so only the
 		// nodes whose state flips update; the few nodes outside node arrays

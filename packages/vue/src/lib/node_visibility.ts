@@ -358,6 +358,11 @@ class VisibilityRegistry {
 		return this.#pins.has(path_str);
 	}
 
+	/** Whether the node at a serialized path lies inside a node selection. */
+	is_selected(path_str: string): boolean {
+		return this.#pins.get(path_str) === 'selected';
+	}
+
 	/**
 	 * Whether the node at a serialized path holds the selection at any
 	 * depth, see selection_holds.
@@ -690,6 +695,7 @@ export type VisibilityRegistryApi = {
 	set_array_keys(array: NodeArrayState, path: string, keys: string[]): void;
 	release_array(array: NodeArrayState): void;
 	is_pinned(path_str: string): boolean;
+	is_selected(path_str: string): boolean;
 	holds_selection(path_str: string): boolean;
 	caret_side(path_str: string): 'before' | 'after' | null;
 	track_node(array: NodeArrayState | null, key: string): (el: HTMLElement) => () => void;

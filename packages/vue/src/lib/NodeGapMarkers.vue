@@ -3,7 +3,7 @@ import { computed, defineComponent, h, inject } from 'vue';
 import type { PropType, VNode } from 'vue';
 import NodeCaret from './NodeCaret.vue';
 import { PATH_SEPARATOR, serialize_path } from '@svedit/core';
-import type { DocumentPath, SveditRenderContext } from './types.js';
+import type { DocumentPath, NodeArrayRenderContext, SveditRenderContext } from './types.js';
 
 /**
  * ┌─────────────────────────────────────────────────────────────────┐
@@ -80,10 +80,14 @@ export default defineComponent({
 		const path_str = computed(() => serialize_path(props.path));
 		const visible = computed(() => svedit.visibility_registry.get_array_indices(path_str.value));
 
+		// The node array this belongs to (rendered inside it). Its node
+		// selection only changes when the selection enters, moves in or leaves
+		// the array's owner, so caret moves elsewhere don't wake every marker list.
+		const node_array = inject<NodeArrayRenderContext | undefined>('node_array_meta', undefined);
 		const caret_gap_key = computed(() => {
-			const s = svedit.session.selection;
+			const s = node_array ? node_array.node_selection : svedit.session.selection_at(props.path);
 			if (s?.type !== 'node' || s.anchor_offset !== s.focus_offset) return null;
-			return `${serialize_path(s.path)}-gap-${s.anchor_offset}`;
+			return `${path_str.value}-gap-${s.anchor_offset}`;
 		});
 
 		const my_gaps = computed(() => {

@@ -212,9 +212,10 @@ export default function NodeArrayProperty({
 		// the model selection. Used by the CSS rule in NodeArrayProperty.css
 		// to hide the empty-array NodeGap while the caret is in the
 		// placeholder, so its <br> isn't a second arrow-key stop (issue #260).
-		const selection = session.selection;
-		const node_selection =
-			selection?.type === 'node' && serialize_path(selection.path) === path_str ? selection : null;
+		// Read through the owning node's focus cell, so caret moves elsewhere
+		// don't re-run this selector for every array.
+		const selection = session.selection_at(path);
+		const node_selection = selection?.type === 'node' ? selection : null;
 		// Cardinality from the schema (min_items / max_items). A full array
 		// has no room for another node, so its gaps and markers offer no
 		// insertion point; at-min lets consumers style an array that can't

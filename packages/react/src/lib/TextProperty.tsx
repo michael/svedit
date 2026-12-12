@@ -2,7 +2,6 @@ import { useContext, useMemo } from 'react';
 import {
 	char_slice,
 	get_char_length,
-	paths_equal,
 	serialize_path,
 	get_selection_range,
 	calculate_fragment_ranges
@@ -86,9 +85,10 @@ export default function TextProperty({
 	const { session, text, is_focused, is_empty, highlight_start, highlight_end, node_components } =
 		useSvedit((context) => {
 			const session = context.session;
-			const selection = session.selection;
+			// Only re-runs while the selection is in the node owning this text
+			const selection = session.selection_at(path);
 			const text: Text = session.get(path);
-			const is_focused = selection?.type === 'text' && paths_equal(path, selection.path);
+			const is_focused = selection?.type === 'text';
 			// A string has zero grapheme clusters iff it has zero code units, so a
 			// plain length check avoids a full Intl.Segmenter pass (this runs for
 			// every text property on every document change).
