@@ -23,7 +23,7 @@ import DefaultNodeGap from './NodeGap.vue';
 import DefaultNodeGapMarkers from './NodeGapMarkers.vue';
 import { vAttach } from './attach.js';
 import { EMPTY_KEY } from './node_visibility.js';
-import { item_keys, style_to_string } from './vue_utils.js';
+import { item_keys, rooted_path, style_to_string } from './vue_utils.js';
 import type {
 	DocumentPath,
 	NodeArrayAttachmentContext,
@@ -105,7 +105,12 @@ export default defineComponent({
 		// NodeGap's should_position_gap call to avoid N+1 joins per render.
 		const path_str = computed(() => serialize_path(props.path));
 
-		const raw_value = computed(() => svedit.session.get(props.path));
+		// The array carries its anchor name while its owning node does (always
+		// outside nodes), and its first two nodes carry theirs while it does
+		const owner = inject<NodeAnchorContext | undefined>('node_anchor', undefined);
+		// Rooted at the owning node, so index shifts of the owner don't re-read it
+		const rooted = rooted_path(() => props.path, owner);
+		const raw_value = computed(() => svedit.session.get(rooted.value));
 		const node_ids = computed<NodeId[]>(() => raw_value.value.nodes);
 		const marks = computed<Mark[]>(() => raw_value.value.marks);
 		const annotations = computed<Attachment[]>(() => raw_value.value.annotations);
@@ -143,9 +148,6 @@ export default defineComponent({
 		// Keyed by id and occurrence, so repeated references keep stable keys
 		const keys = computed(() => item_keys(node_ids.value));
 
-		// The array carries its anchor name while its owning node does (always
-		// outside nodes), and its first two nodes carry theirs while it does
-		const owner = inject<NodeAnchorContext | undefined>('node_anchor', undefined);
 		const anchored = computed(() => owner?.anchored ?? true);
 
 		// Registry state, by item key. The keys and path reach the registry
@@ -247,8 +249,10 @@ export default defineComponent({
 		// change re-evaluates only the arrays (and their gaps) of the nodes it
 		// enters, leaves or moves in, not every array on every caret move.
 		const node_selection = computed<NodeSelection | null>(() => {
-			const selection = svedit.session.selection_at(props.path);
-			return selection?.type === 'node' ? selection : null;
+			const selection = svedit.session.selection_in(rooted.value.slice(0, -1));
+			return selection?.type === 'node' && paths_equal(selection.path, props.path)
+				? selection
+				: null;
 		});
 		// Per-offset flags for the items: the offsets holding a node selection
 		// endpoint, and the index of the last node. A component checks its own
@@ -281,7 +285,7 @@ export default defineComponent({
 		// Cardinality from the schema (min_items / max_items). A full array has
 		// no room for another node, so its gaps and markers offer no insertion
 		// point; at-min lets consumers style an array that can't lose a node.
-		const definition = computed(() => svedit.session.inspect(props.path));
+		const definition = computed(() => svedit.session.inspect(rooted.value));
 		const full = computed(() => {
 			const length = node_ids.value.length;
 			return !fits_cardinality(definition.value, length + 1, length);

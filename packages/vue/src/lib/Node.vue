@@ -46,7 +46,6 @@ export default defineComponent({
 	setup(props, { attrs, slots }) {
 		const svedit = inject<SveditRenderContext>('svedit')!;
 
-		const node = computed(() => svedit.session.get(props.path));
 		const path_str = computed(() => serialize_path(props.path));
 
 		const node_array_meta = inject<NodeArrayRenderContext | undefined>(
@@ -63,6 +62,15 @@ export default defineComponent({
 		// element keeps its key while its index shifts, see NodeArrayProperty.
 		const item_key = computed(() =>
 			child_index.value < 0 ? undefined : node_array_meta!.item_key(child_index.value)
+		);
+		// An item reads its node by id (from its key), so it depends on the
+		// node, not on the slot of its index, and index shifts don't notify it
+		const own_id = computed(() => {
+			const key = item_key.value;
+			return key === undefined ? undefined : key.slice(0, key.lastIndexOf(':'));
+		});
+		const node = computed(() =>
+			svedit.session.get(own_id.value === undefined ? props.path : [own_id.value])
 		);
 		// Outside node arrays nodes always carry their anchor name, else while
 		// near the viewport, pinned by the selection, or as one of the first two
@@ -81,6 +89,12 @@ export default defineComponent({
 		provide<NodeAnchorContext>('node_anchor', {
 			get anchored() {
 				return anchored.value;
+			},
+			get id() {
+				return own_id.value ?? node.value?.id;
+			},
+			get path() {
+				return props.path;
 			}
 		});
 		const is_first = computed(() => node_array_meta && child_index.value === 0);

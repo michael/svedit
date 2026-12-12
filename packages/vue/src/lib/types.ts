@@ -4,6 +4,7 @@ import type {
 	DocumentPath,
 	DocumentSchema,
 	NodeArrayAttachmentContext,
+	NodeId,
 	NodeSelection
 } from '@svedit/core';
 
@@ -137,4 +138,8 @@ export type NodeArrayRenderContext = {
 export type NodeAnchorContext = {
 	/** Whether the node carries its anchor name, which its properties follow */
 	anchored: boolean;
+	/** The node's id, see rooted_path */
+	id: NodeId | undefined;
+	/** The node's path */
+	path: DocumentPath;
 };

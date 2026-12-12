@@ -4,11 +4,12 @@ import type { PropType, VNode } from 'vue';
 import {
 	char_slice,
 	get_char_length,
+	paths_equal,
 	serialize_path,
 	get_selection_range,
 	calculate_fragment_ranges
 } from '@svedit/core';
-import { style_to_string } from './vue_utils.js';
+import { rooted_path, style_to_string } from './vue_utils.js';
 import type {
 	DocumentPath,
 	Mark,
@@ -46,11 +47,16 @@ export default defineComponent({
 		const owner = inject<NodeAnchorContext | undefined>('node_anchor', undefined);
 		const anchored = computed(() => owner?.anchored ?? true);
 
+		// Rooted at the owning node, so index shifts of the owner don't re-read it
+		const rooted = rooted_path(() => props.path, owner);
 		// Only re-evaluates while the selection is in the node owning this text
-		const selection = computed(() => svedit.session.selection_at(props.path));
+		const selection = computed(() => {
+			const current = svedit.session.selection_in(rooted.value.slice(0, -1));
+			return current && paths_equal(current.path, props.path) ? current : null;
+		});
 		const is_focused = computed(() => selection.value?.type === 'text');
 
-		const plain_text = computed(() => svedit.session.get(props.path).content);
+		const plain_text = computed(() => svedit.session.get(rooted.value).content);
 		// A string has zero grapheme clusters iff it has zero code units, so a
 		// plain length check avoids a full Intl.Segmenter pass (this computed
 		// re-runs for every text property on every document change).
@@ -80,8 +86,8 @@ export default defineComponent({
 
 		const fragments = computed(() =>
 			get_fragments(
-				svedit.session.get(props.path).content,
-				svedit.session.get(props.path).marks,
+				svedit.session.get(rooted.value).content,
+				svedit.session.get(rooted.value).marks,
 				selection_highlight_range.value
 			)
 		);
