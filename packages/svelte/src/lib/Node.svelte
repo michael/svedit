@@ -54,6 +54,14 @@
 		`--node-anchor: --${path_str}; --node-box: --box-${path_str};`;
 	// Marks the node inside a node selection, whose native highlight is hidden
 	let selected = $derived(!!pin && svedit.visibility_registry.is_selected(pin));
+	// A selected node gets its selection frame while it is named
+	$effect(() => {
+		if (!selected || !anchored) return;
+		const name = serialize_path(path);
+		const frames = svedit.visibility_registry.selection_frames;
+		frames.add(name);
+		return () => frames.delete(name);
+	});
 	// Marks the node the selection lies inside, at any depth, and the nodes
 	// on either side of a node caret. Items read their pins, so only the
 	// nodes whose state flips update; the few nodes outside node arrays

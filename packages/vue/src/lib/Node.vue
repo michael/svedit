@@ -1,5 +1,14 @@
 <script lang="ts">
-import { computed, defineComponent, h, inject, normalizeClass, provide, withDirectives } from 'vue';
+import {
+	computed,
+	defineComponent,
+	h,
+	inject,
+	normalizeClass,
+	provide,
+	watchEffect,
+	withDirectives
+} from 'vue';
 import type { PropType } from 'vue';
 import { selection_holds, serialize_path } from '@svedit/core';
 import { vAttach } from './attach.js';
@@ -104,6 +113,14 @@ export default defineComponent({
 		const selected = computed(
 			() => child_index.value >= 0 && svedit.visibility_registry.is_selected(path_str.value)
 		);
+		// A selected node gets its selection frame while it is named
+		watchEffect((on_cleanup) => {
+			if (!selected.value || !anchored.value) return;
+			const name = path_str.value;
+			const frames = svedit.visibility_registry.selection_frames;
+			frames.add(name);
+			on_cleanup(() => frames.delete(name));
+		});
 		// Marks the node the selection lies inside, at any depth, and the nodes
 		// on either side of a node caret. Items read their pins, so only the
 		// nodes whose state flips update; the few nodes outside node arrays

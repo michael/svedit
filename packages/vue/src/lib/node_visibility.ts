@@ -138,11 +138,15 @@ export class NodeArrayState {
 
 /**
  * Why a node is pinned: it holds the selection (`holds`, see
- * selection_holds), lies inside a node selection (`selected`), lies next
- * to a node caret (`caret_before` / `caret_after`, see caret_side), or
- * borders an expanded node selection (`pinned`).
+ * selection_holds), lies inside a node selection (`selected`, or
+ * `selected_end` for its first and last node), lies next to a node caret
+ * (`caret_before` / `caret_after`, see caret_side), or borders an expanded
+ * node selection (`pinned`). All but `selected` keep the node's anchor
+ * name wherever it is; the nodes inside a node selection are named only
+ * while near the viewport, so selecting thousands of nodes costs what the
+ * visible ones cost.
  */
-type Pin = 'pinned' | 'selected' | 'holds' | 'caret_before' | 'caret_after';
+type Pin = 'pinned' | 'selected' | 'selected_end' | 'holds' | 'caret_before' | 'caret_after';
 
 /**
  * The serialized paths of the nodes holding or containing a selection,
@@ -169,7 +173,13 @@ function get_selection_pins(
 				const node_path = [...path, index];
 				const side = start === end ? caret_side(selection, node_path) : null;
 				const pin: Pin =
-					index >= start && index < end ? 'selected' : side ? `caret_${side}` : 'pinned';
+					index >= start && index < end
+						? index === start || index === end - 1
+							? 'selected_end'
+							: 'selected'
+						: side
+							? `caret_${side}`
+							: 'pinned';
 				pins.set(serialize_path(node_path), pin);
 			}
 		} catch {
@@ -353,15 +363,28 @@ class VisibilityRegistry {
 		else set.delete(index);
 	}
 
-	/** Whether the node at a serialized path holds or contains the selection. */
+	/**
+	 * Whether the node at a serialized path keeps its anchor name wherever
+	 * it is: it holds or borders the selection, or ends a node selection
+	 * (see Pin).
+	 */
 	is_pinned(path_str: string): boolean {
-		return this.#pins.has(path_str);
+		const pin = this.#pins.get(path_str);
+		return pin !== undefined && pin !== 'selected';
 	}
 
 	/** Whether the node at a serialized path lies inside a node selection. */
 	is_selected(path_str: string): boolean {
-		return this.#pins.get(path_str) === 'selected';
+		const pin = this.#pins.get(path_str);
+		return pin === 'selected' || pin === 'selected_end';
 	}
+
+	/**
+	 * The anchor names of the selected nodes that are named, which get a
+	 * selection frame (see NodeSelectionMarkers): selected nodes far from the
+	 * viewport have no anchor name and need no frame.
+	 */
+	readonly selection_frames: Set<string> = shallowReactive(new Set());
 
 	/**
 	 * Whether the node at a serialized path holds the selection at any
@@ -696,6 +719,7 @@ export type VisibilityRegistryApi = {
 	release_array(array: NodeArrayState): void;
 	is_pinned(path_str: string): boolean;
 	is_selected(path_str: string): boolean;
+	readonly selection_frames: Set<string>;
 	holds_selection(path_str: string): boolean;
 	caret_side(path_str: string): 'before' | 'after' | null;
 	track_node(array: NodeArrayState | null, key: string): (el: HTMLElement) => () => void;

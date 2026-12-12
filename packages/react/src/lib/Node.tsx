@@ -178,6 +178,12 @@ export default function Node({
 		return { node, is_first, is_last, range_classes, selected, holds_path };
 	}, shallow_equal);
 
+	// A selected node gets its selection frame while it is named
+	useLayoutEffect(() => {
+		if (!selected || !anchored) return;
+		return registry.frame_selected(path_str);
+	}, [registry, selected, anchored, path_str]);
+
 	// Registered by item key, so index shifts don't register the node again
 	const ref = useAttach(
 		key === undefined ? `path:${path_str}` : `item:${key}`,

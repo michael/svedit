@@ -161,11 +161,15 @@ export class NodeArrayState {
 
 /**
  * Why an item is pinned: it holds the selection (`holds`, see
- * selection_holds), lies inside a node selection (`selected`), lies next
- * to a node caret (`caret_before` / `caret_after`, see caret_side), or
- * borders an expanded node selection (`pinned`).
+ * selection_holds), lies inside a node selection (`selected`, or
+ * `selected_end` for its first and last item), lies next to a node caret
+ * (`caret_before` / `caret_after`, see caret_side), or borders an expanded
+ * node selection (`pinned`). All but `selected` keep the item's anchor
+ * name wherever it is; the items inside a node selection are named only
+ * while near the viewport, so selecting thousands of nodes costs what the
+ * visible ones cost.
  */
-type Pin = 'pinned' | 'selected' | 'holds' | 'caret_before' | 'caret_after';
+type Pin = 'pinned' | 'selected' | 'selected_end' | 'holds' | 'caret_before' | 'caret_after';
 type Lookup = <T>(path: Selection['path']) => T;
 
 /**
@@ -240,7 +244,13 @@ function get_selection_pins(selection: Selection | null, get: Lookup): Map<strin
 				if (index < start - 1) continue;
 				const side = start === end ? caret_side(selection, [...path, index]) : null;
 				const pin: Pin =
-					index >= start && index < end ? 'selected' : side ? `caret_${side}` : 'pinned';
+					index >= start && index < end
+						? index === start || index === end - 1
+							? 'selected_end'
+							: 'selected'
+						: side
+							? `caret_${side}`
+							: 'pinned';
 				pins.set(pin_key(scope, `${nodes[index]}:${occurrence}`), pin);
 			}
 		}
@@ -385,9 +395,39 @@ class VisibilityRegistry {
 		if (path_str !== null) this.#array_stores.get(path_str)?.notify();
 	}
 
-	/** Whether the item (see pin_key) holds or contains the selection. */
+	/**
+	 * Whether the item (see pin_key) keeps its anchor name wherever it is:
+	 * it holds or borders the selection, or ends a node selection (see Pin).
+	 */
 	is_pinned(key: string): boolean {
-		return this.#pinned.has(key);
+		const pin = this.#pinned.get(key);
+		return pin !== undefined && pin !== 'selected';
+	}
+
+	/**
+	 * The anchor names of the selected nodes that are named, which get a
+	 * selection frame (see NodeSelectionMarkers): selected nodes far from the
+	 * viewport have no anchor name and need no frame. `frames_store`
+	 * notifies changes; the list keeps its identity until one.
+	 */
+	frames_store = new Store();
+	#frames: Set<string> = new Set();
+	#frames_list: string[] | null = [];
+
+	get selection_frames(): string[] {
+		return (this.#frames_list ??= [...this.#frames]);
+	}
+
+	/** Gives the named selected node `name` a selection frame; returns its removal. */
+	frame_selected(name: string): () => void {
+		this.#frames.add(name);
+		this.#frames_list = null;
+		this.frames_store.notify();
+		return () => {
+			this.#frames.delete(name);
+			this.#frames_list = null;
+			this.frames_store.notify();
+		};
 	}
 
 	/**
@@ -783,6 +823,9 @@ export type VisibilityRegistryApi = {
 	get_array_indices(array_path_str: string): Set<number>;
 	get_array_store(array_path_str: string): Store;
 	is_pinned(key: string): boolean;
+	frames_store: Store;
+	readonly selection_frames: string[];
+	frame_selected(name: string): () => void;
 	holds_selection(key: string): boolean;
 	caret_side(key: string): 'before' | 'after' | null;
 	update_array(array: NodeArrayState, path_str: string, keys: readonly string[]): void;

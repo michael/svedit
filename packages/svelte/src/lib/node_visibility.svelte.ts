@@ -41,6 +41,7 @@
  */
 
 import { untrack } from 'svelte';
+import { SvelteSet } from 'svelte/reactivity';
 import { caret_side } from '@svedit/core';
 import type { DocumentPath, NodeId, Selection } from './types.js';
 
@@ -256,11 +257,15 @@ export class NodeArrayState {
 
 /**
  * Why an item is pinned: it holds the selection (`holds`, see
- * selection_holds), lies inside a node selection (`selected`), lies next
- * to a node caret (`caret_before` / `caret_after`, see caret_side), or
- * borders an expanded node selection (`pinned`).
+ * selection_holds), lies inside a node selection (`selected`, or
+ * `selected_end` for its first and last item), lies next to a node caret
+ * (`caret_before` / `caret_after`, see caret_side), or borders an expanded
+ * node selection (`pinned`). All but `selected` keep the item's anchor
+ * name wherever it is; the items inside a node selection are named only
+ * while near the viewport, so selecting thousands of nodes costs what the
+ * visible ones cost.
  */
-type Pin = 'pinned' | 'selected' | 'holds' | 'caret_before' | 'caret_after';
+type Pin = 'pinned' | 'selected' | 'selected_end' | 'holds' | 'caret_before' | 'caret_after';
 type Lookup = <T>(path: Selection['path']) => T;
 
 /**
@@ -337,7 +342,13 @@ function get_selection_pins(selection: Selection | null, get: Lookup): Map<strin
 				if (index < start - 1) continue;
 				const side = start === end ? caret_side(selection, [...path, index]) : null;
 				const pin: Pin =
-					index >= start && index < end ? 'selected' : side ? `caret_${side}` : 'pinned';
+					index >= start && index < end
+						? index === start || index === end - 1
+							? 'selected_end'
+							: 'selected'
+						: side
+							? `caret_${side}`
+							: 'pinned';
 				pins.set(pin_key(scope, `${nodes[index]}:${occurrence}`), pin);
 			}
 		}
@@ -425,15 +436,27 @@ class VisibilityRegistry {
 		return this.#arrays.get(el);
 	}
 
-	/** Whether the item (see pin_key) holds or contains the selection. */
+	/**
+	 * Whether the item (see pin_key) keeps its anchor name wherever it is:
+	 * it holds or borders the selection, or ends a node selection (see Pin).
+	 */
 	is_pinned(key: string): boolean {
-		return this.#pins.has(key);
+		const pin = this.#pins.get(key);
+		return !!pin && pin !== 'selected';
 	}
 
 	/** Whether the item (see pin_key) is inside a node selection. */
 	is_selected(key: string): boolean {
-		return this.#pins.get(key) === 'selected';
+		const pin = this.#pins.get(key);
+		return pin === 'selected' || pin === 'selected_end';
 	}
+
+	/**
+	 * The anchor names of the selected nodes that are named, which get a
+	 * selection frame (see NodeSelectionMarkers): selected nodes far from the
+	 * viewport have no anchor name and need no frame.
+	 */
+	readonly selection_frames = new SvelteSet<string>();
 
 	/**
 	 * Whether the item (see pin_key) holds the selection at any depth, see
@@ -737,6 +760,7 @@ export type VisibilityRegistryApi = {
 	array_state(el: Element): NodeArrayState | undefined;
 	is_pinned(key: string): boolean;
 	is_selected(key: string): boolean;
+	readonly selection_frames: SvelteSet<string>;
 	holds_selection(key: string): boolean;
 	caret_side(key: string): 'before' | 'after' | null;
 	track_node(
