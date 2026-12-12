@@ -92,22 +92,27 @@ export default function Node({
 				: NO_SOURCES,
 		[items, key, pin, registry]
 	);
-	const anchored = useSnapshot(owner ? [...sources, owner.store] : sources, () => {
-		if (!items || key === undefined) return true;
-		return (
-			items.near.has(key) ||
-			registry.is_pinned(pin!) ||
-			((last_segment as number) < 2 && (owner?.anchored ?? true))
-		);
-	});
-
-	// Marks the item that holds the selection at any depth, and the items on
-	// either side of a node caret. Read from the pins by pin key, so only the
-	// nodes whose state flips re-render.
-	const item_state = useSnapshot(sources, () => {
-		if (pin === undefined) return null;
-		return registry.holds_selection(pin) ? 'holds' : registry.caret_side(pin);
-	});
+	// Also marks the item that holds the selection at any depth, and the
+	// items on either side of a node caret. One subscription for both, as a
+	// node renders as a whole either way.
+	const { anchored, item_state } = useSnapshot(
+		owner ? [...sources, owner.store] : sources,
+		() => ({
+			anchored:
+				!items ||
+				key === undefined ||
+				items.near.has(key) ||
+				registry.is_pinned(pin!) ||
+				((last_segment as number) < 2 && (owner?.anchored ?? true)),
+			item_state:
+				pin === undefined
+					? null
+					: registry.holds_selection(pin)
+						? ('holds' as const)
+						: registry.caret_side(pin)
+		}),
+		shallow_equal
+	);
 
 	// The properties and node arrays of this node carry their anchor names
 	// along with it, and continue its pin key. Kept current during render, so

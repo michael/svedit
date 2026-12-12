@@ -58,9 +58,9 @@
  * @module
  */
 
-import { useEffect, useLayoutEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react';
 import { caret_side } from '@svedit/core';
-import { Store, useSnapshot } from './reactive.js';
+import { Store } from './reactive.js';
 import type { NodeRenderContext } from './types.js';
 import type { DocumentPath, NodeId, Selection } from '@svedit/core';
 import type { Listener, Subscribable } from '@svedit/core';
@@ -108,15 +108,8 @@ function apply_view_classes(el: HTMLElement, in_viewport: boolean, rect: DOMRect
  * so a component reading one key of a keyed store skips the others.
  */
 export function keyed_source(store: Store, key: string): Subscribable {
-	return {
-		subscribe: (listener: Listener) =>
-			store.subscribe((changed_keys) => {
-				if (changed_keys.includes(key)) listener(changed_keys);
-			})
-	};
+	return { subscribe: (listener: Listener) => store.subscribe_key(key, listener) };
 }
-
-const NO_STORES: Subscribable[] = [];
 
 /**
  * Whether the properties and node arrays inside a node carry their anchor
@@ -124,7 +117,14 @@ const NO_STORES: Subscribable[] = [];
  * carry them outside of one.
  */
 export function useOwnerAnchored(owner: NodeRenderContext | undefined): boolean {
-	return useSnapshot(owner ? [owner.store] : NO_STORES, () => owner?.anchored ?? true);
+	// A plain boolean from one store, so useSyncExternalStore directly: a
+	// node has a few of these consumers, and the documents thousands of nodes
+	const get = () => owner?.anchored ?? true;
+	return useSyncExternalStore(owner ? owner.store.subscribe : subscribe_none, get, get);
+}
+
+function subscribe_none(): () => void {
+	return () => {};
 }
 
 /**

@@ -91,7 +91,10 @@ export default function NodeGapMarkers({ path, count, full = false }: NodeGapMar
 	const array_version = useVersion(registry.get_array_store(path_str));
 
 	const { NodeGapTools, caret_gap_key } = useSvedit((context) => {
-		const s = context.session.selection;
+		// Only a node caret in this array marks one of its gaps, so read the
+		// selection while it is in this array: a caret moving elsewhere then
+		// skips the markers of every other array
+		const s = context.session.selection_at(path);
 		const caret_gap_key =
 			s?.type === 'node' && s.anchor_offset === s.focus_offset
 				? `${serialize_path(s.path)}-gap-${s.anchor_offset}`
