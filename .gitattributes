@@ -1,0 +1,2 @@
+# Two branches that each record a benchmark run both append a line: keep both
+bench/history/*.jsonl merge=union

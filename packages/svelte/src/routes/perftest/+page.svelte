@@ -154,7 +154,8 @@
 			The same editor, document and operations in all three frameworks. Each step is timed until the
 			framework has updated the DOM (Svelte and React: <code>flushSync</code>, Vue:
 			<code>nextTick</code>), and the suite checks the DOM really changed. The core logic is shared,
-			so differences come from how each binding renders.
+			so differences come from how each binding renders. The
+			<a href="/perftest/history">benchmark history</a> tracks these numbers over commits.
 		</p>
 		{#if is_development}
 			<p class="notice">

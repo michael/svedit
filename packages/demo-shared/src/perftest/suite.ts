@@ -472,11 +472,14 @@ declare global {
 	interface Window {
 		__svedit_perf?: PerfHarnessHandle;
 		__svedit_perf_report?: PerfReport;
+		/** The harness itself, for the injected benchmark suite (scripts/bench) */
+		__svedit_bench_harness?: PerfHarness;
 	}
 }
 
 /** Expose a harness to the comparison page (and to `pnpm perftest`). */
 export function install_harness(harness: PerfHarness): () => void {
+	window.__svedit_bench_harness = harness;
 	window.__svedit_perf = {
 		framework: harness.framework,
 		mode: harness.mode,
@@ -484,5 +487,6 @@ export function install_harness(harness: PerfHarness): () => void {
 	};
 	return () => {
 		delete window.__svedit_perf;
+		delete window.__svedit_bench_harness;
 	};
 }

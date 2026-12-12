@@ -26,7 +26,11 @@
 		"test:headed": "pnpm -r --workspace-concurrency 1 test:headed",
 		"preview": "pnpm preview:site",
 		"preview:site": "node scripts/serve_site.mjs",
-		"perftest": "node scripts/perftest.mjs"
+		"perftest": "node scripts/perftest.mjs",
+		"bench": "node scripts/bench/run.mjs",
+		"bench:record": "node scripts/bench/run.mjs --record",
+		"bench:compare": "node scripts/bench/compare.mjs",
+		"bench:backfill": "node scripts/bench/backfill.mjs"
 	},
 	"engines": {
 		"node": ">=20.19"

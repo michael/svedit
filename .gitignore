@@ -28,6 +28,9 @@ vite.config.ts.timestamp-*
 .cursor
 .claude
 
+# Benchmark builds and worktrees (scripts/bench); the history in bench/history is tracked
+.bench
+
 # Vitest artifacts (failure screenshots from the headless Playwright runner)
 .vitest
 
