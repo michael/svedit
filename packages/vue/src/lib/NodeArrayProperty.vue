@@ -105,8 +105,7 @@ export default defineComponent({
 		// NodeGap's should_position_gap call to avoid N+1 joins per render.
 		const path_str = computed(() => serialize_path(props.path));
 
-		// The array carries its anchor name while its owning node does (always
-		// outside nodes), and its first two nodes carry theirs while it does
+		// The anchor context of the owning node, if any
 		const owner = inject<NodeAnchorContext | undefined>('node_anchor', undefined);
 		// Rooted at the owning node, so index shifts of the owner don't re-read it
 		const rooted = rooted_path(() => props.path, owner);
@@ -148,6 +147,8 @@ export default defineComponent({
 		// Keyed by id and occurrence, so repeated references keep stable keys
 		const keys = computed(() => item_keys(node_ids.value));
 
+		// The array carries its anchor name while its owning node does (always
+		// outside nodes), and its first two nodes carry theirs while it does
 		const anchored = computed(() => owner?.anchored ?? true);
 
 		// Registry state, by item key. The keys and path reach the registry
@@ -336,9 +337,6 @@ export default defineComponent({
 		});
 
 		provide<NodeArrayRenderContext>('node_array_meta', {
-			get length() {
-				return node_ids.value.length;
-			},
 			items,
 			item_key(node_index: number) {
 				return items.keys[node_index];
@@ -357,15 +355,6 @@ export default defineComponent({
 			},
 			is_last(node_index: number) {
 				return last_index.has(node_index);
-			},
-			// Lets Node self-serve the marks and annotations covering a child, so
-			// node wrappers can carry range classes without every node component
-			// having to thread the `mark`/`annotations` props through.
-			mark_for(node_index: number) {
-				return get_mark(node_index);
-			},
-			annotations_for(node_index: number) {
-				return get_annotation_contexts(node_index);
 			},
 			range_classes(node_index: number) {
 				return range_classes.get(node_index) ?? '';
