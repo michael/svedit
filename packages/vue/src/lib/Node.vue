@@ -127,27 +127,9 @@ export default defineComponent({
 		// annotations, which never render wrapper components) with pure CSS. For
 		// richer rendering, node components still receive the `mark` and
 		// `annotations` props.
-		const range_classes = computed(() => {
-			if (child_index.value < 0 || !node_array_meta?.annotations_for) return '';
-			const classes: string[] = [];
-
-			const add_classes = (
-				range: NodeArrayAttachmentContext | null | undefined,
-				prefix: string
-			) => {
-				const range_type = range?.node?.type;
-				if (!range_type) return;
-				classes.push(`${prefix}-${range_type}`);
-				if (range.is_start) classes.push(`${prefix}-${range_type}-start`);
-				if (range.is_end) classes.push(`${prefix}-${range_type}-end`);
-			};
-
-			add_classes(node_array_meta.mark_for?.(child_index.value), 'mark');
-			for (const annotation of node_array_meta.annotations_for(child_index.value)) {
-				add_classes(annotation, 'anno');
-			}
-			return classes.join(' ');
-		});
+		const range_classes = computed(() =>
+			child_index.value < 0 ? '' : node_array_meta!.range_classes(child_index.value)
+		);
 
 		return () => {
 			const { class: css_class, style, ...rest } = attrs;

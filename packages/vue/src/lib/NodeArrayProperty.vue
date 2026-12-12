@@ -244,6 +244,46 @@ export default defineComponent({
 			return get_covering_ranges(marks.value, node_index)[0] ?? null;
 		}
 
+		// The classes of the marks and annotations covering each node, see Node.
+		// Kept per index, so a change of the array (a delete, say) wakes only
+		// the nodes whose classes change, and none while it has no ranges.
+		const range_class_map = computed(() => {
+			const result = new Map<number, string>();
+			const covered = new Set<number>();
+			for (const range of [...marks.value, ...annotations.value])
+				for (let index = range.start_offset; index < range.end_offset; index++) covered.add(index);
+			for (const node_index of covered) {
+				const classes: string[] = [];
+				const add_classes = (
+					range: NodeArrayAttachmentContext | null | undefined,
+					prefix: string
+				) => {
+					const range_type = range?.node?.type;
+					if (!range_type) return;
+					classes.push(`${prefix}-${range_type}`);
+					if (range.is_start) classes.push(`${prefix}-${range_type}-start`);
+					if (range.is_end) classes.push(`${prefix}-${range_type}-end`);
+				};
+				add_classes(get_mark(node_index), 'mark');
+				for (const annotation of get_annotation_contexts(node_index))
+					add_classes(annotation, 'anno');
+				if (classes.length) result.set(node_index, classes.join(' '));
+			}
+			return result;
+		});
+		const range_classes = shallowReactive(new Map<number, string>());
+		watch(
+			range_class_map,
+			(next) => {
+				for (const node_index of [...toRaw(range_classes).keys()])
+					if (!next.has(node_index)) range_classes.delete(node_index);
+				for (const [node_index, classes] of next)
+					if (toRaw(range_classes).get(node_index) !== classes)
+						range_classes.set(node_index, classes);
+			},
+			{ flush: 'pre', immediate: true }
+		);
+
 		// The node selection in this array. Its gaps read their endpoints from
 		// here. Read through the owning node's focus cell, so a selection
 		// change re-evaluates only the arrays (and their gaps) of the nodes it
@@ -326,6 +366,9 @@ export default defineComponent({
 			},
 			annotations_for(node_index: number) {
 				return get_annotation_contexts(node_index);
+			},
+			range_classes(node_index: number) {
+				return range_classes.get(node_index) ?? '';
 			}
 		});
 

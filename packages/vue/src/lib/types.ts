@@ -132,6 +132,8 @@ export type NodeArrayRenderContext = {
 	is_last: (node_index: number) => boolean;
 	mark_for: (node_index: number) => NodeArrayAttachmentContext | null;
 	annotations_for: (node_index: number) => NodeArrayAttachmentContext[];
+	/** The mark and annotation classes of the node at an index (reactive per index) */
+	range_classes: (node_index: number) => string;
 };
 
 /** Internal context a node provides to its properties and node arrays. */
