@@ -426,9 +426,18 @@ export default defineComponent({
 }
 
 /* With two or more nodes the trailing marker is narrowed to the
-   reference gap, like a wrap. */
+   reference gap, like a wrap. While the last node stops short of the
+   array's end (alone on a wrapped line, say) it is centred on the
+   gap the node would leave, even in a zero-gap grid, where it
+   straddles the node's end; at the array's end it starts at the
+   node's end (--_short is 1 or 0). */
 .gap-marker.gap-edge.last.pair {
-	--_near0: calc(var(--_ae) + var(--_hg));
+	--_c-end: max(
+		var(--_d) * anchor(var(--_array) left, 0%),
+		var(--_d) * anchor(var(--_array) right, 100%)
+	);
+	--_short: max(0, sign(var(--_c-end) - var(--_ae) - 0.5px));
+	--_near0: calc(var(--_ae) + min(0px, var(--_rg) - var(--_gm)) / 2 * var(--_short));
 	--_ww: var(--_rw);
 }
 
