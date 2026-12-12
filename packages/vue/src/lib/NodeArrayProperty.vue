@@ -170,6 +170,18 @@ export default defineComponent({
 			{ parent_path: DocumentPath; index: number; props: ChildProps }
 		>();
 
+		// Known cost: an insert or delete gives every later item a new `path`, so
+		// Vue updates each of them, and each update scans the whole job queue
+		// (flushPreFlushCbs in Vue 3.5). That is quadratic: deleting 100 nodes at
+		// the top takes about 0.7 s at 2,000 blocks and 6 s at 6,000.
+		// - Live paths (one array per item, index written in place): no child
+		//   updates, so no scans. But `path` stops being an immutable value: a
+		//   consumer deriving from `path` alone, or keeping it, goes stale silently.
+		// - An indexed lookup in Vue's scheduler: 2 to 7 times faster with no
+		//   change here, but it has to land upstream.
+		// - Fewer queued jobs (keyed gap props, per-key sources): a smaller
+		//   constant, still quadratic. Reading the gap index by key queued more
+		//   jobs than it saved and was slower at 6,000 blocks.
 		function get_child_props(
 			key: string,
 			index: number,
