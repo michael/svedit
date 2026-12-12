@@ -6,6 +6,8 @@ import {
 	inject,
 	onUnmounted,
 	provide,
+	shallowReactive,
+	toRaw,
 	watch,
 	withDirectives
 } from 'vue';
@@ -248,6 +250,29 @@ export default defineComponent({
 			const selection = svedit.session.selection_at(props.path);
 			return selection?.type === 'node' ? selection : null;
 		});
+		// Per-offset flags for the items: the offsets holding a node selection
+		// endpoint, and the index of the last node. A component checks its own
+		// offset (`has`), so a selection or length change wakes only the gaps
+		// and nodes whose flag flips. Reading node_selection or the length
+		// itself would queue every gap and node of the array, and Vue scans
+		// that queue once per component the following patch updates.
+		const endpoints = shallowReactive(new Set<number>());
+		const last_index = shallowReactive(new Set<number>());
+		const sync_flags = (flags: Set<number>, next: number[]) => {
+			for (const offset of [...toRaw(flags)]) if (!next.includes(offset)) flags.delete(offset);
+			for (const offset of next) flags.add(offset);
+		};
+		watch(
+			node_selection,
+			(selection) =>
+				sync_flags(endpoints, selection ? [selection.anchor_offset, selection.focus_offset] : []),
+			{ flush: 'pre', immediate: true }
+		);
+		watch(
+			() => node_ids.value.length,
+			(length) => sync_flags(last_index, length ? [length - 1] : []),
+			{ flush: 'pre', immediate: true }
+		);
 		// Mirrors the TextProperty pattern: a `focused` class follows
 		// the model selection. Used by the CSS rule below to hide the empty-array
 		// NodeGap while the caret is in the placeholder, so its <br> isn't a
@@ -282,6 +307,12 @@ export default defineComponent({
 			},
 			get node_selection() {
 				return node_selection.value;
+			},
+			is_endpoint(offset: number) {
+				return endpoints.has(offset);
+			},
+			is_last(node_index: number) {
+				return last_index.has(node_index);
 			},
 			// Lets Node self-serve the marks and annotations covering a child, so
 			// node wrappers can carry range classes without every node component

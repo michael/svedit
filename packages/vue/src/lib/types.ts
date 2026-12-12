@@ -125,6 +125,10 @@ export type NodeArrayRenderContext = {
 	anchored: boolean;
 	/** The node selection in the node array, if any */
 	node_selection: NodeSelection | null;
+	/** Whether a node selection endpoint lies at an offset (reactive per offset) */
+	is_endpoint: (offset: number) => boolean;
+	/** Whether the node at an index is the last one (reactive per index) */
+	is_last: (node_index: number) => boolean;
 	mark_for: (node_index: number) => NodeArrayAttachmentContext | null;
 	annotations_for: (node_index: number) => NodeArrayAttachmentContext[];
 };

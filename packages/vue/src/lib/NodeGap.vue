@@ -98,13 +98,7 @@ const positioned = computed(
 // A gap holding a node selection endpoint is never culled: the browser
 // moves a selection endpoint out of a display:none element on the next
 // drag or shift+click, which pulls the adjacent node into the selection.
-const is_selection_endpoint = computed(() => {
-	const selection = node_array?.node_selection;
-	return (
-		!!selection &&
-		(selection.anchor_offset === props.offset || selection.focus_offset === props.offset)
-	);
-});
+const is_selection_endpoint = computed(() => !!node_array?.is_endpoint(props.offset));
 
 // Only gaps with a box need their anchor references and name. Leaving them
 // out elsewhere spares off-screen gaps an anchor name, and a style change

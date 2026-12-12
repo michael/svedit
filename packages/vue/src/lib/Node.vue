@@ -103,7 +103,8 @@ export default defineComponent({
 			child_index.value < 0 ? null : svedit.visibility_registry.caret_side(path_str.value)
 		);
 		const is_last = computed(
-			() => node_array_meta && child_index.value === node_array_meta.length - 1
+			() =>
+				!!node_array_meta && child_index.value >= 0 && node_array_meta.is_last(child_index.value)
 		);
 
 		// Marks and annotations covering this node become classes automatically:
