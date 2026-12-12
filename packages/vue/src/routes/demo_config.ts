@@ -13,6 +13,7 @@ import {
 	UndoCommand,
 	RedoCommand,
 	SelectParentCommand,
+	SelectAdjacentFieldCommand,
 	define_keymap,
 	can_insert_nodes
 } from '@svedit/vue';
@@ -434,6 +435,8 @@ export const app_config = {
 			undo: new UndoCommand(context),
 			redo: new RedoCommand(context),
 			select_parent: new SelectParentCommand(context),
+			select_next_field: new SelectAdjacentFieldCommand('next', context),
+			select_previous_field: new SelectAdjacentFieldCommand('previous', context),
 			next_layout: new CycleLayoutCommand('next', context),
 			previous_layout: new CycleLayoutCommand('previous', context),
 			next_type: new CycleNodeTypeCommand('next', context),
@@ -457,6 +460,8 @@ export const app_config = {
 			'meta+z,ctrl+z': [commands.undo],
 			'meta+shift+z,ctrl+shift+z': [commands.redo],
 			escape: [commands.select_parent],
+			tab: [commands.select_next_field],
+			'shift+tab': [commands.select_previous_field],
 			'ctrl+shift+arrowright': [commands.next_layout],
 			'ctrl+shift+arrowleft': [commands.previous_layout],
 			'ctrl+shift+arrowdown': [commands.next_type],

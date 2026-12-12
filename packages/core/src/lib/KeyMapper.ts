@@ -40,12 +40,13 @@ export function define_keymap<K extends Keymap>(keymap: K): K {
  * Whether a keyboard event matches a combo. On virtual keyboards (iOS,
  * Android) modifiers must be assumed accidental (e.g. shift from
  * auto-capitalization), so combos with modifiers never match and extra
- * modifiers are ignored.
+ * modifiers are ignored. Tab is the exception: a virtual keyboard has none,
+ * so it comes from a hardware keyboard and its modifiers count.
  */
 function matches(alternative: string, event: KeyboardEvent, virtual_keyboard: boolean): boolean {
 	const { keys, modifiers } = parse_combo(alternative);
 	if (event.key.toLowerCase() !== keys[0]) return false;
-	if (virtual_keyboard) return modifiers.length === 0;
+	if (virtual_keyboard && keys[0] !== 'tab') return modifiers.length === 0;
 	return MODIFIERS.every((modifier) => event[`${modifier}Key`] === modifiers.includes(modifier));
 }
 

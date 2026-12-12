@@ -288,10 +288,11 @@
 
 <!-- Way back up the node hierarchy, like Notion's << button in its text
      formatting toolbar. Repeated presses ascend text -> node -> parent node
-     etc. Hidden entirely at the top level where there is no parent, and
+     etc. Hidden entirely at the top level where there is no parent (Esc
+     clears the selection there), and
      pinned to the left edge of a scrollable bar so it stays reachable. -->
 {#snippet select_parent_button()}
-	{#if session.commands.select_parent && !session.commands.select_parent.disabled}
+	{#if session.commands.select_parent && !session.commands.select_parent.disabled && session.selection?.path.some((segment) => typeof segment === 'number')}
 		<span class="select-parent-group">
 			<button title="Select parent (Esc)" onmousedown={select_parent}>
 				<Icon name="escape" />

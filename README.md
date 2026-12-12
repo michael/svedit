@@ -1415,6 +1415,7 @@ Svedit provides several core transforms in [`packages/core/src/lib/transforms.ts
 - `insert_default_node(tr)` - Insert the node array's default node type at a collapsed node caret. Returns `false` when the array has no default node type (several `node_types` and no `default_node_type`) or no room
 - `insert_node_of_type(tr, type, content?)` - Insert a node of `type` at the current node selection, replacing selected nodes, through the type's inserter or from schema defaults. Returns `false` without any change when the selection is not a node selection, the array does not allow the type or is full (`max_items`)
 - `insert_default_node_before(tr)` - Insert the node array's default node before the node that owns the text selection (a paragraph, a list item, or a story whose title holds the caret), without splitting or changing that node
+- `type_into_new_node(tr)` - At a collapsed node caret, insert the array's default node and put the text caret at the start of its first text property, ready for `tr.insert_text()`. Returns `false` when no such node fits there or it has no text property; discard the transaction then
 - `exit_break(tr)` - Leave nested content: insert the default node of the outermost node array on the selection path right after the node holding the selection there (a paragraph after the list from inside a list item, after the story from its title or a button), and move the caret into it. Text is not split
 - `can_insert_nodes(tr, count?)` - Whether the current node selection can take `count` (default 1) new nodes under the array's `max_items` / `min_items`. An inserter that creates nodes should call it first, so a refusal creates no orphan nodes
 - `get_exit_break_caret(target, selection)` / `get_node_insert_caret_before(target, selection)` - The node carets `exit_break` and `insert_default_node_before` insert at, or `null`; `target` is a `Session` or a `Transaction`
@@ -1616,7 +1617,8 @@ Svedit provides several [core commands](packages/core/src/lib/Command.ts) out of
 
 - `UndoCommand` - Undo the last change
 - `RedoCommand` - Redo the last undone change
-- `SelectParentCommand` - Select the parent of the current selection
+- `SelectParentCommand` - Select the parent of the current selection, up to the top level, where it clears the selection (repeated Escape). Enabled whenever there is a selection, so Escape reaches an app's own keymap scope only once nothing is selected
+- `SelectAdjacentFieldCommand('next' | 'previous')` - Move to the next or previous field in document order (Tab and Shift+Tab): a text property (caret at its start, or at its end going back), a custom property or an empty node array. Reads the rendered canvas through the context's `canvas_el`; disabled past the first or last field, so the focus moves on as usual
 - `ToggleMarkCommand` - Toggle marks on text or node-array selections
 - `ToggleAnnotationCommand` - Toggle annotations on text or node-array selections
 - `AddNewLineCommand` - Insert newline character in text
@@ -1625,6 +1627,8 @@ Svedit provides several [core commands](packages/core/src/lib/Command.ts) out of
 - `InsertDefaultNodeCommand` - Insert a new node at caret
 - `InsertDefaultNodeBeforeCommand` - Insert a new node before the node holding the text caret
 - `ExitBreakCommand` - Leave nested content with a new node after the outer block
+
+Typing at a node caret starts a node of the array's default type with the typed text in its first text property (`type_into_new_node(tr)` in the transforms). The new node and what is typed into it right away form one history entry, so one undo removes both. Plain keystrokes only: a composition (a dead key or an input method) at a node caret inserts nothing.
 
 `InsertDefaultNodeBeforeCommand` and `ExitBreakCommand` are disabled wherever their transform would do nothing, so the key falls through to other keymap scopes (for example an app-level Cmd+Enter).
 
@@ -1906,7 +1910,7 @@ The demos bind Cmd/Ctrl+Enter to `exit_break` and Cmd/Ctrl+Shift+Enter to `inser
 'meta+shift+enter,ctrl+shift+enter': [commands.insert_default_node_before],
 ```
 
-Like every shortcut with a modifier, they do not fire while a virtual keyboard is open.
+Like every shortcut with a modifier, they do not fire while a virtual keyboard is open. Tab is the one key whose modifiers still count then: a virtual keyboard has no Tab key, so Shift+Tab comes from a hardware keyboard (a tablet's) and means it.
 
 ### Providing the key mapper to `<Svedit>`
 

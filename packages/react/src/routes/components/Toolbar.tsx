@@ -316,11 +316,13 @@ export default function Toolbar({
 
 	// Way back up the node hierarchy, like Notion's << button in its text
 	// formatting toolbar. Repeated presses ascend text -> node -> parent node
-	// etc. Hidden entirely at the top level where there is no parent, and
+	// etc. Hidden entirely at the top level where there is no parent (Esc
+	// clears the selection there), and
 	// pinned to the left edge of a scrollable bar so it stays reachable.
 	const select_parent_button = () => {
 		const command = session.commands.select_parent;
-		if (!command || command.disabled) return null;
+		const has_parent = session.selection?.path.some((segment) => typeof segment === 'number');
+		if (!command || command.disabled || !has_parent) return null;
 		return (
 			<span className="select-parent-group">
 				<button title="Select parent (Esc)" onMouseDown={select_parent}>

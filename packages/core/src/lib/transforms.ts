@@ -5,7 +5,11 @@ import {
 	is_selection_collapsed,
 	get_selection_range
 } from './utils.js';
-import { get_default_node_type, get_default_construction_error } from './doc_utils.js';
+import {
+	get_default_node_type,
+	get_default_construction_error,
+	is_node_type_insertable
+} from './doc_utils.js';
 import type Transaction from './Transaction.js';
 import type {
 	DocumentNode,
@@ -230,6 +234,40 @@ export function insert_default_node(tr: Transaction): boolean {
 	}
 	// A full array (max_items) has no room, so the inserter does not run
 	return insert_node_of_type(tr, default_type);
+}
+
+/**
+ * Prepares typing at a collapsed node caret: inserts a node of the array's
+ * default type and puts the text caret at the start of its first text
+ * property (a text node's content, or e.g. a card's title). Returns false
+ * when no such node fits there, or it has no text property to type into;
+ * the transaction is then unusable and must be discarded.
+ */
+export function type_into_new_node(tr: Transaction): boolean {
+	const selection = tr.selection;
+	if (selection?.type !== 'node' || !is_selection_collapsed(selection)) return false;
+	const owner = tr.get(selection.path.slice(0, -1));
+	const definition = tr.schema[owner.type]?.properties[String(selection.path.at(-1))];
+	const default_type = definition && get_default_node_type(definition as NodeArrayProperty);
+	if (!default_type || !is_node_type_insertable(tr.schema, tr.config, default_type)) return false;
+	if (!insert_default_node(tr)) return false;
+	if (tr.selection?.type === 'text') return true;
+	if (tr.selection?.type !== 'node') return false;
+	// The inserter selects the new node, or leaves the caret right after it
+	const index = get_selection_range(tr.selection)!.end_offset - 1;
+	const node_path = [...tr.selection.path, index];
+	const node = tr.get(node_path);
+	const text_property = Object.entries(tr.schema[node?.type]?.properties ?? {}).find(
+		([, property]) => (property as { type: string }).type === 'text'
+	)?.[0];
+	if (!text_property) return false;
+	tr.set_selection({
+		type: 'text',
+		path: [...node_path, text_property],
+		anchor_offset: 0,
+		focus_offset: 0
+	});
+	return true;
 }
 
 /**

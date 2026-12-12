@@ -21,6 +21,7 @@ import {
 	get_selection_range
 } from './utils.js';
 import type Session from './Session.js';
+import { find_adjacent_field } from './dom_selection.js';
 import type {
 	DocumentPath,
 	NodeArrayProperty,
@@ -36,6 +37,8 @@ type CommandSession = Session<any>;
 export type CommandContext = {
 	session: CommandSession;
 	editable: boolean;
+	/** The editor's canvas, for commands that read the rendered document (Tab) */
+	canvas_el?: HTMLElement | undefined;
 };
 
 /** Whether the node array at `path` has room for one more node (max_items). */
@@ -154,15 +157,61 @@ export class RedoCommand extends Command {
 	}
 }
 
-/** Selects the parent of the current selection. */
+/**
+ * Selects the parent of the current selection: the node holding it, and
+ * from a node selection the node holding its array, up to the top level,
+ * where it clears the selection (repeated Esc).
+ */
 export class SelectParentCommand extends Command {
 	is_enabled() {
-		const selection = this.context.session.selection;
-		return Boolean(this.context.editable && selection && selection.path.length > 3);
+		return Boolean(this.context.editable && this.context.session.selection);
 	}
 
 	execute() {
-		this.context.session.select_parent();
+		const session = this.context.session;
+		session.select_parent();
+		// Nothing renders a cleared selection, so the editor lets go of the
+		// focus and drops the native selection. With the canvas still
+		// focused, the browser would put a caret at its start, which then
+		// becomes the selection.
+		const canvas_el = this.context.canvas_el;
+		if (session.selection || !canvas_el) return;
+		const active = document.activeElement;
+		if (active instanceof HTMLElement && canvas_el.contains(active)) active.blur();
+		const dom_selection = window.getSelection();
+		if (dom_selection?.anchorNode && canvas_el.contains(dom_selection.anchorNode)) {
+			dom_selection.removeAllRanges();
+		}
+	}
+}
+
+/**
+ * Moves the selection to the next or previous field of the editor (Tab and
+ * Shift+Tab), see find_adjacent_field. Disabled while the focus is outside
+ * the canvas and past the first or last field, so the key moves the focus
+ * on as usual.
+ */
+export class SelectAdjacentFieldCommand extends Command {
+	direction: 'next' | 'previous';
+
+	constructor(direction: 'next' | 'previous', context: CommandContext) {
+		super(context);
+		this.direction = direction;
+	}
+
+	#target(): Selection | null {
+		const canvas_el = this.context.canvas_el;
+		if (!canvas_el?.contains(document.activeElement)) return null;
+		return find_adjacent_field(this.context.session, canvas_el, this.direction);
+	}
+
+	is_enabled() {
+		return this.context.editable && this.#target() !== null;
+	}
+
+	execute() {
+		const target = this.#target();
+		if (target) this.context.session.selection = target;
 	}
 }
 

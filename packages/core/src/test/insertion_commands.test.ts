@@ -9,13 +9,15 @@ import {
 	exit_break,
 	insert_default_node_before,
 	get_exit_break_caret,
-	get_node_insert_caret_before
+	get_node_insert_caret_before,
+	type_into_new_node
 } from '../lib/transforms.js';
 import {
 	BreakTextNodeCommand,
 	ExitBreakCommand,
 	InsertDefaultNodeBeforeCommand,
-	InsertDefaultNodeCommand
+	InsertDefaultNodeCommand,
+	SelectParentCommand
 } from '../lib/Command.js';
 import create_test_session from './create_test_session.js';
 import type { Selection } from '../lib/types.js';
@@ -461,5 +463,90 @@ describe('insertion commands with a default type that cannot be built', () => {
 		session.selection = selection;
 		new InsertDefaultNodeCommand({ session, editable: true }).execute();
 		expect(session.selection).toEqual(selection);
+	});
+});
+
+describe('type_into_new_node', () => {
+	it('inserts a text node of the default type and puts the caret at its start', () => {
+		const session = create_test_session();
+		session.selection = node_caret(['page_1', 'body'], 0);
+		const tr = session.tr;
+		expect(type_into_new_node(tr)).toBe(true);
+		session.apply(tr.insert_text('A'));
+		expect(session.get(['page_1', 'body', 0]).type).toBe('paragraph');
+		expect(session.get(['page_1', 'body', 0, 'content']).content).toBe('A');
+		expect(session.selection).toEqual(caret(['page_1', 'body', 0, 'content'], 1));
+	});
+
+	it('types into the first text property of a node that is not a text node', () => {
+		const session = create_test_session();
+		// A body whose new nodes are stories, built from schema defaults
+		const schema = session.schema as any;
+		schema.page.properties.body.default_node_type = 'story';
+		delete session.config.inserters?.story;
+		session.selection = node_caret(['page_1', 'body'], 0);
+		const tr = session.tr;
+		expect(type_into_new_node(tr)).toBe(true);
+		session.apply(tr.insert_text('B'));
+		expect(session.get(['page_1', 'body', 0]).type).toBe('story');
+		expect(session.selection).toEqual(caret(['page_1', 'body', 0, 'title'], 1));
+		expect(session.get(['page_1', 'body', 0, 'title']).content).toBe('B');
+	});
+
+	it('finds the new node when the inserter leaves the caret after it', () => {
+		const session = create_test_session();
+		const buttons = ['page_1', 'body', 0, 'buttons'];
+		const length = session.get(buttons).nodes.length;
+		// Like the demo's image grid inserter: insert, then a caret after the node
+		session.config.inserters = {
+			...session.config.inserters,
+			button: (tr: any) => {
+				const id = tr.generate_id();
+				tr.create({ id, type: 'button', content: text(''), href: '' });
+				tr.insert_nodes([id]);
+				const after = tr.selection.focus_offset;
+				tr.set_selection({
+					type: 'node',
+					path: tr.selection.path,
+					anchor_offset: after,
+					focus_offset: after
+				});
+			}
+		};
+		session.selection = node_caret(buttons, 0);
+		const tr = session.tr;
+		expect(type_into_new_node(tr)).toBe(true);
+		session.apply(tr.insert_text('C'));
+		expect(session.get(buttons).nodes.length).toBe(length + 1);
+		expect(session.get([...buttons, 0, 'content']).content).toBe('C');
+		expect(session.selection).toEqual(caret([...buttons, 0, 'content'], 1));
+	});
+
+	it('does nothing for a node selection that is not a caret', () => {
+		const session = create_test_session();
+		session.selection = {
+			type: 'node',
+			path: ['page_1', 'body'],
+			anchor_offset: 0,
+			focus_offset: 1
+		};
+		expect(type_into_new_node(session.tr)).toBe(false);
+	});
+});
+
+describe('SelectParentCommand', () => {
+	it('climbs to the top level and then clears the selection', () => {
+		const session = create_test_session();
+		const command = new SelectParentCommand({ session, editable: true });
+		session.selection = {
+			type: 'node',
+			path: ['page_1', 'body'],
+			anchor_offset: 1,
+			focus_offset: 2
+		};
+		expect(command.is_enabled()).toBe(true);
+		command.execute();
+		expect(session.selection).toBeNull();
+		expect(command.is_enabled()).toBe(false);
 	});
 });

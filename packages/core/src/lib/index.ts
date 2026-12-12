@@ -61,6 +61,7 @@ export {
 	read_target_selection,
 	apply_input,
 	park_dom_selection,
+	find_adjacent_field,
 	warn_duplicate_paths,
 	node_region_selection
 } from './dom_selection.js';

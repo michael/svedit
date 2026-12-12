@@ -26,6 +26,7 @@ import type {
 } from './types.js';
 import type Session from './Session.js';
 import { get_caret_rect, is_in_reveal_band, reveal_rect } from './reveal.js';
+import { type_into_new_node } from './transforms.js';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnySession = Session<any>;
@@ -632,7 +633,15 @@ export function apply_input<S extends DocumentSchema>(
 	if (event.inputType === 'deleteByDrag' || event.inputType === 'insertFromDrop') return;
 	// Replacements may carry their text in dataTransfer
 	const text = event.data || event.dataTransfer?.getData('text/plain');
-	if (text) session.apply(session.tr.insert_text(text), { batch: true });
+	if (!text) return;
+	const tr = session.tr;
+	// Typing at a node caret starts a new node of the array's default type
+	if (session.selection?.type === 'node') {
+		if (!type_into_new_node(tr)) return;
+		// A history entry of its own, which the following keystrokes join
+		session.last_batch_started = undefined;
+	}
+	session.apply(tr.insert_text(text), { batch: true });
 }
 
 /**
@@ -661,6 +670,103 @@ export function park_dom_selection<S extends DocumentSchema>(
 		}
 	}
 	dom_selection!.setBaseAndExtent(canvas_el, 0, canvas_el, 0);
+}
+
+// The fields Tab moves between: text properties, custom properties and
+// the placeholders of empty node arrays
+const FIELD = '[data-type="text"], [data-type="property"], .empty-node-placeholder';
+
+/**
+ * Where a field lies relative to a boundary in the canvas: just before
+ * `el` (`side` 'before') or just after it and all it contains ('after').
+ */
+function is_past(
+	field: Element,
+	el: Element,
+	side: 'before' | 'after',
+	direction: 'next' | 'previous'
+): boolean {
+	const position = el.compareDocumentPosition(field);
+	const inside = field === el || (position & Node.DOCUMENT_POSITION_CONTAINED_BY) !== 0;
+	const following = (position & Node.DOCUMENT_POSITION_FOLLOWING) !== 0 && !inside;
+	const preceding = (position & Node.DOCUMENT_POSITION_PRECEDING) !== 0;
+	if (direction === 'next') return side === 'before' ? following || inside : following;
+	return side === 'before' ? preceding && !inside : preceding || inside;
+}
+
+/** The selection that puts the caret into a field (see find_adjacent_field). */
+function field_selection(
+	session: AnySession,
+	field: HTMLElement,
+	direction: 'next' | 'previous'
+): Selection {
+	const path = deserialize_path(field.dataset.path!);
+	if (field.dataset.type === 'text') {
+		const offset = direction === 'next' ? 0 : get_char_length(session.get(path).content);
+		return { type: 'text', path, anchor_offset: offset, focus_offset: offset };
+	}
+	if (field.dataset.type === 'property') return { type: 'property', path };
+	// An empty node array's placeholder carries the path of its first slot
+	return { type: 'node', path: path.slice(0, -1), anchor_offset: 0, focus_offset: 0 };
+}
+
+/**
+ * The selection Tab (`direction` 'next') or Shift+Tab ('previous') moves
+ * to: the next or previous field of the canvas in document order, a text
+ * property (the caret at its start, or at its end going back), a custom
+ * property, or an empty node array (its node caret). From a node caret it
+ * is the first field after it, or going back the last one before it; from a
+ * selection of nodes the first field of the first selected node, or going
+ * back the last field of the last one. Null past the first or last field,
+ * so the key can move the focus out of the editor.
+ */
+export function find_adjacent_field(
+	session: AnySession,
+	canvas_el: HTMLElement,
+	direction: 'next' | 'previous'
+): Selection | null {
+	const fields = [...canvas_el.querySelectorAll<HTMLElement>(FIELD)].filter(
+		(field) =>
+			field.closest('.svedit-canvas') === canvas_el &&
+			field.getAttribute('contenteditable') !== 'false'
+	);
+	const pick = (field: HTMLElement | undefined) =>
+		field ? field_selection(session, field, direction) : null;
+	const selection = session.selection;
+	if (!selection) return pick(direction === 'next' ? fields[0] : fields.at(-1));
+
+	const path_str = serialize_path(selection.path);
+	if (selection.type === 'text' || selection.type === 'property') {
+		const index = fields.findIndex(
+			(field) => field.dataset.path === path_str && field.dataset.type === selection.type
+		);
+		if (index === -1) return null;
+		return pick(fields[index + (direction === 'next' ? 1 : -1)]);
+	}
+
+	const array_el = canvas_el.querySelector(`[data-path="${path_str}"][data-type="node_array"]`);
+	if (!array_el) return null;
+	const nodes = session.get(selection.path)?.nodes as unknown[] | undefined;
+	const start = Math.min(selection.anchor_offset, selection.focus_offset);
+	const end = Math.max(selection.anchor_offset, selection.focus_offset);
+	const node_el = (index: number) =>
+		canvas_el.querySelector(`[data-path="${path_str}${PATH_SEPARATOR}${index}"][data-type="node"]`);
+	let el: Element | null;
+	let side: 'before' | 'after';
+	if (!nodes?.length) {
+		// An empty array's caret is in its placeholder, which is a field itself
+		const placeholder = array_el.querySelector(':scope > .empty-node-placeholder');
+		const index = placeholder ? fields.indexOf(placeholder as HTMLElement) : -1;
+		if (index !== -1) return pick(fields[index + (direction === 'next' ? 1 : -1)]);
+		[el, side] = [array_el, direction === 'next' ? 'after' : 'before'];
+	} else if (direction === 'next') {
+		[el, side] = start < nodes.length ? [node_el(start), 'before'] : [array_el, 'after'];
+	} else {
+		[el, side] = end > 0 ? [node_el(end - 1), 'after'] : [array_el, 'before'];
+	}
+	if (!el) return null;
+	const candidates = fields.filter((field) => is_past(field, el!, side, direction));
+	return pick(direction === 'next' ? candidates[0] : candidates.at(-1));
 }
 
 /** Warns about paths mounted more than once in a canvas; shared content needs distinct node arrays. */
