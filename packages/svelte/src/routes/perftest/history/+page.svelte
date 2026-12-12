@@ -62,7 +62,7 @@
 		enter: 'Press Enter',
 		select_all: 'Select all blocks',
 		resize: 'Relayout on resize',
-		scroll: 'Work per scroll step (90th percentile)',
+		scroll: 'Rendering work per scroll step (90th percentile)',
 		paste: 'Paste 100 paragraphs',
 		delete: 'Delete 100 blocks',
 		undo: 'Undo the delete',
@@ -225,6 +225,12 @@
 					if (tick >= min * 0.999 && tick <= max * 1.001) ticks.push(tick);
 				}
 			}
+			// Over a wide range, powers of ten only, and at most about six of them
+			if (ticks.length > 7) {
+				const powers = ticks.filter((tick) => tick === 10 ** Math.round(Math.log10(tick)));
+				const step = Math.ceil(powers.length / 6);
+				return powers.filter((_, i) => i % step === 0);
+			}
 			if (ticks.length >= 2) return ticks;
 		}
 		const span = max - min || 1;
@@ -309,8 +315,14 @@
 			if (month !== previous) ticks.push({ index, text: month });
 			previous = month;
 		});
-		const step = Math.ceil(ticks.length / 4);
-		return ticks.filter((_, i) => i % step === 0);
+		// Columns are evenly spaced: keep labels at least 70 units apart so they never touch
+		const spacing = (WIDTH - PAD.left - PAD.right) / Math.max(columns.length - 1, 1);
+		const kept: typeof ticks = [];
+		for (const tick of ticks) {
+			const last = kept.at(-1);
+			if (!last || (tick.index - last.index) * spacing >= 70) kept.push(tick);
+		}
+		return kept;
 	});
 
 	// ===== Hover =====
