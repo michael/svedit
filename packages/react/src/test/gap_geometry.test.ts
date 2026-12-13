@@ -46,6 +46,7 @@ const STYLES = `
 .ggr-rtl .xt-cells { direction: rtl; }
 .ggr-reverse .xt-cells { flex-direction: row-reverse; }
 .ggr-wrap .xt-cells { flex-wrap: wrap; width: 240px; }
+.ggr-flush .xt-cells { flex-wrap: wrap; gap: 0; width: 180px; }
 .ggr-wrap-reverse .xt-cells { flex-wrap: wrap-reverse; width: 240px; }
 .ggr-center .xt-cells { justify-content: center; }
 .ggr-end .xt-cells { justify-content: flex-end; }
@@ -95,8 +96,12 @@ function make_session(cell_count: number) {
 	);
 }
 
+// The session of the latest setup, for a case that moves the selection
+let latest_session: ReturnType<typeof make_session>;
+
 async function setup(classes: string[], cell_count = 4, selection: Selection | null = null) {
 	const session = make_session(cell_count);
+	latest_session = session;
 	session.selection = selection;
 	const { container } = await render(
 		createElement(Svedit, { session, editable: true, path: ['xt_doc'] })
@@ -254,18 +259,68 @@ describe('row gap geometry', () => {
 		}
 	});
 
-	it('reads a row of overlapping nodes as one row, with the gap on the overlap', async () => {
+	it('reads a row of overlapping nodes as one row, with the gap on the edge of the node on top', async () => {
 		const container = await setup(['deck']);
 		const [first, second] = cells(container, 2);
 		expect(second.left, 'the nodes overlap').toBeLessThan(first.right - 10);
+		// The later node paints over the earlier one, so the seam one sees is
+		// its leading edge, not the middle of the overlap
 		for (const [kind, box] of both(container, ROW, 1)) {
 			expect_edge(box.top, first.top, `${kind} top`);
 			expect_edge(
 				(box.left + box.right) / 2,
-				(first.right + second.left) / 2,
-				`${kind} centred on the overlap`
+				second.left,
+				`${kind} centred on the next node's leading edge`
 			);
 		}
+	});
+
+	it('moves the seam after the last selected node onto its trailing edge, gap and marker alike', async () => {
+		const container = await setup(['deck']);
+		const centre_of = (offset: number) =>
+			both(container, ROW, offset).map(
+				([kind, box]) => [kind, (box.left + box.right) / 2] as const
+			);
+		const [first, second, third] = cells(container, 3);
+		expect(second.left, 'the nodes overlap').toBeLessThan(first.right - 10);
+		expect(third.left, 'the nodes overlap').toBeLessThan(second.right - 10);
+		for (const [kind, centre] of centre_of(2)) expect_edge(centre, third.left, `${kind} 2 at rest`);
+
+		// Cells 0 and 1 selected. Selected nodes share one lift, so the second
+		// still paints over the first, and only the seam after the second moves
+		latest_session.selection = {
+			type: 'node',
+			path: ['xt_doc', 'body', 0, 'cells'],
+			anchor_offset: 0,
+			focus_offset: 2
+		};
+		await settle();
+		for (const [kind, centre] of centre_of(1)) expect_edge(centre, second.left, `${kind} 1`);
+		for (const [kind, centre] of centre_of(2)) expect_edge(centre, second.right, `${kind} 2`);
+
+		latest_session.selection = null;
+		await settle();
+		for (const [kind, centre] of centre_of(2)) expect_edge(centre, third.left, `${kind} 2 again`);
+	});
+
+	it('lines the trailing marker up with the wrap markers above it in a zero-gap grid', async () => {
+		// Six cells, three to a row and no gap between them: the last cell
+		// reaches the array's end
+		const container = await setup(['flush'], 6);
+		const all = cells(container, 6);
+		const row = rect(element_at(container, `${ROW}`, 'node_array'));
+		expect_edge(all[1].left, all[0].right, 'the cells touch');
+		expect(all[3].top, 'the grid wraps after three cells').toBeGreaterThan(all[2].top + 1);
+		expect_edge(all[5].right, row.right, 'the last cell reaches the array end');
+		const centre = (box: Box) => (box.left + box.right) / 2;
+		const wrap = marker(container, ROW, 3);
+		const trailing = marker(container, ROW, 6);
+		// Both straddle the end of their row, as the markers between the
+		// cells straddle their seams
+		expect_edge(centre(wrap), all[2].right, 'wrap marker centre');
+		expect_edge(centre(trailing), all[5].right, 'trailing marker centre');
+		expect_edge(centre(trailing), centre(wrap), 'trailing marker under the wrap marker');
+		expect_edge(trailing.top, all[5].top, 'trailing marker top');
 	});
 
 	it('measures the flow once per array in a hidden, never empty box', async () => {

@@ -31,6 +31,24 @@ patches of browser APIs: they change what is measured and make a result hard for
 - Attribute layout cost to editor chrome by hiding one kind at a time with a temporary rule such as
   `.node-gap { display: none }` and timing the same reflow again.
 
+## The lab: one large Svelte document
+
+`/perftest/lab` (Svelte demo only) mounts one generated document and nothing else, for timing a single interaction
+at a size the suite does not run. The URL sets the document, so a fresh load is the experiment:
+
+- `nodes=<count>` top-level nodes (default 200), `editable=0` for the read-only view, `culling=0` to mount every node.
+- `shared=<0-100>` makes the document share nodes: the page's header and footer are one nav node, and every
+  `round(100 / shared)`-th body slot holds a 3×3 table that the body references twice, so its rows and cells are
+  copies (named `<id>__<k>`).
+- `ids=uuid` gives nodes the library's default id shape (`node_<UUID>`) in place of the demo's shorter ids.
+
+The metrics row shows the element count inside the editor and the number of gap markers: read those first (see
+"Count before you time"). From the console, `window.__bench` runs `enter(count)`, `type(count)`, `paste(m, mode)`,
+`copy(m)`, `del(m)`, `undo()` and `resize(steps)`. Each reports the session change (`data`) and the update it causes
+(`update`: the DOM update until `flushSync` returns plus one forced layout), in ms. `window.__perf` holds
+`set_state({ nodes, editable, culling, shared, ids })`, `set_nodes(count)`, `apply_settings()` and the `session`.
+Prefer a fresh load with URL parameters over `set_state` when comparing builds.
+
 ## Count before you time
 
 Many costs scale with a count, and counting is cheaper and more stable than timing:

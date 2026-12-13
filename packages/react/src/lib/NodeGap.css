@@ -200,10 +200,22 @@
  * previous one reads as a wrap. On one row the box is centred on the
  * whitespace (--_e1), at least --_gm along the flow; at a wrap it runs
  * from the previous node's end to where each component puts it (--_e2).
+ *
+ * Nodes that overlap leave no whitespace, and the centre of the overlap
+ * lies inside the node painted on top. The box is then centred on the
+ * seam one sees: the leading edge of the next node, which paints over
+ * the previous one, or the trailing edge of the previous node while a
+ * consumer lifts it (--_pf is 1 then, set inline, see `lifts_previous`).
+ * Half the overlap, negative while the nodes overlap, moves the centre
+ * there; in whitespace that term is 0. In a column it is --_mid-t in
+ * `top` and --_mid-b in `bottom`, where the distances are measured from
+ * the other end and the sign of the overlap turns.
  */
 :where(.node-gap.positioned.gap-after:not(.last), .gap-marker.gap-mid) {
 	--_n-t: anchor(var(--_next) top);
 	--_mid: calc((var(--_s-b) + var(--_n-t)) / 2 - var(--_gm) / 2);
+	--_mid-t: calc(var(--_mid) + (1 - 2 * var(--_pf, 0)) * min(0px, (var(--_n-t) - var(--_s-b)) / 2));
+	--_mid-b: calc(var(--_mid) + (1 - 2 * var(--_pf, 0)) * max(0px, (var(--_n-t) - var(--_s-b)) / 2));
 	--_pc: anchor(var(--_ref) center, 9999999px);
 	--_nc: anchor(var(--_next) center, 9999999px);
 	--_pw: anchor-size(var(--_ref) width, 0px);
@@ -219,7 +231,12 @@
 		var(--_d) * anchor(var(--_next) right, 9999999px)
 	);
 	--_e1: calc(
-		var(--_d) * (var(--_pe) + var(--_ns)) / 2 - max(var(--_gm), var(--_ns) - var(--_pe)) / 2
+		var(--_d) *
+			(
+				(var(--_pe) + var(--_ns)) / 2 + (1 - 2 * var(--_pf, 0)) *
+					min(0px, (var(--_ns) - var(--_pe)) / 2)
+			) -
+			max(var(--_gm), var(--_ns) - var(--_pe)) / 2
 	);
 	--_e2: min(var(--_d) * var(--_near), var(--_d) * var(--_far));
 	--_e: calc(var(--_same) * var(--_e1) + (1 - var(--_same)) * var(--_e2));
@@ -262,12 +279,12 @@
 :where(.node-gap.positioned.gap-after:not(.last) .svedit-selectable, .gap-marker.gap-mid) {
 	top: min(
 		calc(var(--_s-b) + var(--_R) * 9999999px),
-		calc(var(--_mid) + var(--_R) * 9999999px),
+		calc(var(--_mid-t) + var(--_R) * 9999999px),
 		calc(var(--_x-t) + var(--_C) * 9999999px)
 	);
 	bottom: min(
 		calc(var(--_n-t) + var(--_R) * 9999999px),
-		calc(var(--_mid) + var(--_R) * 9999999px),
+		calc(var(--_mid-b) + var(--_R) * 9999999px),
 		calc(var(--_x-b) + var(--_C) * 9999999px)
 	);
 }
@@ -325,8 +342,8 @@
  */
 @container style(--row: 0) {
 	:where(.node-gap.positioned.gap-after:not(.last) .svedit-selectable, .gap-marker.gap-mid) {
-		top: min(var(--_s-b), var(--_mid));
-		bottom: min(var(--_n-t), var(--_mid));
+		top: min(var(--_s-b), var(--_mid-t));
+		bottom: min(var(--_n-t), var(--_mid-b));
 	}
 	:where(
 		.node-gap.positioned.gap-before:not(.empty) .svedit-selectable,
@@ -384,7 +401,10 @@
 	/* Deeper arrays on top, so a nested array's gaps stay above the nodes
 	   its outer arrays lift. */
 	z-index: calc(var(--node-caret-gap-z-index, 1) + var(--svedit-depth));
-	cursor: pointer;
+	/* The cursor of the editing surface around it: a gap places a caret,
+	   and a row of gaps (tabs, chips, a deck) would otherwise switch the
+	   cursor every few pixels as the pointer crosses it. */
+	cursor: text;
 }
 
 /* An idle array's edge gap has no box where an enclosing array flows the

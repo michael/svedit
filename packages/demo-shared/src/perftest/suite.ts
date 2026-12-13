@@ -106,23 +106,69 @@ export type SuiteResult = {
 
 // ===== Document generation =====
 
+export type PerfDocumentOptions = {
+	/** Percent of body slots (0 to 100) that hold a table the body references twice. */
+	shared?: number;
+	/** `uuid` makes ids `node_<UUID>`, the shape of the library's default ids. */
+	ids?: 'nanoid' | 'uuid';
+};
+
 /**
  * A mixed document with `count` top-level nodes: about 60% paragraphs, 10%
  * headings, 10% stories with buttons, 5% lists, 5% image grids (the mix the
  * per-framework perf pages used).
+ *
+ * With `options.shared` the document shares nodes: its root is a `lab_page`
+ * whose `header` and `footer` reference one `nav`, and every
+ * `round(100 / shared)`-th body slot holds a 3×3 table that the body
+ * references twice. Rendering it needs a schema with `lab_page`, `nav`,
+ * `table`, `row` and `table_cell`.
  */
-export function generate_perf_document(count: number): Document {
+export function generate_perf_document(count: number, options: PerfDocumentOptions = {}): Document {
 	const nodes: Record<string, DocumentNode> = {};
 	const body: string[] = [];
 	const text = (content: string) => ({ content, marks: [], annotations: [] });
+	const make_id = options.ids === 'uuid' ? () => `node_${crypto.randomUUID()}` : nanoid;
+	const shared = Math.max(0, Math.min(100, options.shared ?? 0));
+	// A fresh table at one such slot and the same table again at the next, so
+	// every table is mounted twice and its rows and cells are copies
+	const shared_every = shared > 0 ? Math.max(2, Math.round(100 / shared)) : 0;
+	let pending_table: string | null = null;
 
 	for (let i = 0; i < count; i++) {
-		const id = nanoid();
+		const id = make_id();
 		const mod = i % 20;
+		if (shared_every > 0 && i % shared_every === 0) {
+			if (pending_table) {
+				body.push(pending_table);
+				pending_table = null;
+				continue;
+			}
+			const rows = [];
+			for (let r = 0; r < 3; r++) {
+				const cells = [];
+				for (let c = 0; c < 3; c++) {
+					const cell_id = make_id();
+					nodes[cell_id] = { id: cell_id, type: 'table_cell', content: text(`${r}.${c}`) };
+					cells.push(cell_id);
+				}
+				const row_id = make_id();
+				nodes[row_id] = {
+					id: row_id,
+					type: 'row',
+					cells: { nodes: cells, marks: [], annotations: [] }
+				};
+				rows.push(row_id);
+			}
+			nodes[id] = { id, type: 'table', rows: { nodes: rows, marks: [], annotations: [] } };
+			body.push(id);
+			pending_table = id;
+			continue;
+		}
 		if (mod === 5 || mod === 15) {
 			const button_ids = [];
 			for (let b = 0; b < 1 + (i % 3); b++) {
-				const button_id = nanoid();
+				const button_id = make_id();
 				nodes[button_id] = {
 					id: button_id,
 					type: 'button',
@@ -145,7 +191,7 @@ export function generate_perf_document(count: number): Document {
 		} else if (mod === 10) {
 			const items = [];
 			for (let j = 0; j < 4; j++) {
-				const item_id = nanoid();
+				const item_id = make_id();
 				nodes[item_id] = {
 					id: item_id,
 					type: 'list_item',
@@ -162,7 +208,7 @@ export function generate_perf_document(count: number): Document {
 		} else if (mod === 0 && i > 0) {
 			const grid_items = [];
 			for (let g = 0; g < 3; g++) {
-				const grid_id = nanoid();
+				const grid_id = make_id();
 				nodes[grid_id] = {
 					id: grid_id,
 					type: 'image_grid_item',
@@ -187,6 +233,37 @@ export function generate_perf_document(count: number): Document {
 			};
 		}
 		body.push(id);
+	}
+
+	if (shared_every > 0) {
+		const items = [];
+		for (let b = 0; b < 4; b++) {
+			const button_id = make_id();
+			nodes[button_id] = {
+				id: button_id,
+				type: 'button',
+				content: text(`Nav ${b + 1}`),
+				href: '#'
+			};
+			items.push(button_id);
+		}
+		const nav_id = make_id();
+		nodes[nav_id] = {
+			id: nav_id,
+			type: 'nav',
+			items: { nodes: items, marks: [], annotations: [] }
+		};
+		nodes['perf_page'] = {
+			id: 'perf_page',
+			type: 'lab_page',
+			header: nav_id,
+			body: { nodes: body, marks: [], annotations: [] },
+			footer: nav_id,
+			keywords: [],
+			daily_visitors: [],
+			created_at: new Date().toISOString()
+		};
+		return { document_id: 'perf_page', nodes };
 	}
 
 	nodes['perf_page'] = {

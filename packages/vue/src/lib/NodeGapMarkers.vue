@@ -27,6 +27,10 @@ import type { DocumentPath, NodeArrayRenderContext, SveditRenderContext } from '
  * │      --_gm.                                                     │
  * │    - Edge markers of a nested array extend outward (rule 1), so │
  * │      they may lie over a touching node of the enclosing array.  │
+ * │ 3. Nodes that overlap each other leave no whitespace. The mid   │
+ * │    marker then sits on the seam one sees, with its gap: the     │
+ * │    next node's leading edge, or the previous node's trailing    │
+ * │    edge while that node is lifted (NodeGap, lifts_previous).    │
  * └─────────────────────────────────────────────────────────────────┘
  *
  * Renders insertion gap markers for a single node_array.
@@ -65,6 +69,9 @@ type GapMarker = {
 	has_pair: boolean;
 	/** An edge marker of an array that is not active, see "Which gaps show" in NodeGap */
 	idle: boolean;
+	/** The nodes before and after a marker between two nodes, by key */
+	previous?: string;
+	next?: string;
 };
 
 export default defineComponent({
@@ -200,10 +207,31 @@ export default defineComponent({
 					is_first,
 					is_last,
 					has_pair,
-					idle: type === 'gap-edge' && !active
+					idle: type === 'gap-edge' && !active,
+					previous: type === 'gap-mid' ? keys[offset - 1] : undefined,
+					next: type === 'gap-mid' ? keys[offset] : undefined
 				});
 			}
 			return result;
+		});
+
+		// The seam after a lifted node is that node's trailing edge, see
+		// `lifts_previous` in NodeGap, which decides the same for the gap. The
+		// slots of the lifted markers, joined: the markers render again when
+		// that set changes, not whenever the selection moves.
+		const lifted = computed(() => {
+			const registry = svedit.visibility_registry;
+			let slots = '';
+			for (const gap of my_gaps.value) {
+				if (gap.previous === undefined || gap.next === undefined) continue;
+				if (
+					(registry.holds_selection(gap.previous) || registry.is_selected(gap.previous)) &&
+					!registry.is_selected(gap.next)
+				) {
+					slots += `${gap.key} `;
+				}
+			}
+			return slots;
 		});
 
 		// A position inside a marker reads as its gap's (DomIndex). Registered
@@ -221,8 +249,9 @@ export default defineComponent({
 			);
 		};
 
-		return () =>
-			my_gaps.value.map((gap) => {
+		return () => {
+			const lifted_slots = lifted.value ? new Set(lifted.value.split(' ')) : null;
+			return my_gaps.value.map((gap) => {
 				const is_active = gap.key === caret_gap_key.value;
 				// A marker must never be empty: Chrome treats an empty non-editable element as a
 				// caret stop, so ArrowRight in the last gap would move the caret into the node array
@@ -263,12 +292,13 @@ export default defineComponent({
 								full: props.full
 							}
 						],
-						style: `${gap.vars};anchor-name:--gm-${gap.key}`,
+						style: `${gap.vars};anchor-name:--gm-${gap.key}${lifted_slots?.has(gap.key) ? ';--_pf:1' : ''}`,
 						contenteditable: 'false'
 					},
 					children
 				);
 			});
+		};
 	}
 });
 </script>
@@ -367,11 +397,12 @@ export default defineComponent({
 	/* Row flow: the reference gap, a marker at least --_gm wide on it
 	   (--_rw), and how far a marker narrower than --_gm reaches back
 	   over the node before it, so it is centred on the reference gap
-	   (--_hg). Not in a zero-gap grid (under half a pixel), where the
-	   marker starts at the node's end. */
+	   (--_hg): where the mark between that node and a next one on its
+	   row would be. In a zero-gap grid too, where the marks between
+	   nodes straddle their seams. */
 	--_rg: anchor-size(var(--_flow) width, 0px);
 	--_rw: max(var(--_rg), var(--_gm));
-	--_hg: calc(min(0px, var(--_rg) - var(--_gm)) / 2 * max(0, sign(var(--_rg) - 0.5px)));
+	--_hg: calc(min(0px, var(--_rg) - var(--_gm)) / 2);
 	position: absolute;
 	position-anchor: var(--_ref);
 	/* anchors-visible for browsers that don't know the newer name yet */
@@ -462,9 +493,14 @@ export default defineComponent({
 /* shared with the gap (see NodeGap).                                    */
 /* --------------------------------------------------------------------- */
 
+/* An edge marker is at least --_gm along the flow and has no padding on
+   that axis, so a marker with no room (flush against a boundary) has no
+   size left to paint. */
 .gap-marker.gap-edge {
-	min-height: var(--_gm);
-	min-width: var(--_gm);
+	min-height: calc(var(--_gm) * var(--_C));
+	min-width: calc(var(--_gm) * var(--_R));
+	padding-block: calc(var(--node-caret-marker-padding, 2px) * var(--_R));
+	padding-inline: calc(var(--node-caret-marker-padding, 2px) * var(--_C));
 }
 
 /* Edge last, row: a gap's width (--_gm) past the last node's end along
@@ -479,18 +515,13 @@ export default defineComponent({
 }
 
 /* With two or more nodes the trailing marker is narrowed to the
-   reference gap, like a wrap. While the last node stops short of the
-   array's end (alone on a wrapped line, say) it is centred on the
-   gap the node would leave, even in a zero-gap grid, where it
-   straddles the node's end; at the array's end it starts at the
-   node's end (--_short is 1 or 0). */
+   reference gap and centred on the gap the last node would leave, like
+   a wrap: on a wrapped line the two then stand in one column with the
+   marks between the nodes above. In a zero-gap grid too, where it
+   straddles the node's end, whether the node stops short of the
+   array's end or reaches it. */
 .gap-marker.gap-edge.last.pair {
-	--_c-end: max(
-		var(--_d) * anchor(var(--_array) left, 0%),
-		var(--_d) * anchor(var(--_array) right, 100%)
-	);
-	--_short: max(0, sign(var(--_c-end) - var(--_ae) - 0.5px));
-	--_near0: calc(var(--_ae) + min(0px, var(--_rg) - var(--_gm)) / 2 * var(--_short));
+	--_near0: calc(var(--_ae) + var(--_hg));
 	--_ww: var(--_rw);
 }
 
@@ -504,19 +535,24 @@ export default defineComponent({
 	--gap-center: calc(var(--node-caret-symbol-size) / 2 + var(--node-caret-symbol-gap, 4px));
 }
 
-/* Dashed line: horizontal (column) or vertical (row).
-	   Column: top=50% bottom=50% → zero height, border-top is the line.
-	   Row: left=50% right=50% → zero width, border-left is the line.
-	   No explicit height/width — inset pairs control dimensions. */
+/* Dashed line: horizontal (column) or vertical (row), drawn as a 1px
+   background through the centre of a pseudo-element that fills the
+   marker, inset by --_mi along the line. A marker with no size (a
+   flush edge) then paints nothing. */
 .gap-marker:not(.active):not(.gap-empty)::before {
 	--_mi: var(--node-caret-marker-inset, 2px);
-	top: min(calc(50% + var(--_R) * 9999999px), calc(var(--_mi) + var(--_C) * 9999999px));
-	bottom: min(calc(50% + var(--_R) * 9999999px), calc(var(--_mi) + var(--_C) * 9999999px));
-	left: min(calc(var(--_mi) + var(--_R) * 9999999px), calc(50% + var(--_C) * 9999999px));
-	right: min(calc(var(--_mi) + var(--_R) * 9999999px), calc(50% + var(--_C) * 9999999px));
-	border-top: calc(var(--_C) * 1px) dashed var(--node-caret-gap-color, var(--editing-stroke));
-	border-left: calc(var(--_R) * 1px) dashed var(--node-caret-gap-color, var(--editing-stroke));
-	transform: translateY(calc(var(--_C) * -0.5px)) translateX(calc(var(--_R) * -0.5px));
+	top: calc(var(--_mi) * var(--_R));
+	bottom: calc(var(--_mi) * var(--_R));
+	left: calc(var(--_mi) * var(--_C));
+	right: calc(var(--_mi) * var(--_C));
+	background-image: repeating-linear-gradient(
+		calc(180deg - var(--_C) * 90deg),
+		var(--node-caret-gap-color, var(--editing-stroke)) 0 3px,
+		transparent 3px 6px
+	);
+	background-size: calc(var(--_C) * 100% + var(--_R) * 1px) calc(var(--_R) * 100% + var(--_C) * 1px);
+	background-position: center;
+	background-repeat: no-repeat;
 	mask-image: radial-gradient(
 		circle at center,
 		transparent calc(var(--gap-center) - 0.5px),

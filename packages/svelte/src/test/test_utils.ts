@@ -20,7 +20,14 @@ import {
 import { path_of } from '@svedit/core/src/lib/dom_index.js';
 import { app_config } from '../routes/demo_config.js';
 import { document_schema } from '@svedit/demo-shared/src/demo_schema.js';
-import type { Document, DocumentPath, NodeId, PropertyDefinition } from '../lib/types.js';
+import type {
+	Document,
+	DocumentPath,
+	NodeId,
+	PropertyDefinition,
+	Selection,
+	SveditContext
+} from '../lib/types.js';
 import SveditContextProbe from './testing_components/SveditContextProbe.svelte';
 import {
 	element_at,
@@ -378,4 +385,89 @@ export function expect_rendering_matches(container: HTMLElement, session: AnySes
 					: array_anchor_name(session, path);
 		expect(anchor, key).toBe(name);
 	}
+}
+
+/** A text property value without marks or annotations. */
+export const t = (content: string) => ({ content, marks: [], annotations: [] });
+/** A node array value without marks or annotations. */
+export const arr = (nodes: string[]) => ({ nodes, marks: [], annotations: [] });
+
+/** The Svedit context, published by the context probe (a config's `overlays`). */
+export function context(): SveditContext {
+	return (globalThis as { __svedit_ctx_for_test?: SveditContext }).__svedit_ctx_for_test!;
+}
+
+/** Puts a node caret at the start of the array, which makes it an active array. */
+export async function activate(session: { selection: Selection | null }, path: DocumentPath) {
+	session.selection = { type: 'node', path, anchor_offset: 0, focus_offset: 0 };
+	await settle();
+}
+
+/** The document's body node-array (`page_1.body`). */
+export function find_body_array(container: HTMLElement) {
+	return container.querySelector<HTMLElement>(
+		'[data-type="node_array"][data-array-id="page_1__body"]'
+	);
+}
+
+/** The gap marker at `offset` of a node-array. */
+export function find_marker(array_el: Element, offset: number) {
+	return (
+		[...array_el.querySelectorAll<HTMLElement>(':scope > .gap-marker')].find(
+			(marker) => gap_offset_of(marker) === offset
+		) ?? null
+	);
+}
+
+/** A gap's hit area, the `.svedit-selectable` inside it. */
+export function selectable_of(gap_el: Element | null) {
+	return gap_el?.querySelector<HTMLElement>('.svedit-selectable') ?? null;
+}
+
+/** A DOMRect with its centre, rounded to a tenth of a pixel for readable failures. */
+export function rect(el: Element) {
+	const r = el.getBoundingClientRect();
+	const round = (v: number) => Math.round(v * 10) / 10;
+	return {
+		left: round(r.left),
+		top: round(r.top),
+		right: round(r.right),
+		bottom: round(r.bottom),
+		width: round(r.width),
+		height: round(r.height),
+		cx: round(r.left + r.width / 2),
+		cy: round(r.top + r.height / 2)
+	};
+}
+
+/** Scrolls the element into view and returns the element under its centre. */
+export function hit_at_center(el: Element) {
+	el.scrollIntoView({ block: 'center', inline: 'center' });
+	const r = el.getBoundingClientRect();
+	return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+}
+
+/**
+ * A node array's items in DOM order. The empty-array placeholder also carries
+ * `data-type="node"`, so it has to be excluded or an empty array reports one item.
+ */
+export function find_nodes(array_el: Element) {
+	return Array.from(
+		array_el.querySelectorAll<HTMLElement>(
+			':scope > [data-type="node"]:not(.empty-node-placeholder)'
+		)
+	);
+}
+
+/** The node at `index` of a node-array, by DOM order. */
+export function find_node(array_el: Element, index: number) {
+	return find_nodes(array_el)[index] ?? null;
+}
+
+/** The mid gap at `offset` (after node `offset - 1`) of a node-array, by DOM order; never an edge gap. */
+export function find_mid_gap(array_el: Element, offset: number) {
+	return (
+		array_el.querySelectorAll<HTMLElement>(':scope > .node-gap.gap-after:not(.last)')[offset - 1] ??
+		null
+	);
 }

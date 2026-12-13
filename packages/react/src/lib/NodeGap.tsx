@@ -30,6 +30,10 @@ import './NodeGap.css';
  * │      node by up to --_eg.                                       │
  * │    - Edge gaps of a nested array extend outward (rule 1), so    │
  * │      they may lie over a touching node of the enclosing array.  │
+ * │ 3. Nodes that overlap each other leave no whitespace. The gap   │
+ * │    then sits on the seam one sees: the next node's leading      │
+ * │    edge, or the previous node's trailing edge while that node   │
+ * │    is lifted (lifts_previous).                                  │
  * └─────────────────────────────────────────────────────────────────┘
  *
  * Invisible keyboard caret selectable and gap hit area.
@@ -187,7 +191,16 @@ export default function NodeGap({
 		const beside = [next_key, previous_key].filter((key) => key !== '');
 		return [active_source, keys_source(registry.pins, beside)];
 	}, [registry, active_source, reads_holders, next_key, previous_key]);
-	const { idle, positioned } = useSnapshot(
+
+	// Between two overlapping nodes the seam is the leading edge of the one
+	// painted on top: the next node, or the previous node while a consumer
+	// lifts it, which one does for the node that holds the selection and for
+	// selected nodes. Selected nodes share one lift, so of two selected
+	// neighbours the later one is on top: only the last node of a selected
+	// range moves the seam after it. The marker decides the same from the
+	// same two nodes (NodeGapMarkers). A gap between two nodes only, and read
+	// only while positioned, from the pins of its own two neighbours.
+	const { idle, positioned, lifts_previous } = useSnapshot(
 		sources,
 		() => {
 			const active = !!active_source && node_array.active;
@@ -196,9 +209,17 @@ export default function NodeGap({
 				!active &&
 				((next_key !== '' && registry.holds_selection(next_key)) ||
 					(previous_key !== '' && registry.holds_selection(previous_key)));
+			const positioned = near && (empty || active || !beside_holder);
 			return {
 				idle: is_edge && !active,
-				positioned: near && (empty || active || !beside_holder)
+				positioned,
+				lifts_previous:
+					positioned &&
+					reads_holders &&
+					next_key !== '' &&
+					previous_key !== '' &&
+					(registry.holds_selection(previous_key) || registry.is_selected(previous_key)) &&
+					!registry.is_selected(next_key)
 			};
 		},
 		shallow_equal
@@ -242,6 +263,7 @@ export default function NodeGap({
 			'--_flow': `--flow-${array_id}`
 		};
 		if (before_last !== null) vars['--_bl'] = `--n-${before_last}`;
+		if (lifts_previous) vars['--_pf'] = '1';
 		gap_style = vars as CSSProperties;
 	}
 

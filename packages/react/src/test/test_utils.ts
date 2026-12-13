@@ -11,6 +11,13 @@ import { app_config } from '../routes/demo_config.js';
 import { document_schema } from '@svedit/demo-shared/src/demo_schema.js';
 import type { Document } from '../lib/types.js';
 import SveditContextProbe from './testing_components/SveditContextProbe.js';
+import NestingFixture from './testing_components/NestingFixture.js';
+import {
+	make_nesting_config,
+	nesting_node_types,
+	nesting_schema
+} from '@svedit/demo-shared/src/nesting_fixture.js';
+import { gap_offset_of } from '@svedit/demo-shared/src/test_dom.js';
 
 function create_test_config() {
 	return {
@@ -153,4 +160,53 @@ export function find_last_gap(array_el: Element) {
 /** The leading .gap-before element of a node-array (skips the empty-array placeholder). */
 export function find_first_gap(array_el: Element) {
 	return array_el.querySelector<HTMLElement>(':scope > .node-gap.gap-before:not(.empty)');
+}
+
+/** A session over a document of the nesting fixture, with React's node components. */
+export function make_nesting_session(doc: Document) {
+	const node_components = Object.fromEntries(
+		nesting_node_types.map((type) => [type, NestingFixture])
+	);
+	return new Session(nesting_schema, doc, make_nesting_config(node_components));
+}
+
+/** The document's body node-array (`page_1.body`). */
+export function find_body_array(container: Element) {
+	return container.querySelector<HTMLElement>(
+		'[data-type="node_array"][data-array-id="page_1__body"]'
+	);
+}
+
+/** The gap marker at `offset` of a node-array. */
+export function find_marker(array_el: Element, offset: number) {
+	return (
+		[...array_el.querySelectorAll<HTMLElement>(':scope > .gap-marker')].find(
+			(marker) => gap_offset_of(marker) === offset
+		) ?? null
+	);
+}
+
+/** A gap's hit area, the `.svedit-selectable` inside it. */
+export function selectable_of(gap_el: Element | null) {
+	return gap_el?.querySelector<HTMLElement>('.svedit-selectable') ?? null;
+}
+
+/**
+ * A node array's items in DOM order. The empty-array placeholder also carries
+ * `data-type="node"`, so it has to be excluded or an empty array reports one item.
+ */
+export function find_nodes(array_el: Element) {
+	return Array.from(
+		array_el.querySelectorAll<HTMLElement>(
+			':scope > [data-type="node"]:not(.empty-node-placeholder)'
+		)
+	);
+}
+
+/** The mid gap at `offset` (after node `offset - 1`) of a node-array, by DOM order; never an edge gap. */
+export function find_mid_gap(array_el: Element, offset: number) {
+	return (
+		array_el.querySelectorAll<HTMLElement>(':scope > .node-gap.gap-after:not(.last)')[offset - 1] ??
+		null
+	);
 }

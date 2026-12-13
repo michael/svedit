@@ -32,6 +32,10 @@ import './NodeGapMarkers.css';
  * │      --_gm.                                                     │
  * │    - Edge markers of a nested array extend outward (rule 1), so │
  * │      they may lie over a touching node of the enclosing array.  │
+ * │ 3. Nodes that overlap each other leave no whitespace. The mid   │
+ * │    marker then sits on the seam one sees, with its gap: the     │
+ * │    next node's leading edge, or the previous node's trailing    │
+ * │    edge while that node is lifted (NodeGap, lifts_previous).    │
  * └─────────────────────────────────────────────────────────────────┘
  *
  * Renders insertion gap markers for a single node_array.
@@ -65,6 +69,9 @@ type GapMarker = {
 	has_pair: boolean;
 	/** An edge marker of an array that is not active, see "Which gaps show" in NodeGap */
 	idle: boolean;
+	/** The nodes before and after a marker between two nodes, by key */
+	previous?: string;
+	next?: string;
 };
 
 const NO_GAP_CLASSES: Array<string | undefined> = [];
@@ -228,7 +235,9 @@ export default function NodeGapMarkers({ path, count, full = false }: NodeGapMar
 				is_first,
 				is_last,
 				has_pair,
-				idle: type === 'gap-edge' && !active
+				idle: type === 'gap-edge' && !active,
+				previous: type === 'gap-mid' ? keys[offset - 1] : undefined,
+				next: type === 'gap-mid' ? keys[offset] : undefined
 			});
 		}
 		return result;
@@ -244,6 +253,35 @@ export default function NodeGapMarkers({ path, count, full = false }: NodeGapMar
 		active,
 		holder
 	]);
+
+	// The seam after a lifted node is that node's trailing edge, see
+	// `lifts_previous` in NodeGap, which decides the same for the gap.
+	// Subscribed to the pins of the nodes beside the markers on screen, and
+	// read as the slots of the lifted markers, joined: the markers render
+	// again when that set changes, not whenever the selection moves.
+	const lift_sources = useMemo(() => {
+		const beside = new Set<string>();
+		for (const gap of my_gaps) {
+			if (gap.previous === undefined || gap.next === undefined) continue;
+			beside.add(gap.previous);
+			beside.add(gap.next);
+		}
+		return beside.size ? [keys_source(registry.pins, [...beside])] : NO_SOURCES;
+	}, [registry, my_gaps]);
+	const lifted = useSnapshot(lift_sources, () => {
+		let slots = '';
+		for (const gap of my_gaps) {
+			if (gap.previous === undefined || gap.next === undefined) continue;
+			if (
+				(registry.holds_selection(gap.previous) || registry.is_selected(gap.previous)) &&
+				!registry.is_selected(gap.next)
+			) {
+				slots += `${gap.key} `;
+			}
+		}
+		return slots;
+	});
+	const lifted_slots = useMemo(() => (lifted ? new Set(lifted.split(' ')) : null), [lifted]);
 
 	// Extra classes from the consumer's node_gap_class, one per gap. Computed
 	// in a selector so session state it reads keeps the classes current.
@@ -288,7 +326,11 @@ export default function NodeGapMarkers({ path, count, full = false }: NodeGapMar
 							gap.idle && 'idle',
 							full && 'full'
 						)}
-						style={gap.vars}
+						style={
+							lifted_slots?.has(gap.key)
+								? ({ ...gap.vars, '--_pf': '1' } as CSSProperties)
+								: gap.vars
+						}
 						ref={(el) =>
 							el
 								? svedit.dom_index.register_marker(

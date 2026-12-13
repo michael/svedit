@@ -155,7 +155,8 @@
 			framework has updated the DOM (Svelte and React: <code>flushSync</code>, Vue:
 			<code>nextTick</code>), and the suite checks the DOM really changed. The core logic is shared,
 			so differences come from how each binding renders. The
-			<a href="/perftest/history">benchmark history</a> tracks these numbers over commits.
+			<a href="/perftest/history">benchmark history</a> tracks these numbers over commits. The
+			<a href="/perftest/lab">lab</a> mounts one large Svelte document for measuring a single change.
 		</p>
 		{#if is_development}
 			<p class="notice">

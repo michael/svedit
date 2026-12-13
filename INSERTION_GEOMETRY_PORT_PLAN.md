@@ -234,6 +234,25 @@ branch's own geometry differences (the seam for overlapping nodes, the dashed li
 - Exit: in Svelte the oracle diff against the branch is zero or explained on playground and lab; the
   ported tests pass; React and Vue match Svelte on the fixtures.
 
+**Result (2026-12-13).** Done.
+
+- Playground and nesting lab are Svelte routes (`/playground`, `/lab/nesting`); the perftest lab is
+  `/perftest/lab` (Svelte only), with `shared=` and `ids=` as options of `generate_perf_document` whose
+  default output is unchanged. Not ported from the lab: the JS profiler, the prototype patching and the
+  timer-based FPS and matrix tests, which contradict `MEASURING.md`.
+- The comparison with the branch brought the rest of its chrome over, in all three bindings: the wrap
+  marker and the trailing marker on the row's end, the seam of overlapping nodes on the leading edge of
+  the node on top with the selection lift, the dashed line as a background, the text cursor over gaps,
+  per-flow edge-marker padding. `--_short` is gone; its case computes the same value.
+- Oracle against the branch (Svelte, 48 states, 11,266 boxes): the lab is identical, the playground
+  differs by rounding under 0.5px (1,960 boxes) and two boxes inside a closed `<details>`, the demo by
+  the vertical offset of its different text.
+- The branch's tests run in Svelte on the playground; React and Vue run the same seven files (16
+  cases each) on a shared fixture, `packages/demo-shared/src/nesting_fixture.ts`.
+- Cost of the seam on the column path, against stage 2 at 2,000 blocks: layout 1.03 to 1.07 times in
+  the three bindings, the rest flat. Taken up in the performance round.
+- Tests: core 467, Svelte 335, React 289, Vue 294.
+
 ### 4. Demo changes (three demos)
 
 - The 17 demo files the branch changed: Paragraph without its wrapper, Story's `buttons-wrap`, ids on

@@ -451,6 +451,12 @@ class VisibilityRegistry {
 		};
 	}
 
+	/** Whether the item (by its key) is inside a node selection. */
+	is_selected(key: string): boolean {
+		const pin = this.#pinned.get(key);
+		return pin === 'selected' || pin === 'selected_end';
+	}
+
 	/**
 	 * Whether the item (by its key) holds the selection at any depth, see
 	 * selection_holds.
@@ -941,6 +947,7 @@ export type VisibilityRegistryApi = {
 	frames_store: Store;
 	readonly selection_frames: string[];
 	frame_selected(name: string): () => void;
+	is_selected(key: string): boolean;
 	holds_selection(key: string): boolean;
 	caret_side(key: string): 'before' | 'after' | null;
 	is_active(array_id: string): boolean;

@@ -12,6 +12,7 @@ import { app_config } from '../routes/demo_config.js';
 import { document_schema } from '@svedit/demo-shared/src/demo_schema.js';
 import type { Document } from '../lib/types.js';
 import SveditContextProbe from './testing_components/SveditContextProbe.vue';
+import { gap_offset_of } from '@svedit/demo-shared/src/test_dom.js';
 
 function create_test_config() {
 	return {
@@ -144,4 +145,43 @@ export function find_last_gap(array_el: Element) {
 /** The leading .gap-before element of a node-array (skips the empty-array placeholder). */
 export function find_first_gap(array_el: Element) {
 	return array_el.querySelector<HTMLElement>(':scope > .node-gap.gap-before:not(.empty)');
+}
+
+/** A text property value without marks or annotations. */
+export const t = (content: string) => ({ content, marks: [], annotations: [] });
+/** A node array value without marks or annotations. */
+export const arr = (nodes: string[]) => ({ nodes, marks: [], annotations: [] });
+
+/** The gap marker at `offset` of a node-array. */
+export function find_marker(array_el: Element, offset: number) {
+	return (
+		[...array_el.querySelectorAll<HTMLElement>(':scope > .gap-marker')].find(
+			(marker) => gap_offset_of(marker) === offset
+		) ?? null
+	);
+}
+
+/** A gap's hit area, the `.svedit-selectable` inside it. */
+export function selectable_of(gap_el: Element | null) {
+	return gap_el?.querySelector<HTMLElement>('.svedit-selectable') ?? null;
+}
+
+/**
+ * A node array's items in DOM order. The empty-array placeholder also carries
+ * `data-type="node"`, so it has to be excluded or an empty array reports one item.
+ */
+export function find_nodes(array_el: Element) {
+	return Array.from(
+		array_el.querySelectorAll<HTMLElement>(
+			':scope > [data-type="node"]:not(.empty-node-placeholder)'
+		)
+	);
+}
+
+/** The mid gap at `offset` (after node `offset - 1`) of a node-array, by DOM order; never an edge gap. */
+export function find_mid_gap(array_el: Element, offset: number) {
+	return (
+		array_el.querySelectorAll<HTMLElement>(':scope > .node-gap.gap-after:not(.last)')[offset - 1] ??
+		null
+	);
 }

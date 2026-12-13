@@ -1,0 +1,46 @@
+/* The CSS-native carousel controls (Chrome 135+): dots and arrows as
+   pseudo-elements of the scroll container and its items. */
+.pg-carousel {
+	scroll-marker-group: after;
+}
+.pg-carousel::scroll-marker-group {
+	display: flex;
+	justify-content: center;
+	gap: var(--s-2);
+	height: var(--s-4);
+}
+.pg-carousel > [data-type='node']::scroll-marker {
+	content: '';
+	width: 0.75rem;
+	height: 0.75rem;
+	border-radius: 50%;
+	border: 1px solid var(--foreground);
+}
+.pg-carousel > [data-type='node']::scroll-marker:target-current {
+	background: var(--foreground);
+}
+/* The arrows sit on the peek strips, positioned in the carousel's frame
+   (anchor() gave these pseudo-elements no position in Chrome 141). */
+.pg-carousel::scroll-button(*) {
+	position: absolute;
+	top: 50%;
+	translate: 0 -50%;
+	width: 2rem;
+	height: 2rem;
+	border-radius: 50%;
+	border: 1px solid var(--border);
+	background: var(--background);
+	cursor: pointer;
+}
+.pg-carousel::scroll-button(*):disabled {
+	opacity: 0.3;
+	cursor: default;
+}
+.pg-carousel::scroll-button(left) {
+	content: '←' / 'Previous';
+	left: 0.25rem;
+}
+.pg-carousel::scroll-button(right) {
+	content: '→' / 'Next';
+	right: 0.25rem;
+}
