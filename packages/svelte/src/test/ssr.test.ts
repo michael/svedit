@@ -71,9 +71,25 @@ describe('server rendering', () => {
 		expect(body).not.toContain('gap-marker');
 	});
 
-	// Finding: per-item state (the `first` and `last` node classes) is set only
-	// in an effect, which the server never runs, so prerendered nodes in arrays
-	// carry neither class until hydration. Not fixed here
-	// (ig-model:ssr-initial-item-state).
-	it.todo('marks the first and last node of each array');
+	it('marks the first and last node of each array', () => {
+		const { body } = render(SveditTest, { props: { session: create_test_session() } });
+		const ends = Object.fromEntries(
+			tags_of_type(body, 'node').map((tag) => [
+				attr(tag, 'id'),
+				(attr(tag, 'class') ?? '')
+					.split(/\s+/)
+					.filter((name) => name === 'first' || name === 'last')
+			])
+		);
+		expect(ends).toEqual({
+			page_1: [],
+			story_1: ['first'],
+			button_1: ['first', 'last'],
+			story_1__1: [],
+			button_1__1: ['first', 'last'],
+			list_1: ['last'],
+			list_item_1: ['first'],
+			list_item_2: ['last']
+		});
+	});
 });

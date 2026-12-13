@@ -94,6 +94,8 @@
 	});
 	// Neighbors, ends and visibility of the items, by key
 	const items = new NodeArrayState();
+	// The server runs no effects, and its markup carries the end classes too
+	items.set_keys(untrack(() => keys));
 	$effect.pre(() => {
 		const next_keys = keys;
 		untrack(() => items.set_keys(next_keys));
