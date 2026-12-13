@@ -83,7 +83,7 @@
 	// Mid gaps need both adjacent nodes near; edge gaps need their edge node
 	// near and at the container edge (scroll-aware, see NodeArrayState.edge).
 	// Read by key, so index shifts don't re-evaluate it.
-	let positioned = $derived.by(() => {
+	let near = $derived.by(() => {
 		if (!svedit.editable) return false;
 		const items = node_array.items;
 		if (empty) return items.near.has(EMPTY_KEY);
@@ -93,6 +93,35 @@
 		if (previous === null) return items.near.has(item.key) && items.edge?.first === true;
 		return items.near.has(previous) && items.near.has(item.key);
 	});
+	// Which gaps show.
+	//
+	// A gap shows wherever the selection is, so the insertion points do not
+	// come and go with the caret, except where two gaps would share a line:
+	//
+	// 1. A gap steps back while a node beside it holds the selection and
+	//    this array is not active: an edge gap of the active array inside
+	//    that node may sit on the same line.
+	// 2. An edge gap, before the first or after the last node, can share its
+	//    line with a gap of an enclosing array that flows the same way. Such
+	//    an array shows its edge gaps only while it is active (see core's
+	//    nesting.ts). Which way the arrays flow is CSS and changes with the
+	//    layout, so the gap only says that its array is idle, and a style
+	//    query below hides it (`.idle`).
+	//
+	// An empty array's gap is its only way in, so it always shows.
+	let beside_holder = $derived.by(() => {
+		const registry = svedit.visibility_registry;
+		const items = node_array.items;
+		const previous = item ? items.prev.get(item.key) : items.keys.at(-1);
+		return (
+			(!!item && registry.holds_selection(item.key)) ||
+			(!!previous && registry.holds_selection(previous))
+		);
+	});
+	let idle = $derived(!empty && (offset === 0 || is_last) && !node_array.active);
+	// Nearness first, so a gap off screen reads no selection state. Only an
+	// edge gap reads its array's activity while off screen, for `idle`.
+	let positioned = $derived(near && (empty || node_array.active || !beside_holder));
 	// A gap holding a node selection endpoint is never culled: the browser
 	// moves a selection endpoint out of a display:none element on the next
 	// drag or shift+click, which pulls the adjacent node into the selection.
@@ -138,6 +167,7 @@
 		class:empty
 		class:last={is_last}
 		class:positioned
+		class:idle
 		class:full
 		class:selection-endpoint={is_selection_endpoint}
 		data-type={offset === 0 ? 'gap-before' : 'gap-after'}
@@ -198,6 +228,13 @@
 	 */
 	:global(.node-gap:not(.positioned):not(.empty):not(.selection-endpoint) .svedit-selectable) {
 		display: none;
+	}
+
+	/* A text selection across nodes includes the gaps between them, and the
+	   browser paints each gap's line break as a block of selection colour. */
+	:global(.node-gap .svedit-selectable::selection),
+	:global(.node-gap .svedit-selectable ::selection) {
+		background-color: transparent;
 	}
 
 	/*
@@ -300,8 +337,8 @@
 	 * lines bottom up. Nothing here assumes left to right. --_d is the sign
 	 * of the flow, +1 when the array advances to the right and -1 to the
 	 * left. It is measured once per array by the array's flow box, whose
-	 * left edge sits one pixel along the flow from the array's centre, so
-	 * a gap reads it with a single anchor().
+	 * left edge sits one pixel along the flow from the containing block's
+	 * centre, so a gap reads it with a single anchor().
 	 *
 	 * Every row position is a flow coordinate: --_d times the x of an
 	 * edge. Further along the flow is larger, so min() and max() clamp with
@@ -336,7 +373,7 @@
 		--_x-b: anchor(var(--node-caret-extent, var(--_ref)) bottom, 9999999px);
 		--_x-l: anchor(var(--node-caret-extent, var(--_ref)) left, 9999999px);
 		--_x-r: anchor(var(--node-caret-extent, var(--_ref)) right, 9999999px);
-		--_d: sign(anchor(var(--_flow) left, 0px) - anchor(var(--_array) center, 50%));
+		--_d: sign(anchor(var(--_flow) left, 0px) - 50%);
 		--_cb-end: calc(50% + var(--_d) * 50%);
 		--_bc: anchor(
 			var(--node-caret-boundary-x, var(--node-caret-boundary, --_no-boundary)) center,
@@ -566,8 +603,26 @@
 		/* anchors-visible for browsers that don't know the newer name yet */
 		position-visibility: anchors-visible;
 		position-visibility: anchor-visible;
-		z-index: var(--node-caret-gap-z-index, 1);
+		/* Deeper arrays on top, so a nested array's gaps stay above the nodes
+		   its outer arrays lift. */
+		z-index: calc(var(--node-caret-gap-z-index, 1) + var(--svedit-depth));
 		cursor: pointer;
+	}
+
+	/* An idle array's edge gap has no box where an enclosing array flows the
+	   same way (rule 2 of "Which gaps show"; the flags are counted in
+	   svedit-nesting.css). Asked of the layout as it is now, so an array
+	   that turns from a row into a column at a breakpoint changes sides
+	   with it. A gap holding a node selection endpoint keeps its box. */
+	@container style(--row: 0) and style(--_svedit-in-column: 1) {
+		:global(.node-gap.idle:not(.selection-endpoint) .svedit-selectable) {
+			display: none;
+		}
+	}
+	@container style(--row: 1) and style(--_svedit-in-row: 1) {
+		:global(.node-gap.idle:not(.selection-endpoint) .svedit-selectable) {
+			display: none;
+		}
 	}
 
 	:global(.node-gap.positioned .svedit-selectable[data-sent-to-back]) {
@@ -580,7 +635,7 @@
 	   it is flush with the end. */
 	:global(.node-gap.positioned.gap-after:not(.last)) {
 		--_far: min(max(var(--_c-end), var(--_pe)) + var(--_eg), var(--_cb-end));
-		--_near: min(var(--_pe), var(--_far) - var(--_eg));
+		--_near: min(var(--_pe), var(--_cb-end) - var(--_eg));
 	}
 	:global(.node-gap.positioned.gap-after:not(.last) .svedit-selectable) {
 		min-height: calc(var(--_gm) * var(--_C));

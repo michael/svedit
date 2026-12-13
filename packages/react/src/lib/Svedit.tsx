@@ -29,7 +29,9 @@ import {
 	apply_input,
 	DomIndex,
 	hold_dev_reloads,
-	node_region_selection
+	node_region_selection,
+	arrays_under_press,
+	gap_at_point
 } from '@svedit/core';
 import { useNodeVisibility } from './node_visibility.js';
 import { KeyMapperContext, SveditContextObject } from './context.js';
@@ -38,12 +40,14 @@ import { class_names } from './react_utils.js';
 import DefaultNodeSelectionMarkers from './NodeSelectionMarkers.js';
 import './styles/svedit-colors.css';
 import './styles/svedit-animations.css';
+import './styles/svedit-nesting.css';
 import './Svedit.css';
 
 import type {
 	AnyComponent,
 	DocumentPath,
 	DocumentSchema,
+	NodeSelection,
 	TextSelection,
 	SveditContext,
 	SveditProps
@@ -80,6 +84,9 @@ type Locals = {
 	// Set by a pointer down inside the canvas, cleared when the canvas gains
 	// or loses focus.
 	pointer_down_inside: boolean;
+	// Set by a press that landed in a hidden gap (see hidden_gap_selection),
+	// consumed by the mousedown of that press.
+	landed_in_hidden_gap: boolean;
 	// Set when a click returns focus to the canvas from an element inside it
 	// (an input, a <summary>). The browser places the clicked caret, so the
 	// render on refocus must not put the old selection back over it. The
@@ -134,6 +141,7 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 		ingested_selection_version: null,
 		local_move_pending: false,
 		pointer_down_inside: false,
+		landed_in_hidden_gap: false,
 		focus_returned_by_pointer: false
 	}).current;
 
@@ -183,7 +191,10 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 			},
 			focus_canvas() {
 				set_canvas_focused(true);
-				state.canvas_el?.focus();
+				// The selection is rendered after the focus change. Until then the
+				// browser would scroll to the canvas's start, so the render reveals
+				// the caret instead.
+				state.canvas_el?.focus({ preventScroll: true });
 			},
 			subscribe: store.subscribe,
 			get version() {
@@ -199,7 +210,11 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 	const focus_canvas = context.focus_canvas;
 
 	// Must run during render: descendants read the registry while rendering.
-	useNodeVisibility(context, { doc: session.doc, selection: session.selection, editable });
+	const visibility_registry = useNodeVisibility(context, {
+		doc: session.doc,
+		selection: session.selection,
+		editable
+	});
 
 	/** Expose function so parent can call it */
 	useImperativeHandle(ref, () => ({ focus_canvas }), [focus_canvas]);
@@ -565,8 +580,11 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 	// on iOS).
 	const on_pointer_down = (event: PointerEvent<HTMLDivElement>) => {
 		locals.pointer_down_inside = true;
+		locals.landed_in_hidden_gap = false;
 		if (!state.editable) return;
-		const selection = node_region_selection(session, event.nativeEvent, state.canvas_el);
+		const selection =
+			node_region_selection(session, event.nativeEvent, state.canvas_el) ??
+			hidden_gap_selection(event);
 		if (!selection) return;
 		flushSync(() => {
 			session.selection = selection;
@@ -575,9 +593,39 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 	};
 	// Cancels the native caret placement and focus change of that press
 	const on_mouse_down = (event: MouseEvent<HTMLDivElement>) => {
-		if (state.editable && node_region_selection(session, event.nativeEvent, state.canvas_el))
+		if (!state.editable) return;
+		if (
+			locals.landed_in_hidden_gap ||
+			node_region_selection(session, event.nativeEvent, state.canvas_el)
+		) {
 			event.preventDefault();
+		}
+		locals.landed_in_hidden_gap = false;
 	};
+
+	// A press in empty space lands in the gap there, even while it is hidden.
+	// Where two gaps could share a line only the active array shows its own
+	// (NodeGap, "Which gaps show"), so the space at the edge of another array
+	// may hold nothing to press. A press on an array's own box, or on a
+	// node's box around its arrays, makes those arrays active, renders them
+	// and asks the browser what is under the pointer: the gaps' own CSS
+	// decides, nothing is measured here. The arrays go back before anything
+	// paints; a gap that was hit gets the node caret, which makes its array
+	// active again.
+	function hidden_gap_selection(event: PointerEvent<HTMLDivElement>): NodeSelection | null {
+		const arrays = arrays_under_press(event.nativeEvent, state.canvas_el);
+		// Rendered at once, so the hit test below meets the gaps of the forced arrays
+		const restore = flushSync(() =>
+			visibility_registry.force_active(arrays.map((el) => el.dataset.arrayId ?? ''))
+		);
+		if (!restore) return null;
+		const gap = gap_at_point(arrays, event.clientX, event.clientY);
+		restore();
+		if (!gap) return null;
+		event.preventDefault();
+		locals.landed_in_hidden_gap = true;
+		return { type: 'node', path: gap.path, anchor_offset: gap.offset, focus_offset: gap.offset };
+	}
 
 	return (
 		<SveditContextObject.Provider value={context}>

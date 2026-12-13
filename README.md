@@ -1619,6 +1619,7 @@ Svedit provides several [core commands](packages/core/src/lib/Command.ts) out of
 - `RedoCommand` - Redo the last undone change
 - `SelectParentCommand` - Select the parent of the current selection, up to the top level, where it clears the selection (repeated Escape). Enabled whenever there is a selection, so Escape reaches an app's own keymap scope only once nothing is selected
 - `SelectAdjacentFieldCommand('next' | 'previous')` - Move to the next or previous field in document order (Tab and Shift+Tab): a text property (caret at its start, or at its end going back), a custom property or an empty node array. Reads the rendered canvas through the context's `canvas_el`; disabled past the first or last field, so the focus moves on as usual
+- `LevelStepCommand('after' | 'before')` - Step a node caret one level out of or into a nested node array, where the two levels meet (the arrow keys). At the last gap of an array that its node ends with, `after` moves to the gap after that node; at a gap before a node that starts with an array, it moves to that array's first gap; `before` is the reverse. Disabled everywhere else, so the arrow key keeps its native movement. Bind it to the arrow keys, as the demos do: where the gaps of two levels would share a line only one level shows its gap, and the native caret skips the other
 - `ToggleMarkCommand` - Toggle marks on text or node-array selections
 - `ToggleAnnotationCommand` - Toggle annotations on text or node-array selections
 - `AddNewLineCommand` - Insert newline character in text

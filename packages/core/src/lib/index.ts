@@ -66,6 +66,14 @@ export {
 } from './dom_selection.js';
 export { DomIndex, dom_index_of, path_of, gap_of } from './dom_index.js';
 export type { GapPosition } from './dom_index.js';
+export {
+	flow_axis_of,
+	selection_array_paths,
+	active_arrays,
+	arrays_under_press,
+	gap_at_point
+} from './nesting.js';
+export type { FlowAxis } from './nesting.js';
 
 export type {
 	HtmlPasteConfig,

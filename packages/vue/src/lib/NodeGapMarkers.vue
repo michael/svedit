@@ -63,6 +63,8 @@ type GapMarker = {
 	is_first: boolean;
 	is_last: boolean;
 	has_pair: boolean;
+	/** An edge marker of an array that is not active, see "Which gaps show" in NodeGap */
+	idle: boolean;
 };
 
 export default defineComponent({
@@ -109,6 +111,7 @@ export default defineComponent({
 			const edge_state = registry.edge_map.get(path_str.value);
 			const array_vars = `;--_array:--a-${array_id.value};--_flow:--flow-${array_id.value}`;
 			const has_pair = count >= 2;
+			const active = node_array?.active ?? true;
 
 			const result: GapMarker[] = [];
 
@@ -121,7 +124,8 @@ export default defineComponent({
 						vars: `--_ct:--g-${placeholder_key.value}-before;--_ref:--n-${placeholder_key.value}${array_vars}`,
 						is_first: true,
 						is_last: true,
-						has_pair: false
+						has_pair: false,
+						idle: false
 					});
 				}
 				return result;
@@ -139,6 +143,9 @@ export default defineComponent({
 			if (sorted.length === 0) return result;
 			const keys = item_keys();
 			const anchor = (index: number) => `--n-${keys[index]}`;
+			// A marker follows its gap, which steps back beside a node that holds
+			// the selection while the array is not active (NodeGap, "Which gaps show")
+			const shows = (index: number) => active || !registry.holds_selection(keys[index]);
 
 			const offsets: number[] = [];
 			function add_offset(offset: number) {
@@ -151,16 +158,21 @@ export default defineComponent({
 			// edge_map says the first node has reached the array's leading
 			// edge. edge_map is the scroll-aware BCR check that replaces
 			// the stale IO clip_map for edge nodes.
-			if (sorted[0] === 0 && edge_state?.first === true) {
+			if (sorted[0] === 0 && edge_state?.first === true && shows(0)) {
 				add_offset(0);
 			}
 			// Mid gaps: between consecutive visible nodes. The gap at offset N
 			// sits between node N-1 and node N — emit when both are visible.
 			for (let i = 0; i < sorted.length - 1; i++) {
-				if (sorted[i + 1] === sorted[i] + 1) add_offset(sorted[i + 1]);
+				if (sorted[i + 1] === sorted[i] + 1 && shows(sorted[i]) && shows(sorted[i + 1]))
+					add_offset(sorted[i + 1]);
 			}
 			// Edge gap-after.last: same gate as gap-before but on the trailing edge.
-			if (sorted[sorted.length - 1] === count - 1 && edge_state?.last === true) {
+			if (
+				sorted[sorted.length - 1] === count - 1 &&
+				edge_state?.last === true &&
+				shows(count - 1)
+			) {
 				add_offset(count);
 			}
 
@@ -187,7 +199,8 @@ export default defineComponent({
 					vars,
 					is_first,
 					is_last,
-					has_pair
+					has_pair,
+					idle: type === 'gap-edge' && !active
 				});
 			}
 			return result;
@@ -246,6 +259,7 @@ export default defineComponent({
 								first: gap.is_first,
 								last: gap.is_last,
 								pair: gap.has_pair,
+								idle: gap.idle,
 								full: props.full
 							}
 						],
@@ -265,7 +279,6 @@ export default defineComponent({
 	 * --editing-stroke
 	 * --node-caret-gap-color
 	 * --node-caret-symbol-size
-	 * --node-caret-symbol-stroke
 	 * --node-caret-symbol-gap
 	 * --node-caret-symbol-bg
 	 * --node-caret-symbol-mask
@@ -365,7 +378,8 @@ export default defineComponent({
 	position-visibility: anchors-visible;
 	position-visibility: anchor-visible;
 	pointer-events: none;
-	z-index: var(--node-caret-marker-z-index, 2);
+	/* Deeper arrays paint their markers on top of the outer array's. */
+	z-index: calc(var(--node-caret-marker-z-index, 2) + var(--svedit-depth));
 	padding: var(--node-caret-marker-padding, 2px);
 	margin: 0 !important; /* prevent unwanted margin from parent elements */
 }
@@ -374,6 +388,19 @@ export default defineComponent({
    marker carries the caret, so it stays. */
 .gap-marker.full:not(.active) {
 	display: none;
+}
+
+/* The marker of an idle array's edge gap, hidden with its gap where an
+   enclosing array flows the same way (NodeGap, "Which gaps show"). */
+@container style(--row: 0) and style(--_svedit-in-column: 1) {
+	.gap-marker.idle:not(.active) {
+		display: none;
+	}
+}
+@container style(--row: 1) and style(--_svedit-in-row: 1) {
+	.gap-marker.idle:not(.active) {
+		display: none;
+	}
 }
 
 /* --------------------------------------------------------------------- */
@@ -474,7 +501,7 @@ export default defineComponent({
 .gap-marker:not(.active)::before {
 	content: '';
 	position: absolute;
-	--gap-center: calc(var(--node-caret-symbol-size, 6px) / 2 + var(--node-caret-symbol-gap, 4px));
+	--gap-center: calc(var(--node-caret-symbol-size) / 2 + var(--node-caret-symbol-gap, 4px));
 }
 
 /* Dashed line: horizontal (column) or vertical (row).
@@ -507,21 +534,24 @@ export default defineComponent({
 	border-radius: var(--node-caret-empty-border-radius, 3px);
 }
 
-/* Centered insertion symbol (default mask renders a plus). */
+/* The insertion symbol: one mask image (--node-caret-symbol-mask, a
+   plus by default, see svedit-nesting.css), scaled to the box. The
+   size is explicit because an SVG with only a viewBox has none of
+   its own. Centred by insets, not by translate(-50%, -50%): half of
+   an odd box is half a pixel, which puts the 1px strokes across two
+   pixels each. */
 .gap-marker:not(.active)::after {
 	content: '';
 	position: absolute;
-	width: var(--node-caret-symbol-size, 6px);
-	height: var(--node-caret-symbol-size, 6px);
-	top: 50%;
-	left: 50%;
-	transform: translate(-50%, -50%);
+	width: var(--node-caret-symbol-size);
+	height: var(--node-caret-symbol-size);
+	top: calc(50% - var(--node-caret-symbol-size) / 2);
+	left: calc(50% - var(--node-caret-symbol-size) / 2);
 	background: var(--node-caret-symbol-bg, var(--node-caret-gap-color, var(--editing-stroke)));
-	mask: var(
-		--node-caret-symbol-mask,
-		linear-gradient(black, black) center / 100% var(--node-caret-symbol-stroke, 1px) no-repeat,
-		linear-gradient(black, black) center / var(--node-caret-symbol-stroke, 1px) 100% no-repeat
-	);
+	mask-image: var(--node-caret-symbol-mask);
+	mask-size: 100% 100%;
+	mask-repeat: no-repeat;
+	mask-position: center;
 }
 
 /* Debugging styles - DO NOT CHANGE OR REMOVE */

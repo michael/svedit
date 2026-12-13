@@ -132,6 +132,12 @@ export type NodeArrayRenderContext = {
 	anchored: boolean;
 	/** The node selection in the node array, if any */
 	node_selection: NodeSelection | null;
+	/**
+	 * Whether the node array is active: the innermost one the selection is
+	 * in, the nearest enclosing one across its axis, or a top-level one while
+	 * no array holds the selection
+	 */
+	active: boolean;
 	/** Whether the node array holds its schema's max_items, so its gaps offer no insertion point */
 	full: boolean;
 	/** Whether marks or annotations cover nodes of the node array */

@@ -33,6 +33,13 @@
 	display: none;
 }
 
+/* A text selection across nodes includes the gaps between them, and the
+   browser paints each gap's line break as a block of selection colour. */
+.node-gap .svedit-selectable::selection,
+.node-gap .svedit-selectable ::selection {
+	background-color: transparent;
+}
+
 /*
  * A full array (schema max_items) has no room, so it offers no
  * insertion point. Decided per gap, because gaps inside a mark wrapper
@@ -133,8 +140,8 @@
  * lines bottom up. Nothing here assumes left to right. --_d is the sign
  * of the flow, +1 when the array advances to the right and -1 to the
  * left. It is measured once per array by the array's flow box, whose
- * left edge sits one pixel along the flow from the array's centre, so
- * a gap reads it with a single anchor().
+ * left edge sits one pixel along the flow from the containing block's
+ * centre, so a gap reads it with a single anchor().
  *
  * Every row position is a flow coordinate: --_d times the x of an
  * edge. Further along the flow is larger, so min() and max() clamp with
@@ -169,7 +176,7 @@
 	--_x-b: anchor(var(--node-caret-extent, var(--_ref)) bottom, 9999999px);
 	--_x-l: anchor(var(--node-caret-extent, var(--_ref)) left, 9999999px);
 	--_x-r: anchor(var(--node-caret-extent, var(--_ref)) right, 9999999px);
-	--_d: sign(anchor(var(--_flow) left, 0px) - anchor(var(--_array) center, 50%));
+	--_d: sign(anchor(var(--_flow) left, 0px) - 50%);
 	--_cb-end: calc(50% + var(--_d) * 50%);
 	--_bc: anchor(
 		var(--node-caret-boundary-x, var(--node-caret-boundary, --_no-boundary)) center,
@@ -374,8 +381,26 @@
 	/* anchors-visible for browsers that don't know the newer name yet */
 	position-visibility: anchors-visible;
 	position-visibility: anchor-visible;
-	z-index: var(--node-caret-gap-z-index, 1);
+	/* Deeper arrays on top, so a nested array's gaps stay above the nodes
+	   its outer arrays lift. */
+	z-index: calc(var(--node-caret-gap-z-index, 1) + var(--svedit-depth));
 	cursor: pointer;
+}
+
+/* An idle array's edge gap has no box where an enclosing array flows the
+   same way (rule 2 of "Which gaps show"; the flags are counted in
+   svedit-nesting.css). Asked of the layout as it is now, so an array
+   that turns from a row into a column at a breakpoint changes sides
+   with it. A gap holding a node selection endpoint keeps its box. */
+@container style(--row: 0) and style(--_svedit-in-column: 1) {
+	.node-gap.idle:not(.selection-endpoint) .svedit-selectable {
+		display: none;
+	}
+}
+@container style(--row: 1) and style(--_svedit-in-row: 1) {
+	.node-gap.idle:not(.selection-endpoint) .svedit-selectable {
+		display: none;
+	}
 }
 
 .node-gap.positioned .svedit-selectable[data-sent-to-back] {
@@ -388,7 +413,7 @@
    it is flush with the end. */
 .node-gap.positioned.gap-after:not(.last) {
 	--_far: min(max(var(--_c-end), var(--_pe)) + var(--_eg), var(--_cb-end));
-	--_near: min(var(--_pe), var(--_far) - var(--_eg));
+	--_near: min(var(--_pe), var(--_cb-end) - var(--_eg));
 }
 .node-gap.positioned.gap-after:not(.last) .svedit-selectable {
 	min-height: calc(var(--_gm) * var(--_C));

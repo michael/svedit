@@ -26,15 +26,19 @@ import {
 	paths_equal,
 	DomIndex,
 	hold_dev_reloads,
-	node_region_selection
+	node_region_selection,
+	arrays_under_press,
+	gap_at_point
 } from '@svedit/core';
 import { create_node_visibility } from './node_visibility.js';
 import DefaultNodeSelectionMarkers from './NodeSelectionMarkers.vue';
 import './styles/svedit-colors.css';
 import './styles/svedit-animations.css';
+import './styles/svedit-nesting.css';
 
 import type {
 	DocumentSchema,
+	NodeSelection,
 	Selection,
 	TextSelection,
 	DocumentPath,
@@ -140,7 +144,7 @@ const context: SveditContext<S> = {
 };
 
 provide('svedit', context);
-create_node_visibility(context);
+const visibility_registry = create_node_visibility(context);
 
 /** Expose function so parent can call it */
 defineExpose({ focus_canvas });
@@ -367,22 +371,77 @@ function handle_canvas_blur() {
 // node selection (inputmode "none": no virtual keyboard on iOS).
 function onpointerdown(event: PointerEvent) {
 	pointer_down_inside = true;
+	landed_in_hidden_gap = false;
+	cancel_hidden_gap_press?.();
 	if (!editable.value) return;
 	const selection = node_region_selection(props.session, event, canvas_el.value);
-	if (!selection) return;
+	if (!selection) {
+		void land_in_hidden_gap(event);
+		return;
+	}
 	props.session.selection = selection;
 	void nextTick(focus_canvas);
 }
 
 // Cancels the native caret placement and focus change of that press
 function onmousedown(event: MouseEvent) {
-	if (editable.value && node_region_selection(props.session, event, canvas_el.value))
+	if (!editable.value) return;
+	if (landed_in_hidden_gap || node_region_selection(props.session, event, canvas_el.value)) {
 		event.preventDefault();
+	}
+	landed_in_hidden_gap = false;
 }
+
+// A press in empty space lands in the gap there, even while it is hidden.
+// Where two gaps could share a line only the active array shows its own
+// (NodeGap, "Which gaps show"), so the space at the edge of another array
+// may hold nothing to press. A press on an array's own box, or on a
+// node's box around its arrays, makes those arrays active, waits for Vue
+// to render them and asks the browser what is under the pointer: the gaps'
+// own CSS decides, nothing is measured here. Vue renders in a microtask,
+// which the browser runs after the pointerdown listeners and before it
+// dispatches mousedown, so the flag is set by the time mousedown reads it.
+// The arrays go back before anything paints; a gap that was hit gets the
+// node caret, which makes its array active again.
+let landed_in_hidden_gap = false;
+// Puts the arrays of a press still waiting for its render back and drops
+// the press: a newer press or the unmount came first
+let cancel_hidden_gap_press: (() => void) | null = null;
+async function land_in_hidden_gap(event: PointerEvent) {
+	const arrays = arrays_under_press(event, canvas_el.value);
+	const restore = visibility_registry.force_active(arrays.map((el) => el.dataset.arrayId ?? ''));
+	if (!restore) return;
+	const { clientX, clientY } = event;
+	let cancelled = false;
+	cancel_hidden_gap_press = () => {
+		cancelled = true;
+		cancel_hidden_gap_press = null;
+		restore();
+	};
+	await nextTick();
+	if (cancelled) return;
+	cancel_hidden_gap_press = null;
+	const gap = gap_at_point(arrays, clientX, clientY);
+	restore();
+	if (!gap) return;
+	landed_in_hidden_gap = true;
+	const selection: NodeSelection = {
+		type: 'node',
+		path: gap.path,
+		anchor_offset: gap.offset,
+		focus_offset: gap.offset
+	};
+	props.session.selection = selection;
+	void nextTick(focus_canvas);
+}
+onBeforeUnmount(() => cancel_hidden_gap_press?.());
 
 function focus_canvas() {
 	canvas_focused.value = true;
-	canvas_el.value?.focus();
+	// The selection is rendered after the focus change. Until then the
+	// browser would scroll to the canvas's start, so the render reveals
+	// the caret instead.
+	canvas_el.value?.focus({ preventScroll: true });
 }
 
 // Whenever the model selection, the document (which may have rebuilt the DOM

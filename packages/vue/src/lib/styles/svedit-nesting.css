@@ -1,0 +1,116 @@
+/*
+ * Nesting facts, counted in CSS.
+ *
+ * `--_svedit-outer-row` on a node is the flow (`--row`) of the array the
+ * node sits in, kept for the arrays inside the node.
+ *
+ * `--svedit-depth` is 0 on the document's top-level array and one more on
+ * each array nested inside a node. Every array sets it from the value its
+ * enclosing node prepared, and every node prepares the next value, so no
+ * element ever refers to its own property. The gap chrome uses it to paint
+ * deeper gaps on top; consumers may read it too,
+ * for example to tint nested arrays while editing.
+ *
+ * Registered so the count is a real integer at every level instead of a
+ * growing calc() chain. The initial -1 on `--svedit-depth` makes the root
+ * node prepare 0 for the top-level array, whether or not the root component
+ * wraps that array in a <Node>.
+ */
+@property --svedit-depth {
+	syntax: '<integer>';
+	inherits: true;
+	initial-value: -1;
+}
+@property --_svedit-depth-next {
+	syntax: '<integer>';
+	inherits: true;
+	initial-value: 0;
+}
+/*
+ * Whether an array that flows as a row (`--_svedit-in-row`) or as a column
+ * (`--_svedit-in-column`) encloses this array, at any depth. Counted like
+ * the depth: every node adds the flow of the array it sits in for the arrays
+ * inside it. An edge gap can share its line only with a gap of an enclosing
+ * array that flows the same way, so the gap chrome asks these two before it
+ * hides one (NodeGap, "Which gaps show"). They follow `--row`, so a
+ * layout that changes direction at a breakpoint changes them with it.
+ */
+@property --_svedit-in-row {
+	syntax: '<integer>';
+	inherits: true;
+	initial-value: 0;
+}
+@property --_svedit-in-row-next {
+	syntax: '<integer>';
+	inherits: true;
+	initial-value: 0;
+}
+@property --_svedit-in-column {
+	syntax: '<integer>';
+	inherits: true;
+	initial-value: 0;
+}
+@property --_svedit-in-column-next {
+	syntax: '<integer>';
+	inherits: true;
+	initial-value: 0;
+}
+
+@layer svedit-defaults {
+	/* An editor embedded inside another editor's node starts over. */
+	:where(.svedit-canvas) {
+		--svedit-depth: -1;
+		--_svedit-depth-next: 0;
+		--_svedit-in-row: 0;
+		--_svedit-in-row-next: 0;
+		--_svedit-in-column: 0;
+		--_svedit-in-column-next: 0;
+	}
+	:where([data-type='node_array']) {
+		--svedit-depth: var(--_svedit-depth-next);
+		--_svedit-in-row: var(--_svedit-in-row-next);
+		--_svedit-in-column: var(--_svedit-in-column-next);
+	}
+	:where([data-type='node']) {
+		--_svedit-depth-next: calc(var(--svedit-depth) + 1);
+		/* The root node sits in no array (depth -1) and adds nothing. */
+		--_svedit-in-row-next: max(var(--_svedit-in-row), min(var(--row, 0), var(--svedit-depth) + 1));
+		--_svedit-in-column-next: max(
+			var(--_svedit-in-column),
+			min(1 - var(--row, 0), var(--svedit-depth) + 1)
+		);
+		--_svedit-outer-row: var(--row, 0);
+	}
+}
+
+@layer svedit-defaults {
+	/*
+	 * The geometry, declared once.
+	 *
+	 * The components read these with no fallback, so a value exists exactly
+	 * once. Written as a fallback inside var() in each component that needs
+	 * it, the same number drifts apart, invisibly: nothing in a build or a
+	 * type check can catch it.
+	 */
+	:where(.svedit-canvas) {
+		--node-caret-thickness: 1px;
+		/*
+		 * The insertion glyph, as one mask.
+		 *
+		 * An SVG rather than stacked gradients: one decoded, cached image instead
+		 * of a gradient layer per stroke, and the shape is a token a consumer can
+		 * replace rather than geometry built in the marker's stylesheet.
+		 *
+		 * A plus, on every device: it is quiet enough for a mark that sits
+		 * beside every gap in the document, and symmetric, so it needs no
+		 * variant for row flow.
+		 *
+		 * One path with two overlapping subpaths: a mask is coverage, not paint,
+		 * so the centre is covered once and there is no darker node where the
+		 * strokes cross. A 5x5 grid with 1px strokes on whole coordinates, drawn
+		 * at 5px, so every stroke lands on a whole pixel.
+		 */
+		--node-caret-symbol-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 5 5'%3E%3Cpath d='M0 2h5v1H0zM2 0h1v5H2z'/%3E%3C/svg%3E");
+		--node-caret-symbol-size: 5px;
+	}
+}

@@ -14,6 +14,7 @@ import {
 	RedoCommand,
 	SelectParentCommand,
 	SelectAdjacentFieldCommand,
+	LevelStepCommand,
 	define_keymap,
 	can_insert_nodes
 } from '@svedit/react';
@@ -437,6 +438,8 @@ export const app_config = {
 			select_parent: new SelectParentCommand(context),
 			select_next_field: new SelectAdjacentFieldCommand('next', context),
 			select_previous_field: new SelectAdjacentFieldCommand('previous', context),
+			step_after: new LevelStepCommand('after', context),
+			step_before: new LevelStepCommand('before', context),
 			next_layout: new CycleLayoutCommand('next', context),
 			previous_layout: new CycleLayoutCommand('previous', context),
 			next_type: new CycleNodeTypeCommand('next', context),
@@ -462,6 +465,8 @@ export const app_config = {
 			escape: [commands.select_parent],
 			tab: [commands.select_next_field],
 			'shift+tab': [commands.select_previous_field],
+			'arrowdown,arrowright': [commands.step_after],
+			'arrowup,arrowleft': [commands.step_before],
 			'ctrl+shift+arrowright': [commands.next_layout],
 			'ctrl+shift+arrowleft': [commands.previous_layout],
 			'ctrl+shift+arrowdown': [commands.next_type],

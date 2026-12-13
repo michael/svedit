@@ -22,7 +22,8 @@
  *   must appear in the matching selector. Hand qualification may add
  *   classes, attributes and combinators, never drop or negate them (a
  *   missing `:not(.selection-endpoint)` is how a culling rule once drifted).
- * - styles/svedit-animations.css must be identical, and
+ * - styles/svedit-animations.css and styles/svedit-nesting.css must be
+ *   identical, and
  *   styles/svedit-colors.css must define the same variables (each binding
  *   picks its own brand values).
  *
@@ -346,10 +347,12 @@ function compare_component(name) {
 
 function compare_shared_styles() {
 	const read = (pkg, file) => readFileSync(join(lib(pkg), 'styles', file), 'utf8');
-	const animations = (pkg) => JSON.stringify(parse(read(pkg, 'svedit-animations.css')));
-	for (const pkg of ['react', 'vue']) {
-		if (animations(pkg) !== animations('svelte')) {
-			problems.push(`styles/svedit-animations.css: ${pkg} differs from svelte`);
+	for (const file of ['svedit-animations.css', 'svedit-nesting.css']) {
+		const rules = (pkg) => JSON.stringify(parse(read(pkg, file)));
+		for (const pkg of ['react', 'vue']) {
+			if (rules(pkg) !== rules('svelte') || read(pkg, file) !== read('svelte', file)) {
+				problems.push(`styles/${file}: ${pkg} differs from svelte`);
+			}
 		}
 	}
 	const variables = (pkg) =>

@@ -1,12 +1,12 @@
-import { useContext } from 'react';
+import { useContext, useMemo } from 'react';
 import { useAttach, useLatest } from './attach.js';
 import { NodeArrayMetaContext, useSveditContext } from './context.js';
 import { useSnapshot, shallow_equal } from './reactive.js';
 import { serialize_path } from '@svedit/core';
-import { should_position_gap } from './node_visibility.js';
+import { keys_source, should_position_gap } from './node_visibility.js';
 import { class_names } from './react_utils.js';
 import type { CSSProperties, PointerEvent } from 'react';
-import type { DocumentPath, SveditRenderContext } from './types.js';
+import type { DocumentPath, Subscribable, SveditRenderContext } from './types.js';
 import './NodeGap.css';
 
 /**
@@ -82,6 +82,8 @@ export type NodeGapProps = {
 	is_selection_endpoint?: boolean;
 };
 
+const NO_SOURCES: Subscribable[] = [];
+
 function cycle_z_index(event: PointerEvent<HTMLDivElement>) {
 	const el = event.currentTarget;
 	if (el.hasAttribute('data-sent-to-back')) {
@@ -114,47 +116,107 @@ export default function NodeGap({
 	// The array's id and item keys, shared by its gaps
 	const node_array = useContext(NodeArrayMetaContext)!;
 
-	const { is_editable, positioned, array_id, next_key, owner, next, before_last } = useSnapshot(
-		[svedit, array_store, node_array.store],
+	// An edge gap, before the first or after the last node
+	const is_edge = !empty && (is_first || is_last);
+
+	const { is_editable, near, array_id, placeholder_key, next_key, previous_key, before_last } =
+		useSnapshot(
+			[svedit, array_store, node_array.store],
+			() => {
+				const is_editable = svedit.editable;
+				const near =
+					is_editable &&
+					should_position_gap(
+						near_indices,
+						registry.edge_map.get(path_str),
+						offset,
+						is_last,
+						empty
+					);
+				const keys = node_array.keys;
+				// The node after the gap, none after the last node and in an empty array
+				const next_key: string | undefined = empty ? undefined : keys[offset];
+				// The other names the gap's anchors are made of. Only gaps that
+				// can have a box need them. Leaving them out elsewhere spares
+				// off-screen gaps a render when their neighbors change.
+				let previous_key = '';
+				let before_last: string | null = null;
+				if (near || is_selection_endpoint) {
+					if (!empty && offset > 0) previous_key = String(keys[offset - 1] ?? '');
+					// The last gap also needs the node before the last one, which it must not cover
+					if (is_last && count >= 2) before_last = String(keys.at(-2));
+				}
+				return {
+					is_editable,
+					near,
+					array_id: node_array.array_id,
+					placeholder_key: node_array.placeholder_key,
+					next_key: next_key ?? '',
+					previous_key,
+					before_last
+				};
+			},
+			shallow_equal
+		);
+
+	// Which gaps show.
+	//
+	// A gap shows wherever the selection is, so the insertion points do not
+	// come and go with the caret, except where two gaps would share a line:
+	//
+	// 1. A gap steps back while a node beside it holds the selection and
+	//    this array is not active: an edge gap of the active array inside
+	//    that node may sit on the same line.
+	// 2. An edge gap, before the first or after the last node, can share its
+	//    line with a gap of an enclosing array that flows the same way. Such
+	//    an array shows its edge gaps only while it is active (see core's
+	//    nesting.ts). Which way the arrays flow is CSS and changes with the
+	//    layout, so the gap only says that its array is idle, and a style
+	//    query in NodeGap.css hides it (`.idle`).
+	//
+	// An empty array's gap is its only way in, so it always shows.
+	//
+	// Nearness first, so a gap off screen subscribes to neither the selection
+	// nor the array's activity. An edge gap follows the activity wherever it
+	// is, for its `idle` class.
+	const reads_holders = near && !empty;
+	const active_source = near || (is_editable && is_edge) ? node_array.active_source : null;
+	const sources = useMemo(() => {
+		if (!active_source) return NO_SOURCES;
+		if (!reads_holders) return [active_source];
+		const beside = [next_key, previous_key].filter((key) => key !== '');
+		return [active_source, keys_source(registry.pins, beside)];
+	}, [registry, active_source, reads_holders, next_key, previous_key]);
+	const { idle, positioned } = useSnapshot(
+		sources,
 		() => {
-			const is_editable = svedit.editable;
-			const positioned =
-				is_editable &&
-				should_position_gap(near_indices, registry.edge_map.get(path_str), offset, is_last, empty);
-			const keys = node_array.keys;
-			// The node after the gap, none after the last node and in an empty array
-			const next_key: string | undefined = empty ? undefined : keys[offset];
-			// The gap's anchors, by the names of the nodes beside it, never by
-			// their indexes: an insert elsewhere in the array rewrites no gap.
-			// Only gaps with a box need them. Leaving them out elsewhere spares
-			// off-screen gaps an anchor name, and a style change when their
-			// neighbors change.
-			let owner: string | null = null;
-			let next: string | null = null;
-			let before_last: string | null = null;
-			if (positioned || is_selection_endpoint || empty) {
-				const previous: string | undefined = empty || offset === 0 ? undefined : keys[offset - 1];
-				// A name no element carries stands in after the last node, so
-				// anchor() takes its fallback
-				next = (empty ? node_array.placeholder_key : next_key) ?? '__no-anchor';
-				// The node the gap belongs to: the first node for the gap before
-				// it, else the previous node; the placeholder in an empty array
-				owner = empty ? node_array.placeholder_key : String(previous ?? next_key);
-				// The last gap also needs the node before the last one, which it must not cover
-				if (is_last && count >= 2) before_last = String(keys.at(-2));
-			}
+			const active = !!active_source && node_array.active;
+			const beside_holder =
+				reads_holders &&
+				!active &&
+				((next_key !== '' && registry.holds_selection(next_key)) ||
+					(previous_key !== '' && registry.holds_selection(previous_key)));
 			return {
-				is_editable,
-				positioned,
-				array_id: node_array.array_id,
-				next_key: next_key ?? '',
-				owner,
-				next,
-				before_last
+				idle: is_edge && !active,
+				positioned: near && (empty || active || !beside_holder)
 			};
 		},
 		shallow_equal
 	);
+
+	// The gap's anchors, by the names of the nodes beside it, never by their
+	// indexes: an insert elsewhere in the array rewrites no gap. Only gaps
+	// with a box carry them, which spares the others an anchor name.
+	let owner: string | null = null;
+	let next: string | null = null;
+	if (positioned || is_selection_endpoint || empty) {
+		// A name no element carries stands in after the last node, so
+		// anchor() takes its fallback
+		next = (empty ? placeholder_key : next_key) || '__no-anchor';
+		// The node the gap belongs to: the first node for the gap before
+		// it, else the previous node; the placeholder in an empty array
+		owner = empty ? placeholder_key : previous_key || next_key;
+	}
 
 	// Registered by the array's id and the name of the node after the gap, so
 	// index shifts don't register the gap again
@@ -191,6 +253,7 @@ export default function NodeGap({
 				empty && 'empty',
 				is_last && 'last',
 				positioned && 'positioned',
+				idle && 'idle',
 				full && 'full',
 				is_selection_endpoint && 'selection-endpoint'
 			)}

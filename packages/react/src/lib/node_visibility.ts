@@ -59,10 +59,19 @@
  */
 
 import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react';
-import { caret_side, node_key_at, node_keys_of, owner_name_of } from '@svedit/core';
+import {
+	active_arrays,
+	array_id_of,
+	caret_side,
+	flow_axis_of,
+	node_key_at,
+	node_keys_of,
+	owner_name_of,
+	selection_array_paths
+} from '@svedit/core';
 import { Store } from './reactive.js';
 import type { NodeRenderContext } from './types.js';
-import type { DocumentPath, NameSource, Selection } from '@svedit/core';
+import type { DocumentPath, FlowAxis, NameSource, Selection } from '@svedit/core';
 import type { Listener, Subscribable } from '@svedit/core';
 
 /** Nodes within this distance (px) of the viewport count as near. */
@@ -76,6 +85,9 @@ const EDGE_TOLERANCE_PX = 10;
 
 /** Item key of the placeholder of an empty node array. */
 export const EMPTY_KEY = '';
+
+/** The key of the activity store that notifies when the first array turns active or the last one idle. No array id is empty. */
+const ANY_ACTIVE = '';
 
 type EdgeState = { first: boolean; last: boolean };
 
@@ -109,6 +121,21 @@ function apply_view_classes(el: HTMLElement, in_viewport: boolean, rect: DOMRect
  */
 export function keyed_source(store: Store, key: string): Subscribable {
 	return { subscribe: (listener: Listener) => store.subscribe_key(key, listener) };
+}
+
+/**
+ * A subscribable that forwards the changes of `store` touching one of
+ * `keys`, once per flush.
+ */
+export function keys_source(store: Store, keys: readonly string[]): Subscribable {
+	return {
+		subscribe: (listener: Listener) => {
+			for (const key of keys) store.subscribe_key(key, listener);
+			return () => {
+				for (const key of keys) store.unsubscribe_key(key, listener);
+			};
+		}
+	};
 }
 
 /**
@@ -278,6 +305,17 @@ class VisibilityRegistry {
 	#pinned: Map<string, Pin> = new Map();
 	#nodes: Map<HTMLElement, NodeRegistration> = new Map();
 	#arrays: Map<Element, NodeArrayState> = new Map();
+	// The active arrays, by array id (see activate_selection). The store
+	// notifies the ids whose flag changed.
+	#activity = new Store();
+	#active: Set<string> = new Set();
+	#active_ids: string[] = [];
+	// Each array element's flow axis, read on first use and again with its edge state
+	#axes: WeakMap<Element, FlowAxis> = new WeakMap();
+	#reactivate: (() => void) | null = null;
+	// A breakpoint can turn an array without resizing it, so the axes of the
+	// selection's arrays are read again whenever the window resizes
+	#on_window_resize = () => this.#reactivate?.();
 	#io: IntersectionObserver | null = null;
 	#view_io: IntersectionObserver | null = null;
 	#resize_observer: ResizeObserver | null = null;
@@ -293,6 +331,7 @@ class VisibilityRegistry {
 
 	start() {
 		if (typeof window === 'undefined') return;
+		window.addEventListener('resize', this.#on_window_resize);
 		this.#io ??= this.visibility_culling
 			? new IntersectionObserver((entries) => this.#process_near(entries), {
 					rootMargin: `${OVERSCAN_PX}px`,
@@ -320,6 +359,8 @@ class VisibilityRegistry {
 		this.#io?.disconnect();
 		this.#view_io?.disconnect();
 		this.#resize_observer?.disconnect();
+		window.removeEventListener('resize', this.#on_window_resize);
+		this.#reactivate = null;
 		this.#io = this.#view_io = this.#resize_observer = null;
 		cancelAnimationFrame(this.#resize_frame);
 		this.#resize_frame = 0;
@@ -435,6 +476,91 @@ class VisibilityRegistry {
 		this.pins.batch(() => {
 			for (const key of changed) this.pins.notify(key);
 		});
+	}
+
+	/**
+	 * Whether the array (by its id) is active: the innermost array the
+	 * selection is in, or the nearest enclosing one across its axis (see
+	 * core's nesting.ts). Where a gap could share its line with another
+	 * array's, only an active array shows it.
+	 */
+	is_active(array_id: string): boolean {
+		return this.#active.has(array_id);
+	}
+
+	/** Whether any array is active. While none is, the top-level arrays are. */
+	get has_active_array(): boolean {
+		return this.#active.size > 0;
+	}
+
+	/**
+	 * Notifies when the array's activity changes. A top-level array also
+	 * follows whether any array is active.
+	 */
+	active_source(array_id: string, top_level: boolean): Subscribable {
+		return keys_source(this.#activity, top_level ? [array_id, ANY_ACTIVE] : [array_id]);
+	}
+
+	#set_active(changes: Array<[string, boolean]>): void {
+		const had_active = this.#active.size > 0;
+		this.#activity.batch(() => {
+			for (const [id, active] of changes) {
+				if (active === this.#active.has(id)) continue;
+				if (active) this.#active.add(id);
+				else this.#active.delete(id);
+				this.#activity.notify(id);
+			}
+			if (had_active !== this.#active.size > 0) this.#activity.notify(ANY_ACTIVE);
+		});
+	}
+
+	/**
+	 * Makes the arrays of the selection active. `array_el_at` finds a rendered
+	 * array by its path; an array not rendered yet has no known axis, and the
+	 * next selection change picks it up. `fresh` reads the axes again
+	 * instead of taking them from the cache.
+	 */
+	activate_selection(
+		selection: Selection | null,
+		source: NameSource,
+		array_el_at: (path: DocumentPath) => Element | null,
+		fresh = false
+	): void {
+		this.#reactivate = () => this.activate_selection(selection, source, array_el_at, true);
+		let next: string[] = [];
+		try {
+			const paths = active_arrays(selection_array_paths(selection), (path) => {
+				const el = array_el_at(path);
+				if (el && fresh) this.#axes.delete(el);
+				return el ? this.#axis_of(el) : undefined;
+			});
+			next = paths.map((path) => array_id_of(source, path));
+		} catch {
+			// A selection that no longer resolves activates nothing
+		}
+		const changes: Array<[string, boolean]> = [];
+		for (const id of this.#active) if (!next.includes(id)) changes.push([id, false]);
+		for (const id of next) changes.push([id, true]);
+		this.#active_ids = next;
+		this.#set_active(changes);
+	}
+
+	/**
+	 * Makes arrays active for the length of a hit test (see
+	 * hidden_gap_selection in Svedit.tsx). Returns a function that puts
+	 * them back, or null when all of them are active already.
+	 */
+	force_active(array_ids: string[]): (() => void) | null {
+		const forced = array_ids.filter((id) => !this.#active.has(id));
+		if (forced.length === 0) return null;
+		this.#set_active(forced.map((id) => [id, true]));
+		return () => this.#set_active(forced.map((id) => [id, this.#active_ids.includes(id)]));
+	}
+
+	#axis_of(el: Element): FlowAxis {
+		let axis = this.#axes.get(el);
+		if (!axis) this.#axes.set(el, (axis = flow_axis_of(getComputedStyle(el))));
+		return axis;
 	}
 
 	/**
@@ -635,6 +761,11 @@ class VisibilityRegistry {
 	#read_edge(array_el: Element): EdgeState | null {
 		if (!array_el.isConnected || !this.#arrays.has(array_el)) return null;
 		const style = getComputedStyle(array_el);
+		const axis = flow_axis_of(style);
+		const known = this.#axes.get(array_el);
+		this.#axes.set(array_el, axis);
+		// An array that turned at a breakpoint changes which arrays are active
+		if (known && known !== axis) this.#reactivate?.();
 		let first = true;
 		let last = true;
 		// Only use scroll metrics on axes where this array actually clips.
@@ -736,9 +867,10 @@ export function useNodeVisibility(
 			config?: { view_classes?: boolean; visibility_culling?: boolean };
 		};
 		visibility_registry?: VisibilityRegistryApi;
+		dom_index: { array_at(path: DocumentPath): Element | null };
 	},
 	inputs: { doc: unknown; selection: Selection | null; editable: boolean }
-): void {
+): VisibilityRegistryApi {
 	const [registry] = useState(() => {
 		const registry = new VisibilityRegistry();
 		registry.view_classes = svedit.session?.config?.view_classes !== false;
@@ -786,6 +918,9 @@ export function useNodeVisibility(
 	// their names in the same frame.
 	useLayoutEffect(() => {
 		registry.pin_selection(inputs.selection, svedit.session);
+		registry.activate_selection(inputs.selection, svedit.session, (path) =>
+			svedit.dom_index.array_at(path)
+		);
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [registry, inputs.selection, inputs.doc]);
 
@@ -794,6 +929,7 @@ export function useNodeVisibility(
 		if (typeof window === 'undefined') return;
 		registry.sync_all_edge_states();
 	}, [registry, inputs.doc, inputs.editable]);
+	return registry;
 }
 
 export type VisibilityRegistryApi = {
@@ -807,6 +943,10 @@ export type VisibilityRegistryApi = {
 	frame_selected(name: string): () => void;
 	holds_selection(key: string): boolean;
 	caret_side(key: string): 'before' | 'after' | null;
+	is_active(array_id: string): boolean;
+	readonly has_active_array: boolean;
+	active_source(array_id: string, top_level: boolean): Subscribable;
+	force_active(array_ids: string[]): (() => void) | null;
 	update_array(array: NodeArrayState, path_str: string, keys: readonly string[]): void;
 	release_array(array: NodeArrayState): void;
 	track_node(array: NodeArrayState | null, key: string): (el: HTMLElement) => () => void;

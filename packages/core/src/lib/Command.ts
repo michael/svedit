@@ -27,6 +27,7 @@ import type {
 	NodeArrayProperty,
 	NodeProperty,
 	NodeSelection,
+	PropertyDefinition,
 	Selection
 } from './types.js';
 
@@ -182,6 +183,95 @@ export class SelectParentCommand extends Command {
 		if (dom_selection?.anchorNode && canvas_el.contains(dom_selection.anchorNode)) {
 			dom_selection.removeAllRanges();
 		}
+	}
+}
+
+/**
+ * The property a node starts or ends with, among its text and node array
+ * properties in schema order, when that property is a node array.
+ */
+function edge_array(
+	session: CommandSession,
+	node: { type: string } | undefined,
+	edge: 'first' | 'last'
+): string | null {
+	if (!node) return null;
+	const definitions = (session.schema[node.type]?.properties ?? {}) as Record<
+		string,
+		PropertyDefinition
+	>;
+	const properties = Object.entries(definitions).filter(
+		([, definition]) => definition.type === 'text' || definition.type === 'node_array'
+	);
+	const entry = edge === 'first' ? properties[0] : properties[properties.length - 1];
+	return entry?.[1].type === 'node_array' ? entry[0] : null;
+}
+
+/**
+ * Steps a node caret one level out or in, where levels meet (the arrow
+ * keys).
+ *
+ * Where two gaps could share a line only the active array shows its own
+ * (see nesting.ts), so the native caret skips the hidden one. At a node
+ * caret this steps one level: out of an array at its last gap (`after`) or
+ * its first (`before`), to the gap after or before the node holding it; and
+ * into the array the node after the gap starts with (`after`) or the node
+ * before it ends with (`before`), to that array's first or last gap. A node
+ * starts or ends with an array when that is its first or last text or node
+ * array property in schema order, and an array is left only across such an
+ * edge, so every step has its reverse and the walk runs through the same
+ * positions both ways. Anywhere else the command is disabled and the arrow
+ * key keeps its native movement.
+ */
+export class LevelStepCommand extends Command {
+	direction: 'before' | 'after';
+
+	constructor(direction: 'before' | 'after', context: CommandContext) {
+		super(context);
+		this.direction = direction;
+	}
+
+	/** The node caret one level out or in, or null where this does not apply. */
+	target(): NodeSelection | null {
+		const { session, editable } = this.context;
+		const selection = session.selection;
+		if (!editable || selection?.type !== 'node') return null;
+		if (selection.anchor_offset !== selection.focus_offset) return null;
+		const after = this.direction === 'after';
+		const path = selection.path;
+		const offset = selection.anchor_offset;
+		const ids: string[] = session.get(path)?.nodes ?? [];
+		const caret = (at: DocumentPath, index: number): NodeSelection => ({
+			type: 'node',
+			path: at,
+			anchor_offset: index,
+			focus_offset: index
+		});
+		if (offset === (after ? ids.length : 0)) {
+			// Out, across the edge of the node holding the array
+			const index = path[path.length - 2];
+			if (typeof index !== 'number') return null;
+			const owner = session.get(path.slice(0, -1));
+			if (edge_array(session, owner, after ? 'last' : 'first') !== path[path.length - 1]) {
+				return null;
+			}
+			return caret(path.slice(0, -2), after ? index + 1 : index);
+		}
+		// In, across the edge of the neighbouring node
+		const neighbour = after ? offset : offset - 1;
+		const property = edge_array(session, session.get(ids[neighbour]), after ? 'first' : 'last');
+		if (property === null) return null;
+		const inner: DocumentPath = [...path, neighbour, property];
+		return caret(inner, after ? 0 : (session.get(inner)?.nodes?.length ?? 0));
+	}
+
+	is_enabled() {
+		return this.target() !== null;
+	}
+
+	execute() {
+		const target = this.target();
+		if (target) this.context.session.selection = target;
 	}
 }
 

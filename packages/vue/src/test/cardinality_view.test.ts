@@ -71,6 +71,16 @@ describe('node array cardinality in the view', () => {
 	it('marks an array full and at its minimum, and a full array offers no insertion point', async () => {
 		const { session, container } = await setup({ list: { min_items: 1, max_items: 3 } });
 		const list = () => array_el(container, 'page_1__body__2__list_items');
+		// A caret in the list's first item: the list is active, so it offers
+		// its edge gaps too, and no gap holds a node selection endpoint
+		const inside: Selection = {
+			type: 'text',
+			path: [...LIST_PATH, 0, 'content'],
+			anchor_offset: 0,
+			focus_offset: 0
+		};
+		session.selection = inside;
+		await settle();
 		expect(offered(list()), 'two of three').toEqual({
 			full: false,
 			at_min: false,
@@ -78,13 +88,13 @@ describe('node array cardinality in the view', () => {
 			markers: 3
 		});
 
-		// Fill the list from outside the array, so no selection endpoint is in it
+		// Fill the list, then move the caret back into its first item
 		const tr = session.tr;
 		tr.set_selection({ type: 'node', path: LIST_PATH, anchor_offset: 2, focus_offset: 2 });
 		tr.create({ id: 'list_item_3', type: 'list_item', content: text('third') });
 		tr.insert_nodes(['list_item_3']);
 		session.apply(tr);
-		session.selection = null;
+		session.selection = inside;
 		await settle();
 		expect(list_items(session)).toHaveLength(3);
 		expect(offered(list()), 'three of three').toEqual({
@@ -96,7 +106,7 @@ describe('node array cardinality in the view', () => {
 
 		session.selection = { type: 'node', path: LIST_PATH, anchor_offset: 1, focus_offset: 3 };
 		session.apply(session.tr.delete_selection());
-		session.selection = null;
+		session.selection = inside;
 		await settle();
 		expect(offered(list()), 'one of three').toEqual({
 			full: false,

@@ -2,11 +2,12 @@ import { useContext, useMemo } from 'react';
 import NodeCaret from './NodeCaret.js';
 import { NodeArrayMetaContext, useSveditContext } from './context.js';
 import { useSvedit } from './hooks.js';
-import { shallow_equal, useVersion } from './reactive.js';
+import { keys_source } from './node_visibility.js';
+import { shallow_equal, useSnapshot, useVersion } from './reactive.js';
 import { class_names } from './react_utils.js';
 import { serialize_path } from '@svedit/core';
 import type { CSSProperties, ReactNode } from 'react';
-import type { DocumentPath, SveditRenderContext } from './types.js';
+import type { DocumentPath, Subscribable, SveditRenderContext } from './types.js';
 import './NodeGapMarkers.css';
 
 /**
@@ -62,9 +63,12 @@ type GapMarker = {
 	is_first: boolean;
 	is_last: boolean;
 	has_pair: boolean;
+	/** An edge marker of an array that is not active, see "Which gaps show" in NodeGap */
+	idle: boolean;
 };
 
 const NO_GAP_CLASSES: Array<string | undefined> = [];
+const NO_SOURCES: Subscribable[] = [];
 
 export type NodeGapMarkersProps = {
 	path: DocumentPath;
@@ -108,9 +112,32 @@ export default function NodeGapMarkers({ path, count, full = false }: NodeGapMar
 		};
 	}, shallow_equal);
 
+	const active = useSnapshot([node_array.active_source], () => node_array.active);
+	// A marker follows its gap, which steps back beside a node that holds
+	// the selection while the array is not active (NodeGap, "Which gaps
+	// show"). At most one node of the array holds it. Read for the near nodes
+	// of an array that is not active only, and subscribed to by their keys,
+	// so a caret moving elsewhere wakes no markers.
+	const holder_sources = useMemo(() => {
+		void array_version;
+		if (active) return NO_SOURCES;
+		const near_keys: string[] = [];
+		for (const index of visible) if (index >= 0 && index < keys.length) near_keys.push(keys[index]);
+		return near_keys.length ? [keys_source(registry.pins, near_keys)] : NO_SOURCES;
+	}, [registry, visible, array_version, keys, active]);
+	const holder = useSnapshot(holder_sources, () => {
+		if (active) return null;
+		for (const index of visible) {
+			const key: string | undefined = keys[index];
+			if (key !== undefined && registry.holds_selection(key)) return key;
+		}
+		return null;
+	});
+
 	const my_gaps = useMemo<GapMarker[]>(() => {
 		void array_version;
 		const edge_state = registry.edge_map.get(path_str);
+		const shows = (index: number) => keys[index] !== holder;
 		// A marker is known by the node after its gap, never by its offset, so
 		// an insert elsewhere in the array keeps the markers on screen as they are
 		const slot_of = (offset: number) => `${array_id}-${keys[offset] ?? '__end'}`;
@@ -135,7 +162,8 @@ export default function NodeGapMarkers({ path, count, full = false }: NodeGapMar
 					} as CSSProperties,
 					is_first: true,
 					is_last: true,
-					has_pair: false
+					has_pair: false,
+					idle: false
 				});
 			}
 			return result;
@@ -163,16 +191,17 @@ export default function NodeGapMarkers({ path, count, full = false }: NodeGapMar
 		// edge_map says the first node has reached the array's leading
 		// edge. edge_map is the scroll-aware BCR check that replaces
 		// the stale IO clip_map for edge nodes.
-		if (sorted[0] === 0 && edge_state?.first === true) {
+		if (sorted[0] === 0 && edge_state?.first === true && shows(0)) {
 			add_offset(0);
 		}
 		// Mid gaps: between consecutive visible nodes. The gap at offset N
 		// sits between node N-1 and node N — emit when both are visible.
 		for (let i = 0; i < sorted.length - 1; i++) {
-			if (sorted[i + 1] === sorted[i] + 1) add_offset(sorted[i + 1]);
+			if (sorted[i + 1] !== sorted[i] + 1) continue;
+			if (shows(sorted[i]) && shows(sorted[i + 1])) add_offset(sorted[i + 1]);
 		}
 		// Edge gap-after.last: same gate as gap-before but on the trailing edge.
-		if (sorted[sorted.length - 1] === count - 1 && edge_state?.last === true) {
+		if (sorted[sorted.length - 1] === count - 1 && edge_state?.last === true && shows(count - 1)) {
 			add_offset(count);
 		}
 
@@ -198,11 +227,23 @@ export default function NodeGapMarkers({ path, count, full = false }: NodeGapMar
 				vars: { ...parse_vars(vars), anchorName: `--gm-${key}` } as CSSProperties,
 				is_first,
 				is_last,
-				has_pair
+				has_pair,
+				idle: type === 'gap-edge' && !active
 			});
 		}
 		return result;
-	}, [registry, visible, path_str, count, array_version, keys, array_id, placeholder_key]);
+	}, [
+		registry,
+		visible,
+		path_str,
+		count,
+		array_version,
+		keys,
+		array_id,
+		placeholder_key,
+		active,
+		holder
+	]);
 
 	// Extra classes from the consumer's node_gap_class, one per gap. Computed
 	// in a selector so session state it reads keeps the classes current.
@@ -244,6 +285,7 @@ export default function NodeGapMarkers({ path, count, full = false }: NodeGapMar
 							gap.is_first && 'first',
 							gap.is_last && 'last',
 							gap.has_pair && 'pair',
+							gap.idle && 'idle',
 							full && 'full'
 						)}
 						style={gap.vars}

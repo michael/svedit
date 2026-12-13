@@ -68,6 +68,13 @@
 		const selection = svedit.session.selection_in(rooted.slice(0, -1));
 		return selection?.type === 'node' && paths_equal(selection.path, path) ? selection : null;
 	});
+	// One active array per axis (see core's nesting.ts). The document's
+	// top-level arrays stand in while the selection is in no array.
+	const is_top_level = untrack(() => path.every((segment) => typeof segment !== 'number'));
+	let active = $derived(
+		svedit.visibility_registry.is_active(array_id) ||
+			(is_top_level && !svedit.visibility_registry.has_active_array)
+	);
 	// Keyed by the nodes' names: the id, or `<id>__<k>` for a node the
 	// document references more than once (see `node_key_of`). While nothing
 	// is shared the ids are the keys. The array is read from the session
@@ -167,6 +174,9 @@
 		},
 		get node_selection() {
 			return node_selection;
+		},
+		get active() {
+			return active;
 		},
 		get full() {
 			return full;
@@ -279,12 +289,13 @@
 	 * The array's flow, measured once (read by row flow only).
 	 *
 	 * A hidden box the gaps and markers of a row array read from. Its left
-	 * edge sits one pixel along the flow from the array's centre, so
-	 * `sign(anchor(flow left) - anchor(array center))` is the flow's sign:
+	 * edge sits one pixel along the flow from the containing block's centre,
+	 * so `sign(anchor(flow left) - 50%)` is the flow's sign, one anchor():
 	 * +1 when the array advances to the right, -1 to the left
 	 * (`flex-direction: row-reverse`, or `direction: rtl`). Its width is the
 	 * reference gap, the whitespace between the first two nodes, which a
-	 * marker at a wrap or after the last node is narrowed to.
+	 * marker at a wrap or after the last node is narrowed to (the minimum
+	 * gap when the two do not share a row).
 	 *
 	 * The sign comes from the first two nodes when they share a row (they
 	 * do not overlap along it, with half a pixel of tolerance; the second
@@ -335,8 +346,8 @@
 		);
 		--_d: var(--_wd);
 		--_rg: 0px;
-		left: calc(anchor(var(--_array) center, 50%) + var(--_d) * 1px);
-		right: calc(anchor(var(--_array) center, 50%) + var(--_d) * 1px - var(--_rg));
+		left: calc(50% + var(--_d) * 1px);
+		right: calc(50% + var(--_d) * 1px - var(--_rg));
 	}
 	.svedit-array-flow.pair {
 		--_fl: anchor(var(--_f) left, 0px);
@@ -347,11 +358,18 @@
 			min(var(--_sl), var(--_sr)) - max(var(--_fl), var(--_fr)),
 			min(var(--_fl), var(--_fr)) - max(var(--_sl), var(--_sr))
 		);
+		--_pair: max(0, sign(var(--_room) + 0.5px));
 		--_d: sign(
-			max(0, sign(var(--_room) + 0.5px)) * (var(--_sl) + var(--_sr) - var(--_fl) - var(--_fr)) +
-				var(--_wd) * 1px
+			var(--_pair) * (var(--_sl) + var(--_sr) - var(--_fl) - var(--_fr)) + var(--_wd) * 1px
 		);
-		--_rg: max(0px, var(--_room));
+		/* Nodes that do not share a row (one per row, a single column)
+		   leave no gap to measure. That is not a zero gap, where markers
+		   straddle their seams: the markers take the minimum gap and sit
+		   clear of the node, like an edge marker. */
+		--_rg: calc(
+			var(--_pair) * max(0px, var(--_room)) + (1 - var(--_pair)) *
+				var(--node-caret-gap-min-size, 16px)
+		);
 	}
 	/* No column inset reads the flow box (see the column rules in
 	   NodeGap), so a column has no box and no anchor name to look up */

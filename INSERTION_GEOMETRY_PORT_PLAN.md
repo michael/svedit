@@ -200,6 +200,27 @@ lane bands were removed on the branch and are not ported.
 - Exit: all suites green; on the demo, the oracle against the `main` capture shows only differences that
   are listed and explained. The comparison with the branch comes in stage 3, when its fixtures exist.
 
+**Result (2026-12-13).** Done in all three bindings. Strategy: the combined line's gap geometry stays
+(merged insets, the column fast path through `@container style(--row: 0)`, `--_short`, the fallback for
+browsers without style queries, `data-sent-to-back`), and the rules above are ported onto it. The
+branch's own geometry differences (the seam for overlapping nodes, the dashed line as a background,
+`cursor: text`, the zero-gap guard) are left for the stage 3 comparison with the branch.
+
+- The active arrays live in each binding's visibility registry, by array id; the rule itself is
+  `packages/core/src/lib/nesting.ts` (`active_arrays`, `arrays_under_press`, `gap_at_point`). An array
+  that turns at a breakpoint re-activates (on its own resize, and on a window resize).
+- The hidden-gap click renders the pressed arrays as active and asks the browser what is under the
+  pointer: synchronously in Svelte and React, after `nextTick` in Vue (before the mousedown of the same
+  press). Checked with real clicks in the three demos.
+- `LevelStepCommand` is in core and bound in the demos' keymaps, like Tab and Escape. Whether it moves
+  into the editor is an open question for Johannes.
+- Oracle against the `main` capture, 8 states, identical in the three bindings. Differences, all
+  intended: the plus symbol (5px SVG mask, was 6px gradients), the caret (1px, no halo), z-index plus
+  `--svedit-depth`, the list's two edge gaps hidden while idle (16 gap boxes, 12 markers) and the body's
+  two gaps beside the list while the list holds the selection (4 markers). No box that still shows
+  moved.
+- Tests: core 467, Svelte 286, React 271, Vue 276.
+
 ### 3. Playground and labs
 
 - `src/routes/playground` (about 30 components, schema, config, doc), `src/routes/lab/nesting` and the

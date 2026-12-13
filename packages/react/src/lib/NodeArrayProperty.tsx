@@ -17,7 +17,7 @@ import { EMPTY_KEY, NodeArrayState, useOwnerAnchored, useOwnerName } from './nod
 import { Store, shallow_equal } from './reactive.js';
 import { anchor_style, class_names } from './react_utils.js';
 import type { CSSProperties, ReactElement, ReactNode } from 'react';
-import type { NameSource, Session } from '@svedit/core';
+import type { NameSource, Session, Subscribable } from '@svedit/core';
 import type {
 	AnyComponent,
 	NodeArray,
@@ -291,6 +291,12 @@ export default function NodeArrayProperty({
 	// is stable; its members read the live node array value.
 	const node_array_meta = useMemo<NodeArrayRenderContext>(() => {
 		const current = () => session.get(path) as NodeArray;
+		// One active array per axis (see core's nesting.ts). The document's
+		// top-level arrays stand in while the selection is in no array.
+		const is_top_level = path.every((segment) => typeof segment !== 'number');
+		// One source per array id, so the gaps and markers that subscribe to
+		// it hand useSnapshot the same object on every render
+		let active_source: { array_id: string; source: Subscribable } | null = null;
 		return {
 			path_str,
 			items,
@@ -304,6 +310,18 @@ export default function NodeArrayProperty({
 				return `__ph-${published.array_id}`;
 			},
 			store: published.store,
+			get active() {
+				return (
+					registry.is_active(published.array_id) || (is_top_level && !registry.has_active_array)
+				);
+			},
+			get active_source() {
+				const array_id = published.array_id;
+				if (active_source?.array_id !== array_id) {
+					active_source = { array_id, source: registry.active_source(array_id, is_top_level) };
+				}
+				return active_source.source;
+			},
 			get length() {
 				return current().nodes.length;
 			},
@@ -318,7 +336,7 @@ export default function NodeArrayProperty({
 			}
 		};
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [session, path_str, items, published]);
+	}, [session, path_str, items, published, registry]);
 
 	const cache = useRef<ElementCache>({ nodes: new Map(), gaps: new Map() });
 	const next_cache: ElementCache = { nodes: new Map(), gaps: new Map() };

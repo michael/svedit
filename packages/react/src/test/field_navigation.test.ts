@@ -148,4 +148,27 @@ describe('field navigation and typing at a node caret', () => {
 		key(canvas, 'Tab');
 		expect(session.selection).toEqual(empty_caret);
 	});
+
+	it('the arrow keys step a node caret out of an array and back in, where the levels meet', async () => {
+		const { session, canvas } = await mount();
+		const node_caret = (path: (string | number)[], offset: number) => ({
+			type: 'node' as const,
+			path,
+			anchor_offset: offset,
+			focus_offset: offset
+		});
+		// After the last button, which is where the story ends
+		session.selection = node_caret(buttons, 2);
+		await settle();
+		expect(key(canvas, 'ArrowDown').defaultPrevented).toBe(true);
+		expect(session.selection).toEqual(node_caret(['page_1', 'body'], 1));
+		await settle();
+		expect(key(canvas, 'ArrowUp').defaultPrevented).toBe(true);
+		expect(session.selection).toEqual(node_caret(buttons, 2));
+		await settle();
+		// Between two buttons the arrow key keeps its native movement
+		session.selection = node_caret(buttons, 1);
+		await settle();
+		expect(key(canvas, 'ArrowRight').defaultPrevented).toBe(false);
+	});
 });

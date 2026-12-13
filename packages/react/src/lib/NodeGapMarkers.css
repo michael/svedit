@@ -3,7 +3,6 @@
 	 * --editing-stroke
 	 * --node-caret-gap-color
 	 * --node-caret-symbol-size
-	 * --node-caret-symbol-stroke
 	 * --node-caret-symbol-gap
 	 * --node-caret-symbol-bg
 	 * --node-caret-symbol-mask
@@ -103,7 +102,8 @@
 	position-visibility: anchors-visible;
 	position-visibility: anchor-visible;
 	pointer-events: none;
-	z-index: var(--node-caret-marker-z-index, 2);
+	/* Deeper arrays paint their markers on top of the outer array's. */
+	z-index: calc(var(--node-caret-marker-z-index, 2) + var(--svedit-depth));
 	padding: var(--node-caret-marker-padding, 2px);
 	margin: 0 !important; /* prevent unwanted margin from parent elements */
 }
@@ -112,6 +112,19 @@
    marker carries the caret, so it stays. */
 .gap-marker.full:not(.active) {
 	display: none;
+}
+
+/* The marker of an idle array's edge gap, hidden with its gap where an
+   enclosing array flows the same way (NodeGap, "Which gaps show"). */
+@container style(--row: 0) and style(--_svedit-in-column: 1) {
+	.gap-marker.idle:not(.active) {
+		display: none;
+	}
+}
+@container style(--row: 1) and style(--_svedit-in-row: 1) {
+	.gap-marker.idle:not(.active) {
+		display: none;
+	}
 }
 
 /* --------------------------------------------------------------------- */
@@ -212,7 +225,7 @@
 .gap-marker:not(.active)::before {
 	content: '';
 	position: absolute;
-	--gap-center: calc(var(--node-caret-symbol-size, 6px) / 2 + var(--node-caret-symbol-gap, 4px));
+	--gap-center: calc(var(--node-caret-symbol-size) / 2 + var(--node-caret-symbol-gap, 4px));
 }
 
 /* Dashed line: horizontal (column) or vertical (row).
@@ -245,21 +258,24 @@
 	border-radius: var(--node-caret-empty-border-radius, 3px);
 }
 
-/* Centered insertion symbol (default mask renders a plus). */
+/* The insertion symbol: one mask image (--node-caret-symbol-mask, a
+   plus by default, see svedit-nesting.css), scaled to the box. The
+   size is explicit because an SVG with only a viewBox has none of
+   its own. Centred by insets, not by translate(-50%, -50%): half of
+   an odd box is half a pixel, which puts the 1px strokes across two
+   pixels each. */
 .gap-marker:not(.active)::after {
 	content: '';
 	position: absolute;
-	width: var(--node-caret-symbol-size, 6px);
-	height: var(--node-caret-symbol-size, 6px);
-	top: 50%;
-	left: 50%;
-	transform: translate(-50%, -50%);
+	width: var(--node-caret-symbol-size);
+	height: var(--node-caret-symbol-size);
+	top: calc(50% - var(--node-caret-symbol-size) / 2);
+	left: calc(50% - var(--node-caret-symbol-size) / 2);
 	background: var(--node-caret-symbol-bg, var(--node-caret-gap-color, var(--editing-stroke)));
-	mask: var(
-		--node-caret-symbol-mask,
-		linear-gradient(black, black) center / 100% var(--node-caret-symbol-stroke, 1px) no-repeat,
-		linear-gradient(black, black) center / var(--node-caret-symbol-stroke, 1px) 100% no-repeat
-	);
+	mask-image: var(--node-caret-symbol-mask);
+	mask-size: 100% 100%;
+	mask-repeat: no-repeat;
+	mask-position: center;
 }
 
 /* Debugging styles - DO NOT CHANGE OR REMOVE */

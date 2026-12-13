@@ -13,7 +13,7 @@ import Session from '../lib/Session.js';
 import Svedit from '../lib/Svedit.vue';
 import ExtentTable from './testing_components/ExtentTable.vue';
 import { settle } from './test_utils.js';
-import type { DocumentNode, DocumentSchema } from '@svedit/core';
+import type { DocumentNode, DocumentSchema, Selection } from '@svedit/core';
 import { element_at, gap_at, marker_at } from '@svedit/demo-shared/src/test_dom.js';
 
 // The fixture reuses gap_extent's node component: a body holding one row of
@@ -95,8 +95,9 @@ function make_session(cell_count: number) {
 	);
 }
 
-async function setup(classes: string[], cell_count = 4) {
+async function setup(classes: string[], cell_count = 4, selection: Selection | null = null) {
 	const session = make_session(cell_count);
+	session.selection = selection;
 	const { container } = await render(Svedit, {
 		props: { session, editable: true, path: ['xt_doc'] }
 	});
@@ -309,7 +310,14 @@ describe('row gap geometry', () => {
 		}
 
 		it('keeps the column gaps between nodes, and stops the edge gaps at the array', async () => {
-			const container = await setup(['positioned']);
+			// A caret in the column: it is active, so it shows its edge gaps
+			// inside the column that holds the row
+			const container = await setup(['positioned'], 4, {
+				type: 'text',
+				path: ['xt_doc', 'body', 0, 'cells', 0, 'content', 0, 'content'],
+				anchor_offset: 0,
+				focus_offset: 0
+			});
 			const array_box = rect(element_at(container, `${CONTENT}`, 'node_array'));
 			const first = node(container, `${CONTENT}__0`);
 			const second = node(container, `${CONTENT}__1`);
