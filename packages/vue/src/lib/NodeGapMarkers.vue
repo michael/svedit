@@ -2,7 +2,7 @@
 import { computed, defineComponent, h, inject } from 'vue';
 import type { PropType, VNode } from 'vue';
 import NodeCaret from './NodeCaret.vue';
-import { PATH_SEPARATOR, serialize_path } from '@svedit/core';
+import { array_id_of, node_keys_of, serialize_path } from '@svedit/core';
 import type { DocumentPath, NodeArrayRenderContext, SveditRenderContext } from './types.js';
 
 /**
@@ -52,8 +52,8 @@ import type { DocumentPath, NodeArrayRenderContext, SveditRenderContext } from '
  *
  * Rendered with a render function so the markers are inserted as a flat
  * list. The component root is a fragment, so Vue adds two empty text
- * nodes as anchors next to the markers; the selection mapping walks
- * elements by their data attributes and skips them.
+ * nodes as anchors next to the markers; the selection mapping looks its
+ * elements up in the DomIndex and never meets them.
  */
 type GapMarker = {
 	key: string;
@@ -84,19 +84,30 @@ export default defineComponent({
 		// selection only changes when the selection enters, moves in or leaves
 		// the array's owner, so caret moves elsewhere don't wake every marker list.
 		const node_array = inject<NodeArrayRenderContext | undefined>('node_array_meta', undefined);
+		// The names the markers are built from: the array's id and the keys of
+		// its nodes
+		const array_id = computed(() =>
+			node_array ? node_array.array_id : array_id_of(svedit.session, props.path)
+		);
+		const placeholder_key = computed(() => `__ph-${array_id.value}`);
+		const item_keys = () =>
+			node_array ? node_array.keys : node_keys_of(svedit.session, props.path);
+		// A marker is known by the node after its gap, never by its offset, so an
+		// insert elsewhere in the array keeps the markers on screen as they are
+		const slot_of = (keys: readonly string[], offset: number) =>
+			`${array_id.value}-${keys[offset] ?? '__end'}`;
+
 		const caret_gap_key = computed(() => {
 			const s = node_array ? node_array.node_selection : svedit.session.selection_at(props.path);
 			if (s?.type !== 'node' || s.anchor_offset !== s.focus_offset) return null;
-			return `${path_str.value}-gap-${s.anchor_offset}`;
+			return slot_of(item_keys(), s.anchor_offset);
 		});
 
 		const my_gaps = computed(() => {
 			const registry = svedit.visibility_registry;
 			const count = props.count;
 			const edge_state = registry.edge_map.get(path_str.value);
-			const anchor_prefix = `--${path_str.value}`;
-			const g_prefix = `--g-${path_str.value}`;
-			const array_vars = `;--_array:${anchor_prefix};--_flow:--flow-${path_str.value}`;
+			const array_vars = `;--_array:--a-${array_id.value};--_flow:--flow-${array_id.value}`;
 			const has_pair = count >= 2;
 
 			const result: GapMarker[] = [];
@@ -104,10 +115,10 @@ export default defineComponent({
 			if (count === 0) {
 				if (visible.value.has(0)) {
 					result.push({
-						key: `${path_str.value}-gap-0`,
+						key: slot_of([], 0),
 						offset: 0,
 						type: 'gap-empty',
-						vars: `--_ct:${g_prefix}${PATH_SEPARATOR}0-gap-before;--_ref:${anchor_prefix}${PATH_SEPARATOR}0${array_vars}`,
+						vars: `--_ct:--g-${placeholder_key.value}-before;--_ref:--n-${placeholder_key.value}${array_vars}`,
 						is_first: true,
 						is_last: true,
 						has_pair: false
@@ -126,6 +137,8 @@ export default defineComponent({
 			}
 			sorted.sort((a, b) => a - b);
 			if (sorted.length === 0) return result;
+			const keys = item_keys();
+			const anchor = (index: number) => `--n-${keys[index]}`;
 
 			const offsets: number[] = [];
 			function add_offset(offset: number) {
@@ -155,26 +168,20 @@ export default defineComponent({
 				const is_first = offset === 0;
 				const is_last = offset === count;
 
-				const g_anchor = is_first
-					? `${g_prefix}${PATH_SEPARATOR}0-gap-before`
-					: `${g_prefix}${PATH_SEPARATOR}${offset - 1}-gap-after`;
+				// The gap belongs to the first node before it, else to the previous node
+				const g_anchor = is_first ? `--g-${keys[0]}-before` : `--g-${keys[offset - 1]}-after`;
 
 				let type: string, vars: string;
 				if (is_first || is_last) {
 					type = 'gap-edge';
-					const adjacent = is_first
-						? `${anchor_prefix}${PATH_SEPARATOR}0`
-						: `${anchor_prefix}${PATH_SEPARATOR}${count - 1}`;
-					vars = `--_ct:${g_anchor};--_ref:${adjacent}${array_vars}`;
+					vars = `--_ct:${g_anchor};--_ref:${anchor(is_first ? 0 : count - 1)}${array_vars}`;
 				} else {
 					type = 'gap-mid';
-					const p_anchor = `${anchor_prefix}${PATH_SEPARATOR}${offset - 1}`;
-					const n_anchor = `${anchor_prefix}${PATH_SEPARATOR}${offset}`;
-					vars = `--_ct:${g_anchor};--_ref:${p_anchor};--_next:${n_anchor}${array_vars}`;
+					vars = `--_ct:${g_anchor};--_ref:${anchor(offset - 1)};--_next:${anchor(offset)}${array_vars}`;
 				}
 
 				result.push({
-					key: `${path_str.value}-gap-${offset}`,
+					key: slot_of(keys, offset),
 					offset,
 					type,
 					vars,
@@ -185,6 +192,21 @@ export default defineComponent({
 			}
 			return result;
 		});
+
+		// A position inside a marker reads as its gap's (DomIndex). Registered
+		// while the marker is patched, with the offset of its latest render.
+		const offsets = new Map<string, number>();
+		const registered = new WeakMap<HTMLElement, () => void>();
+		const register = (el: HTMLElement, key: string) => {
+			registered.set(
+				el,
+				svedit.dom_index.register_marker(
+					el,
+					() => props.path,
+					() => offsets.get(key) ?? -1
+				)
+			);
+		};
 
 		return () =>
 			my_gaps.value.map((gap) => {
@@ -205,10 +227,16 @@ export default defineComponent({
 						);
 					}
 				}
+				offsets.set(gap.key, gap.offset);
 				return h(
 					'div',
 					{
 						key: gap.key,
+						onVnodeBeforeMount: (vnode: VNode) => register(vnode.el as HTMLElement, gap.key),
+						onVnodeBeforeUnmount: (vnode: VNode) => {
+							registered.get(vnode.el as HTMLElement)?.();
+							offsets.delete(gap.key);
+						},
 						class: [
 							'gap-marker',
 							gap.type,
@@ -222,8 +250,6 @@ export default defineComponent({
 							}
 						],
 						style: `${gap.vars};anchor-name:--gm-${gap.key}`,
-						'data-gap-array-path': path_str.value,
-						'data-gap-offset': gap.offset,
 						contenteditable: 'false'
 					},
 					children

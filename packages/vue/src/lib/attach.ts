@@ -1,4 +1,4 @@
-import type { Directive } from 'vue';
+import type { Directive, VNode } from 'vue';
 
 /**
  * An attachment runs when an element is mounted and returns an optional
@@ -55,4 +55,46 @@ export const vAttach: Directive<HTMLElement, AttachBinding> = {
 		STATES.get(el)?.cleanup?.();
 		STATES.delete(el);
 	}
+};
+
+/**
+ * Registers an element with the editor's DomIndex for as long as it is
+ * mounted, and again when `key` changes. Returns the props to spread on the
+ * element.
+ *
+ * Vnode hooks, not a directive: the element registers while it is patched,
+ * before the editor's post-flush watcher renders the selection and looks it
+ * up (a directive's `mounted` runs after that watcher), and Vue queues a
+ * post-render job on every update for every element with a directive, which
+ * these hooks don't. The element may not be in the document yet when
+ * `attach` runs.
+ */
+export function use_register(key: () => string, attach: Attachment): RegistrationProps {
+	let el: HTMLElement | null = null;
+	let registered: string | undefined;
+	let cleanup: (() => void) | undefined;
+	const run = () => {
+		cleanup?.();
+		registered = el ? key() : undefined;
+		cleanup = (el && attach(el)) || undefined;
+	};
+	return {
+		onVnodeBeforeMount(vnode) {
+			el = vnode.el as HTMLElement;
+			run();
+		},
+		onVnodeBeforeUpdate() {
+			if (key() !== registered) run();
+		},
+		onVnodeBeforeUnmount() {
+			el = null;
+			run();
+		}
+	};
+}
+
+export type RegistrationProps = {
+	onVnodeBeforeMount: (vnode: VNode) => void;
+	onVnodeBeforeUpdate: () => void;
+	onVnodeBeforeUnmount: () => void;
 };

@@ -22,8 +22,8 @@ import NodeGap from '../lib/NodeGap.vue';
 import SveditTest from './testing_components/SveditTest.vue';
 import SveditContextProbe from './testing_components/SveditContextProbe.vue';
 import { settle } from './test_utils.js';
-import { item_keys as compute_item_keys } from '../lib/vue_utils.js';
-import type { Document, DocumentPath, NodeId } from '../lib/types.js';
+import type { Document, DocumentPath } from '../lib/types.js';
+import { element_at, gap_offset_of, path_str_of } from '@svedit/demo-shared/src/test_dom.js';
 
 const COUNT = 20;
 
@@ -196,7 +196,7 @@ describe('render counts', () => {
 		for (const count of renders.values()) expect(count).toBe(1);
 	});
 
-	it('keys items by id and occurrence', async () => {
+	it('keys items by their names', async () => {
 		const session = make_session();
 		const { container } = await render(SveditTest, { props: { session } });
 		await settle();
@@ -205,7 +205,7 @@ describe('render counts', () => {
 		tr.set(BODY, { nodes: ['p_0', 'p_3', 'p_1', 'p_3', 'p_0'], marks: [], annotations: [] });
 		session.apply(tr);
 		await settle();
-		expect(item_keys(container)).toEqual(['p_0:0', 'p_3:0', 'p_1:0', 'p_3:1', 'p_0:1']);
+		expect(item_keys(container)).toEqual(['p_0', 'p_3', 'p_1', 'p_3__1', 'p_0__1']);
 	});
 
 	it('renders a node referenced twice in one array at both positions', async () => {
@@ -242,7 +242,7 @@ describe('render counts', () => {
 		session.apply(remove);
 		await settle();
 		expect_body_matches(container, session);
-		expect(item_keys(container)).toEqual(['p_3:0', 'p_1:0', 'p_3:1', 'p_0:0']);
+		expect(item_keys(container)).toEqual(['p_3', 'p_1', 'p_3__1', 'p_0']);
 	});
 
 	it('keeps node elements while their indexes shift', async () => {
@@ -263,7 +263,7 @@ describe('render counts', () => {
 const BODY: DocumentPath = ['page_1', 'body'];
 
 function body_node_elements(container: Element) {
-	const body = container.querySelector('[data-type="node_array"][data-path="page_1__body"]')!;
+	const body = element_at(container, 'page_1__body', 'node_array')!;
 	return [...body.querySelectorAll<HTMLElement>(':scope > [data-type="node"]')];
 }
 
@@ -284,44 +284,12 @@ function expect_body_matches(container: Element, session: Session<any>) {
 	const node_els = body_node_elements(container);
 	expect(node_els.map((el) => el.dataset.nodeId)).toEqual(ids);
 	node_els.forEach((el, index) => {
-		expect(el.dataset.path).toBe(`page_1__body__${index}`);
+		expect(path_str_of(el)).toBe(`page_1__body__${index}`);
 		const text_el = el.querySelector('[data-type="text"]');
-		expect(text_el?.getAttribute('data-path')).toBe(`page_1__body__${index}__content`);
+		expect(path_str_of(text_el)).toBe(`page_1__body__${index}__content`);
 		expect(text_el?.textContent).toBe(session.get([...BODY, index, 'content']).content);
 		const gap = el.previousElementSibling as HTMLElement;
 		expect(gap.classList.contains('node-gap')).toBe(true);
-		expect(gap.dataset.gapOffset).toBe(String(index));
+		expect(gap_offset_of(gap)).toBe(index);
 	});
 }
-
-describe('item_keys', () => {
-	it('keys each item by id and occurrence', () => {
-		expect(compute_item_keys(['a', 'b', 'a', 'c', 'a', 'b'])).toEqual([
-			'a:0',
-			'b:0',
-			'a:1',
-			'c:0',
-			'a:2',
-			'b:1'
-		]);
-		expect(compute_item_keys([])).toEqual([]);
-	});
-
-	it('reads every id once', () => {
-		// Counting earlier occurrences per item reads O(n²) ids: 50 million
-		// reads for 10,000 items. One pass reads each id once.
-		const n = 10_000;
-		const ids: NodeId[] = Array.from({ length: n }, (_, i) => `n_${i % 100}`);
-		let reads = 0;
-		const counted = new Proxy(ids, {
-			get(target, property, receiver) {
-				if (typeof property === 'string' && /^\d+$/.test(property)) reads += 1;
-				return Reflect.get(target, property, receiver);
-			}
-		});
-		const keys = compute_item_keys(counted);
-		expect(keys.length).toBe(n);
-		expect(keys[n - 1]).toBe(`n_99:${n / 100 - 1}`);
-		expect(reads).toBeLessThanOrEqual(n);
-	});
-});

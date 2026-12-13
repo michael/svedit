@@ -12,7 +12,7 @@
  * suite checks that the DOM really reflects each change right after
  * `settle()`, so a framework cannot look fast by deferring work.
  */
-import { serialize_path } from '@svedit/core';
+import { dom_index_of } from '@svedit/core';
 import type { Document, DocumentNode, DocumentPath } from '@svedit/core';
 import nanoid from '../nanoid.js';
 
@@ -254,9 +254,8 @@ function last_text_path(session: any): DocumentPath {
 }
 
 function text_element(harness: PerfHarness, path: DocumentPath): HTMLElement | null {
-	return harness
-		.wrapper()
-		.querySelector<HTMLElement>(`[data-path="${serialize_path(path)}"][data-type="text"]`);
+	const canvas_el = harness.wrapper().querySelector('.svedit-canvas');
+	return dom_index_of(canvas_el)?.property_at(path) ?? null;
 }
 
 // ===== The suite =====

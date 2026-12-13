@@ -104,8 +104,8 @@ the components and the Svelte side of the reactivity.
   `packages/core/CLAUDE.md`). Svelte doesn't record a read of state created by the reaction that reads it,
   so a key's signal is created inside a short-lived `$derived`; creating it directly in `track()` would
   leave the first reader of every key unsubscribed.
-- `stable.svelte.ts` - `Stable` (a `$derived` that only notifies when its value changes) and `PathTracker`
-  (absorbs index shifts of a node's path without re-rendering the node)
+- `stable.svelte.ts` - `Stable` (a `$derived` that only notifies when its value changes), which keeps the
+  index shifts of a node's path from re-rendering the node
 - `node_visibility.svelte.ts` - Viewport visibility, anchor pinning and per-key state (`KeyedState`,
   `NodeArrayState`). Cells are created by writers, for the same reason as the tracker signals.
 

@@ -1,20 +1,21 @@
 /**
- * Coverage for rendering node arrays by item key (node id and occurrence)
- * instead of by index.
+ * Coverage for rendering node arrays by item key (the node's name) instead
+ * of by index.
  *
  * Nodes keep their elements while their indexes shift, but everything that
- * carries a position must follow: the data-path of nodes and their
- * properties, gap offsets, first/last classes and path-based anchor names,
- * also in nested node arrays and for nodes referenced more than once.
+ * depends on a position must follow: the paths of nodes and their
+ * properties, gap offsets and first/last classes, also in nested node
+ * arrays and for nodes referenced more than once. Anchor names follow the
+ * nodes' names and stay.
  */
 
 import { describe, it, expect, beforeEach } from 'vitest';
 import { tick } from 'svelte';
 import { render } from 'vitest-browser-svelte';
 import SveditTest from './testing_components/SveditTest.svelte';
-import { pin_scope_of } from '../lib/node_visibility.svelte.js';
 import { expect_rendering_matches, make_mixed_session, settle } from './test_utils.js';
 import type { DocumentPath, NodeId } from '../lib/types.js';
+import { path_str_of } from '@svedit/demo-shared/src/test_dom.js';
 
 type MixedSession = ReturnType<typeof make_mixed_session>;
 const BODY: DocumentPath = ['page_1', 'body'];
@@ -122,14 +123,14 @@ describe('Keyed rendering', () => {
 		await tick();
 
 		expect(['p_0', 's_2', 'b_2_1', 'p_7'].map(element_of)).toEqual(before);
-		expect(before.map((el) => el.dataset.path)).toEqual([
+		expect(before.map((el) => path_str_of(el))).toEqual([
 			'page_1__body__1',
 			'page_1__body__3',
 			'page_1__body__3__buttons__1',
 			'page_1__body__8'
 		]);
 		expect(
-			before[2].querySelector('[data-type="text"]')?.getAttribute('data-path'),
+			path_str_of(before[2].querySelector('[data-type="text"]')),
 			'text of a nested node'
 		).toBe('page_1__body__3__buttons__1__content');
 		expect_rendering_matches(container, session);
@@ -187,34 +188,5 @@ describe('Keyed rendering', () => {
 		session.apply(remove);
 		await tick();
 		expect_rendering_matches(container, session);
-	});
-});
-
-describe('pin_scope_of', () => {
-	const lookup =
-		(session: MixedSession) =>
-		<T>(path: DocumentPath) =>
-			session.get(path) as T;
-
-	it('replaces the node array indexes of a path with item keys', () => {
-		const get = lookup(make_mixed_session(6));
-		expect(pin_scope_of(BODY, get)).toBe('page_1.body');
-		expect(pin_scope_of([...BODY, 2, 'buttons'], get)).toBe('page_1.body.s_2:0.buttons');
-	});
-
-	it('counts the occurrences of repeated nodes', () => {
-		const session = make_mixed_session(6);
-		const get = lookup(session);
-		const tr = session.tr;
-		tr.set(BODY, { nodes: ['s_2', 'p_0', 's_2'], marks: [], annotations: [] });
-		session.apply(tr);
-		expect(pin_scope_of([...BODY, 0, 'buttons'], get)).toBe('page_1.body.s_2:0.buttons');
-		expect(pin_scope_of([...BODY, 2, 'buttons'], get)).toBe('page_1.body.s_2:1.buttons');
-	});
-
-	it('continues the pin key of an owning item', () => {
-		const get = lookup(make_mixed_session(6));
-		const owner = { pin: 'page_1.body.s_2:1', path: [...BODY, 2] };
-		expect(pin_scope_of([...BODY, 2, 'buttons'], get, owner)).toBe('page_1.body.s_2:1.buttons');
 	});
 });

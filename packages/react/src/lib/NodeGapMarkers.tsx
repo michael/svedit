@@ -1,10 +1,10 @@
-import { useMemo } from 'react';
+import { useContext, useMemo } from 'react';
 import NodeCaret from './NodeCaret.js';
-import { useSveditContext } from './context.js';
+import { NodeArrayMetaContext, useSveditContext } from './context.js';
 import { useSvedit } from './hooks.js';
 import { shallow_equal, useVersion } from './reactive.js';
 import { class_names } from './react_utils.js';
-import { PATH_SEPARATOR, serialize_path } from '@svedit/core';
+import { serialize_path } from '@svedit/core';
 import type { CSSProperties, ReactNode } from 'react';
 import type { DocumentPath, SveditRenderContext } from './types.js';
 import './NodeGapMarkers.css';
@@ -89,42 +89,47 @@ export default function NodeGapMarkers({ path, count, full = false }: NodeGapMar
 	const path_str = serialize_path(path);
 	const visible = registry.get_array_indices(path_str);
 	const array_version = useVersion(registry.get_array_store(path_str));
+	// The array's id and item keys, as rendered with these markers
+	const node_array = useContext(NodeArrayMetaContext)!;
+	const keys = node_array.keys;
+	const array_id = node_array.array_id;
+	const placeholder_key = node_array.placeholder_key;
 
-	const { NodeGapTools, caret_gap_key } = useSvedit((context) => {
+	const { NodeGapTools, caret_offset } = useSvedit((context) => {
 		// Only a node caret in this array marks one of its gaps, so read the
 		// selection while it is in this array: a caret moving elsewhere then
 		// skips the markers of every other array
 		const s = context.session.selection_at(path);
-		const caret_gap_key =
-			s?.type === 'node' && s.anchor_offset === s.focus_offset
-				? `${serialize_path(s.path)}-gap-${s.anchor_offset}`
-				: null;
+		const caret_offset =
+			s?.type === 'node' && s.anchor_offset === s.focus_offset ? s.anchor_offset : null;
 		return {
 			NodeGapTools: context.session.config.system_components?.node_gap_tools,
-			caret_gap_key
+			caret_offset
 		};
 	}, shallow_equal);
 
 	const my_gaps = useMemo<GapMarker[]>(() => {
 		void array_version;
 		const edge_state = registry.edge_map.get(path_str);
-		const anchor_prefix = `--${path_str}`;
-		const g_prefix = `--g-${path_str}`;
-		const array_vars = `;--_array:${anchor_prefix};--_flow:--flow-${path_str}`;
+		// A marker is known by the node after its gap, never by its offset, so
+		// an insert elsewhere in the array keeps the markers on screen as they are
+		const slot_of = (offset: number) => `${array_id}-${keys[offset] ?? '__end'}`;
+		const anchor = (index: number) => `--n-${keys[index]}`;
+		const array_vars = `;--_array:--a-${array_id};--_flow:--flow-${array_id}`;
 		const has_pair = count >= 2;
 
 		const result: GapMarker[] = [];
 
 		if (count === 0) {
 			if (visible.has(0)) {
-				const key = `${path_str}-gap-0`;
+				const key = slot_of(0);
 				result.push({
 					key,
 					offset: 0,
 					type: 'gap-empty',
 					vars: {
 						...parse_vars(
-							`--_ct:${g_prefix}${PATH_SEPARATOR}0-gap-before;--_ref:${anchor_prefix}${PATH_SEPARATOR}0${array_vars}`
+							`--_ct:--g-${placeholder_key}-before;--_ref:--n-${placeholder_key}${array_vars}`
 						),
 						anchorName: `--gm-${key}`
 					} as CSSProperties,
@@ -175,25 +180,17 @@ export default function NodeGapMarkers({ path, count, full = false }: NodeGapMar
 			const is_first = offset === 0;
 			const is_last = offset === count;
 
-			const g_anchor = is_first
-				? `${g_prefix}${PATH_SEPARATOR}0-gap-before`
-				: `${g_prefix}${PATH_SEPARATOR}${offset - 1}-gap-after`;
-
 			let type: string, vars: string;
 			if (is_first || is_last) {
 				type = 'gap-edge';
-				const adjacent = is_first
-					? `${anchor_prefix}${PATH_SEPARATOR}0`
-					: `${anchor_prefix}${PATH_SEPARATOR}${count - 1}`;
-				vars = `--_ct:${g_anchor};--_ref:${adjacent}${array_vars}`;
+				const adjacent = is_first ? 0 : count - 1;
+				vars = `--_ct:--g-${keys[adjacent]}-${is_first ? 'before' : 'after'};--_ref:${anchor(adjacent)}${array_vars}`;
 			} else {
 				type = 'gap-mid';
-				const p_anchor = `${anchor_prefix}${PATH_SEPARATOR}${offset - 1}`;
-				const n_anchor = `${anchor_prefix}${PATH_SEPARATOR}${offset}`;
-				vars = `--_ct:${g_anchor};--_ref:${p_anchor};--_next:${n_anchor}${array_vars}`;
+				vars = `--_ct:--g-${keys[offset - 1]}-after;--_ref:${anchor(offset - 1)};--_next:${anchor(offset)}${array_vars}`;
 			}
 
-			const key = `${path_str}-gap-${offset}`;
+			const key = slot_of(offset);
 			result.push({
 				key,
 				offset,
@@ -205,7 +202,7 @@ export default function NodeGapMarkers({ path, count, full = false }: NodeGapMar
 			});
 		}
 		return result;
-	}, [registry, visible, path_str, count, array_version]);
+	}, [registry, visible, path_str, count, array_version, keys, array_id, placeholder_key]);
 
 	// Extra classes from the consumer's node_gap_class, one per gap. Computed
 	// in a selector so session state it reads keeps the classes current.
@@ -218,7 +215,7 @@ export default function NodeGapMarkers({ path, count, full = false }: NodeGapMar
 	return (
 		<>
 			{my_gaps.map((gap, index) => {
-				const is_active = gap.key === caret_gap_key;
+				const is_active = gap.offset === caret_offset;
 				// A marker must never be empty: Chrome treats an empty non-editable element as a
 				// caret stop, so ArrowRight in the last gap would move the caret into the node array
 				const children: ReactNode[] = [<span key="anchor" className="gap-marker-anchor" />];
@@ -250,8 +247,15 @@ export default function NodeGapMarkers({ path, count, full = false }: NodeGapMar
 							full && 'full'
 						)}
 						style={gap.vars}
-						data-gap-array-path={path_str}
-						data-gap-offset={gap.offset}
+						ref={(el) =>
+							el
+								? svedit.dom_index.register_marker(
+										el,
+										() => path,
+										() => gap.offset
+									)
+								: undefined
+						}
 						contentEditable={false}
 					>
 						{children}

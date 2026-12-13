@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { render } from 'vitest-browser-svelte';
-import { deserialize_path } from '@svedit/core';
+import { path_of } from '@svedit/core';
 import SveditTestWithKeymap from './testing_components/SveditTestWithKeymap.svelte';
 import { settle, make_story_session } from './test_utils.js';
 
@@ -75,7 +75,7 @@ describe('field navigation and typing at a node caret', () => {
 		const { session, canvas } = await mount();
 		const fields = canvas.querySelectorAll<HTMLElement>('[data-type="text"]');
 		const last = fields[fields.length - 1];
-		const selection = caret(deserialize_path(last.dataset.path!), 0);
+		const selection = caret(path_of(last)!, 0);
 		session.selection = selection;
 		await settle();
 		expect(key(canvas, 'Tab').defaultPrevented).toBe(false);

@@ -3,6 +3,7 @@ import type { NodeArrayState, VisibilityRegistryApi } from './node_visibility.js
 import type {
 	DocumentPath,
 	DocumentSchema,
+	DomIndex,
 	NodeArrayAttachmentContext,
 	NodeId,
 	NodeSelection
@@ -105,20 +106,43 @@ export type SveditContext<S extends DocumentSchema = DocumentSchema> = {
 	canvas_el: HTMLElement | undefined;
 	canvas_focused: boolean;
 	focus_canvas: () => void;
+	/**
+	 * The path of the node, node array, text or custom property an element is
+	 * or lies inside, null outside the editor's content. No element carries
+	 * its path; it is computed when asked.
+	 */
+	path_of: (element: Element | null | undefined) => DocumentPath | null;
+	/**
+	 * The element rendering the node, node array, text or custom property at
+	 * a path, null while nothing renders it.
+	 */
+	element_at: (path: DocumentPath) => HTMLElement | null;
 	visibility_registry?: VisibilityRegistryApi;
 };
 
 /** Internal descendant context after Svedit's visibility registry is installed. */
 export type SveditRenderContext<S extends DocumentSchema = DocumentSchema> = SveditContext<S> & {
 	visibility_registry: VisibilityRegistryApi;
+	/** Maps the editor's elements to paths and back, see DomIndex */
+	dom_index: DomIndex;
 };
 
 /** Internal context shared by a node array and its rendered child nodes. */
 export type NodeArrayRenderContext = {
 	/** The registry state of the node array, see node_visibility.ts */
 	items: NodeArrayState;
-	/** The item key (node id and occurrence) of the node at an index */
+	/** The item key (the node's name, see `node_key_of`) of the node at an index */
 	item_key: (node_index: number) => string | undefined;
+	/** The id of the node at an index */
+	item_id: (node_index: number) => NodeId | undefined;
+	/** The item keys, in order (reactive: read them only where a change of any must be seen) */
+	keys: readonly string[];
+	/** The path of the node array */
+	path: DocumentPath;
+	/** The id of the node array (see `array_id_of`), which names its anchors */
+	array_id: string;
+	/** The name the placeholder of the empty node array is anchored by */
+	placeholder_key: string;
 	/** The indexes of the items near the viewport (reactive per index) */
 	near: Set<number>;
 	/** Whether the node array carries its anchor name (its owning node does) */
@@ -139,6 +163,8 @@ export type NodeAnchorContext = {
 	anchored: boolean;
 	/** The node's id, see rooted_path */
 	id: NodeId | undefined;
+	/** The node's name (see `node_key_of`), which names its anchors and those of its properties */
+	key: string;
 	/** The node's path */
 	path: DocumentPath;
 };

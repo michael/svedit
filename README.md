@@ -759,11 +759,11 @@ const session_config = {
 - **`generate_id`** - Function that generates unique IDs for new nodes (defaults to `node_${crypto.randomUUID()}`)
 - **`node_components`** - Maps each node type from your schema to a component (a Svelte component, a React component or a Vue component, depending on the binding)
 - **`system_components`** - Optional overrides for internal editor components and a slot for your own overlays:
-  - `overlays` — A component rendered inside `<Svedit>` but outside the content canvas. Use it to add floating UI like link editors, image toolbars, or annotation popovers that appear near the current selection. Nodes and their properties carry `anchor-name: --<serialized path>` while they hold or contain the selection, or are near the viewport, so overlays can attach to the selection with CSS anchor positioning (a node component can move its node's name to a descendant, see [Moving a node's anchor](#moving-a-nodes-anchor)). See `Overlays` in the demos ([Svelte](packages/svelte/src/routes/components/Overlays.svelte), [React](packages/react/src/routes/components/Overlays.tsx), [Vue](packages/vue/src/routes/components/Overlays.vue)).
+  - `overlays` — A component rendered inside `<Svedit>` but outside the content canvas. Use it to add floating UI like link editors, image toolbars, or annotation popovers that appear near the current selection. Nodes and their properties carry an anchor name while they hold or contain the selection, or are near the viewport, so overlays can attach to the selection with CSS anchor positioning: `node_anchor_name(session, path)` and `property_anchor_name(session, path)` return the names (see [Anchor names](#anchor-names)) (a node component can move its node's name to a descendant, see [Moving a node's anchor](#moving-a-nodes-anchor)). See `Overlays` in the demos ([Svelte](packages/svelte/src/routes/components/Overlays.svelte), [React](packages/react/src/routes/components/Overlays.tsx), [Vue](packages/vue/src/routes/components/Overlays.vue)).
 
     `.svedit` is `position: relative`, so it is the containing block of everything rendered inside it, your overlays included. Absolutely positioned overlays resolve percentage insets and `position-try` / `position-area` fallbacks against the editor's box, not the viewport, and in a scrolling pane they scroll with the content. `.svedit` does not create a stacking context, so an overlay's `z-index` still competes with the rest of your page. Use `position: fixed` for an overlay that should be placed relative to the viewport.
 
-  - `node_gap`, `node_gap_markers`, `node_selection_markers` — Override the default system components if you need custom visuals for node gaps or selection indicators. See also [Mastering contenteditable](#mastering-contenteditable). Both gap components receive a `full` prop while the array is full (see [Cardinality in the view](#cardinality-in-the-view)). A gap that holds an endpoint of a node selection carries the class `selection-endpoint` and keeps a 0×0 box even while culled, because the browser moves a selection endpoint out of a `display: none` element on the next drag or shift+click. A custom `node_gap` that culls must keep such a gap rendered (a 0×0 box is enough). In Svelte and Vue a custom gap finds the array's node selection in the `node_array_meta` context (`node_selection`); React passes `is_selection_endpoint` as a prop.
+  - `node_gap`, `node_gap_markers`, `node_selection_markers` — Override the default system components if you need custom visuals for node gaps or selection indicators. See also [Mastering contenteditable](#mastering-contenteditable). Both gap components receive a `full` prop while the array is full (see [Cardinality in the view](#cardinality-in-the-view)). A gap that holds an endpoint of a node selection carries the class `selection-endpoint` and keeps a 0×0 box even while culled, because the browser moves a selection endpoint out of a `display: none` element on the next drag or shift+click. A custom `node_gap` that culls must keep such a gap rendered (a 0×0 box is enough). In Svelte and Vue a custom gap finds the array's node selection in the `node_array_meta` context (`node_selection`); React passes `is_selection_endpoint` as a prop. A custom gap or marker also registers its element with the editor, the way the default components do (`dom_index.register_gap` and `dom_index.register_marker` on the editor context): the selection mapping finds a gap through that registration, and by the classes `node-gap` and `gap-marker`.
   - `node_gap_tools` — A component rendered inside the active node gap marker, next to the caret. Use it for gap-scoped tools like an insert button: it inherits the `--row` orientation variable from the node array, and it appears and disappears together with the caret. Receives `{ path, offset, is_first, is_last }` (see the `NodeGapToolsProps` type). The marker has `pointer-events: none`, so interactive tools must set `pointer-events: auto`. See `GapInsertTool` in the demos.
 - **`inserters`** - Optional functions that create blank nodes of a type and set up the selection. A type without an inserter is built from its schema defaults (`insert_node_of_type`): a text node gets the caret at its start, any other node is left selected. Write an inserter only when defaults are not enough, for example to seed a container with a first child or to put the caret somewhere else. An inserter is called with `(tr, content?)` at a node selection; it may return `false` to refuse, and should then leave the transaction unchanged (check `can_insert_nodes(tr)` before creating nodes, and the result of `tr.insert_nodes`). `insert_default_node`, `break_text_node` and `insert_node_of_type` all go through it. Without an inserter, `break_text_node` splits only into a text node: if the array's default type is not a text node, the break returns `false`, because the text after the caret would have nowhere to go. A type that schema defaults can't build (for example a `node` property or a `datetime` without a `default`) needs an inserter; inserting it without one throws an error naming `config.inserters['<type>']`, before anything changes. Use `is_node_type_insertable(schema, config, type)` to show insert UI only for types that can be inserted, and [`check_config_completeness`](#checking-a-config-for-completeness) to find types that need one.
 - **`create_commands_and_keymap`** - Factory function that creates commands and keybindings for an editor instance
@@ -1209,7 +1209,7 @@ Things to keep in mind:
 
 The local selection is mapped onto the new document instead of being kept by path:
 
-- Paths follow node ids, not indices. A block inserted, deleted or moved above the caret leaves the caret in its own block. A shared node that appears more than once in an array is followed by its occurrence (first, second, ...), the same scheme the editors use for item keys. A `node` property on the way must still point to the same node.
+- Paths follow node ids, not indices. A block inserted, deleted or moved above the caret leaves the caret in its own block. A shared node that appears more than once in an array is followed by its occurrence (first, second, ...). A `node` property on the way must still point to the same node.
 - Text offsets follow splices on the selected text. A foreign insert exactly at the caret lands after the caret. Each end of a text range follows the same rule, so text inserted at the start of a range becomes part of it, and text inserted at its end stays outside. Text deleted around the caret moves it to where the deletion started. A whole-value `set` of the selected text is mapped by the unchanged start and end of the text. Offsets count grapheme clusters, and a combining mark or vowel sign that merges into the character next to the caret does not shift it.
 - A node selection follows the blocks it covers: it shifts, shrinks when some of them are deleted, and grows when a block is inserted between them. A collapsed gap caret stays before the block after it (or after the block before it, when that one is gone), so a block inserted at the caret lands before the caret.
 - The selection is cleared when its node, or a node on the way to it, is gone.
@@ -1729,20 +1729,22 @@ To memoize an expensive derivation, use the framework's primitive behind the get
 
 #### DOM access in commands
 
-Commands can access the DOM through the context or global APIs:
+Commands can access the DOM through the context or global APIs. Nothing in the DOM carries a path: a path holds indexes, and an index changes for every node after an insert. `context.path_of(element)` computes the path of the node, node array or property an element is or lies inside, and `context.element_at(path)` finds the element rendering a path (null while nothing renders it):
 
 ```js
-import { Command, deserialize_path } from 'svedit';
+import { Command } from 'svedit';
 
 class FocusNextSelectableCommand extends Command {
 	execute() {
 		const selectables = this.context.canvas_el.querySelectorAll('.svedit-selectable');
 		const next = selectables[0]; // Find next based on current selection
-		const path = deserialize_path(next.closest('[data-path]').dataset.path);
+		const path = this.context.path_of(next);
 		this.context.session.selection = { type: 'text', path, anchor_offset: 0, focus_offset: 0 };
 	}
 }
 ```
+
+A mark or annotation (a link, a highlight) renders inside its text and has no entry of its own: for an element inside one, `path_of` gives the text property's path. Both lookups answer for the latest render, so call them after the framework has flushed a change.
 
 ### App-level commands and scope hierarchy
 
@@ -2092,7 +2094,7 @@ Now you can start making your pages in-place editable by wrapping your design in
 
 ### Several editors on one page
 
-Anchor names are global to the page, and Svedit derives them from paths (`--<serialized path>`). Two editors that show the same document (the same `document_id`), for example a split view or a preview next to the editor, therefore produce the same names, and the gaps, markers and overlays of one editor can attach to the nodes of the other. Give each editor's wrapper its own anchor scope:
+Anchor names are global to the page, and Svedit derives them from node ids (see [Anchor names](#anchor-names)). Two editors that show the same document (the same `document_id`), for example a split view or a preview next to the editor, therefore produce the same names, and the gaps, markers and overlays of one editor can attach to the nodes of the other. Give each editor's wrapper its own anchor scope:
 
 ```css
 .editor-pane {
@@ -2800,9 +2802,23 @@ For per-axis control, use `--node-caret-boundary-x` (left/right) and `--node-car
 
 Set it on the node array (or on the node that owns it, with a class selector). `<Node>` resets it on every node, so an array nested inside a cell (a column of paragraphs) keeps spanning its own nodes. Along the flow nothing changes: gaps still sit between the cells. The named element must not be the gaps' containing block (do not give it `position: relative`); an in-flow wrapper inside the editor works.
 
+### Anchor names
+
+Every node has a name that is unique in the document: its id, or `<id>__<k>` for a node the document references more than once, where the first copy in reading order keeps the bare id and later copies count from 1 (`node_key_of(session, path)`). A name does not change when nodes are inserted or removed elsewhere, which a path does, so the names are what the DOM carries:
+
+| Element                 | Carries                                          | Helper                                |
+| ----------------------- | ------------------------------------------------ | ------------------------------------- |
+| Node                    | `id="<name>"`, `anchor-name: --n-<name>`         | `node_anchor_name(session, path)`     |
+| Text or custom property | `anchor-name: --p-<name>__<property>`            | `property_anchor_name(session, path)` |
+| Node array              | `data-array-id="<name>__<property>"`, `--a-<id>` | `array_anchor_name(session, path)`    |
+
+Nodes and properties carry their anchor name only while they are near the viewport or hold the selection, since every anchor name costs each layout pass. Node ids must not contain `__`, which separates the parts of a name; a document with such an id is rejected when it is validated.
+
+> **Breaking change.** The path-based anchor names (`--<serialized path>`) and the `data-path`, `data-gap-array-path` and `data-gap-offset` attributes are gone, and so is core's `warn_duplicate_paths`: a path rendered twice is reported by the editor itself. Rewriting them on every element after an insert is what made editing at the top of a large document slow. Use the helpers above for anchor names, and `context.path_of(element)` / `context.element_at(path)` (see [DOM access in commands](#dom-access-in-commands)) instead of reading or querying the attributes.
+
 ### Moving a node's anchor
 
-Gaps, markers, the node caret and the selection outline position themselves against a node's anchor name, `--<serialized path>`, which they reference by name only. `<Node>` passes it as the inherited custom property `--node-anchor` and applies it with a zero-specificity rule, `anchor-name: var(--node-anchor)`. A node component can therefore move this reference box to a descendant in plain CSS. Do this when the node's own box is not where it takes part in the flow, for example a tab whose head sits in a strip while its panel spans the whole set:
+Gaps, markers, the node caret and the selection outline position themselves against a node's anchor name (see [Anchor names](#anchor-names)), which they reference by name only. `<Node>` passes it as the inherited custom property `--node-anchor` and applies it with a zero-specificity rule, `anchor-name: var(--node-anchor)`. A node component can therefore move this reference box to a descendant in plain CSS. Do this when the node's own box is not where it takes part in the flow, for example a tab whose head sits in a strip while its panel spans the whole set:
 
 ```css
 .tab {
@@ -2813,7 +2829,7 @@ Gaps, markers, the node caret and the selection outline position themselves agai
 }
 ```
 
-The gaps then sit between the heads. `--node-box` (`--box-<serialized path>`) names the node element itself; it is applied only where a component asks for it, as above, because every anchor name costs the browser work on each layout pass. Use it as a `--node-caret-extent` target or to anchor your own overlays to the whole node.
+The gaps then sit between the heads. `--node-box` (`--box-<name>`) names the node element itself; it is applied only where a component asks for it, as above, because every anchor name costs the browser work on each layout pass. Use it as a `--node-caret-extent` target or to anchor your own overlays to the whole node.
 
 Things to know:
 
@@ -2824,7 +2840,7 @@ Things to know:
 
 ### Styles
 
-The CSS classes Svedit adds are the same in all bindings: `svedit`, `svedit-canvas`, `svedit-selectable` on the editor, `node-<type>` plus the mark/annotation range classes on every node wrapper, `node-gap`, and the `[data-type]`/`[data-path]` attributes. How you write your own component styles differs:
+The CSS classes Svedit adds are the same in all bindings: `svedit`, `svedit-canvas`, `svedit-selectable` on the editor, `node-<type>` plus the mark/annotation range classes on every node wrapper, `node-gap`, and the `[data-type]`, `[data-node-id]` and `[data-array-id]` attributes. How you write your own component styles differs:
 
 - **Svelte:** `<style>` blocks are scoped per component; use `:global(...)` to reach into Svedit's markup.
 - **React:** there are no scoped styles. Each component imports a colocated `.css` file, and selectors are qualified with a component-specific class (for example `.node-paragraph > .text`). The `node-<type>` class that `<Node>` adds is the natural hook for this.
@@ -3037,7 +3053,7 @@ node scripts/oracle_diff.mjs .vitest/oracle/svelte/before .vitest/oracle/svelte/
 
 React and Vue have the same capture (`pnpm --filter @svedit/react exec vitest run src/test/oracle_capture.test.ts`, likewise `@svedit/vue`). All three use the same document, a 1280x900 viewport, the bundled JetBrains Mono, culling off, transitions and animations off and the brand colours pinned, so captures also compare across bindings: `node scripts/oracle_diff.mjs .vitest/oracle/svelte/main .vitest/oracle/react/main --ignore class`. Pass `--ignore class` there, because the node caret's class differs by design (`caret` in Svelte and Vue, `svedit-caret` in React).
 
-`oracle_diff.mjs` counts the differences by box kind and property (`--detail N` prints examples, `--ignore prop,prop` skips properties) and exits 1 when the captures differ, so it can gate a script. Captures depend on the browser's layout engine; compare runs from the same machine and browser. `scripts/gap_oracle.js` also works pasted into a browser console (`__oracle_capture()`, `__oracle_save_base()`, `__oracle_check()`).
+`oracle_diff.mjs` counts the differences by box kind and property (`--detail N` prints examples, `--ignore prop,prop` skips properties) and exits 1 when the captures differ, so it can gate a script. A box is keyed by its array's id (`<owner node id>__<property>`) and its slot among the array's nodes, and a capture records what an anchor points at instead of the anchor's name, so two builds that name their elements differently still compare. Captures depend on the browser's layout engine; compare runs from the same machine and browser. `scripts/gap_oracle.js` also works pasted into a browser console (`__oracle_capture()`, `__oracle_save_base()`, `__oracle_check()`).
 
 ### Measuring how large gap CSS substitutes
 

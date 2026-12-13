@@ -10,13 +10,11 @@
 import {
 	get_char_length,
 	char_to_utf16_offset,
-	deserialize_path,
 	paths_equal,
-	serialize_path,
 	is_selection_collapsed,
-	is_form_field_event,
-	PATH_SEPARATOR
+	is_form_field_event
 } from './utils.js';
+import { dom_index_of, gap_of, own_path_of } from './dom_index.js';
 import type {
 	DocumentSchema,
 	NodeSelection,
@@ -31,7 +29,7 @@ import { type_into_new_node } from './transforms.js';
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnySession = Session<any>;
 
-const NODE = '[data-path][data-type="node"]';
+const NODE = '[data-type="node"]';
 
 const element_of = (node: Node): HTMLElement =>
 	(node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement) as HTMLElement;
@@ -71,7 +69,7 @@ export function read_text_selection(
 	range ??= dom_selection!.getRangeAt(0);
 
 	const text_root = (node: Node | null) =>
-		node ? (element_of(node)?.closest<HTMLElement>('[data-path][data-type="text"]') ?? null) : null;
+		node ? (element_of(node)?.closest<HTMLElement>('[data-type="text"]') ?? null) : null;
 	// An empty text (just a <br>) or a caret after a trailing <br> puts the
 	// selection on the text element itself
 	const is_text_element =
@@ -80,7 +78,8 @@ export function read_text_selection(
 		focus_node.dataset.type === 'text';
 	const root = is_text_element ? (focus_node as HTMLElement) : text_root(focus_node);
 	if (!root || root !== (is_text_element ? root : text_root(anchor_node))) return null;
-	const path = deserialize_path(root.dataset.path!);
+	const path = own_path_of(root, 'text');
+	if (!path) return null;
 
 	// A caret at or after the trailing <br> of a non-empty text is at its
 	// end. The DOM text length is used, since during compositionend the
@@ -121,10 +120,11 @@ function read_property_selection(): PropertySelection | null {
 	const dom_selection = window.getSelection();
 	if (!dom_selection?.rangeCount) return null;
 	const property_root = (node: Node | null) =>
-		node?.parentElement?.closest<HTMLElement>('[data-path][data-type="property"]');
+		node?.parentElement?.closest<HTMLElement>('[data-type="property"]');
 	const focus_root = property_root(dom_selection.focusNode);
 	if (!focus_root || focus_root !== property_root(dom_selection.anchorNode)) return null;
-	return { type: 'property', path: deserialize_path(focus_root.dataset.path!) };
+	const path = own_path_of(focus_root, 'property');
+	return path ? { type: 'property', path } : null;
 }
 
 /**
@@ -141,40 +141,34 @@ function read_node_selection(session: AnySession, canvas_el: HTMLElement): NodeS
 	// Firefox can put a caret on an empty node array's placeholder itself
 	const placeholder = focus_el.closest<HTMLElement>(`.empty-node-placeholder${NODE}`);
 	if (placeholder && placeholder === anchor_el.closest(`.empty-node-placeholder${NODE}`)) {
-		const array_path = deserialize_path(placeholder.dataset.path!).slice(0, -1);
-		if (session.get(array_path)?.nodes?.length === 0) {
+		const array_path = own_path_of(placeholder, 'node')?.slice(0, -1);
+		if (array_path && session.get(array_path)?.nodes?.length === 0) {
 			return { type: 'node', path: array_path, anchor_offset: 0, focus_offset: 0 };
 		}
 	}
 
 	// A collapsed caret inside a node gap
-	const gap = focus_el.closest<HTMLElement>('[data-gap-array-path]');
+	const gap = gap_of(focus_el);
 	if (gap && focus_el === anchor_el) {
-		const offset = parseInt(gap.dataset.gapOffset!, 10);
-		return {
-			type: 'node',
-			path: deserialize_path(gap.dataset.gapArrayPath!),
-			anchor_offset: offset,
-			focus_offset: offset
-		};
+		return { type: 'node', path: gap.path, anchor_offset: gap.offset, focus_offset: gap.offset };
 	}
 
 	// An endpoint inside a gap belongs to the node before it (or the first node)
+	const index = dom_index_of(canvas_el);
 	const node_root = (el: HTMLElement) => {
-		const gap = el.closest<HTMLElement>('[data-gap-array-path]');
+		const gap = gap_of(el);
 		if (!gap) return el.closest<HTMLElement>(NODE);
-		const offset = parseInt(gap.dataset.gapOffset!, 10);
-		const path = `${gap.dataset.gapArrayPath}${PATH_SEPARATOR}${offset > 0 ? offset - 1 : 0}`;
 		return (
-			canvas_el.querySelector<HTMLElement>(`[data-path="${path}"][data-type="node"]`) ??
+			index?.node_at([...gap.path, gap.offset > 0 ? gap.offset - 1 : 0]) ??
 			el.closest<HTMLElement>(NODE)
 		);
 	};
 	let focus_root = node_root(focus_el);
 	let anchor_root = node_root(anchor_el);
 	if (!focus_root || !anchor_root) return null;
-	let focus_path = deserialize_path(focus_root.dataset.path!);
-	let anchor_path = deserialize_path(anchor_root.dataset.path!);
+	let focus_path = own_path_of(focus_root, 'node');
+	let anchor_path = own_path_of(anchor_root, 'node');
+	if (!focus_path || !anchor_path) return null;
 	const focus_depth = focus_path.length;
 	const anchor_depth = anchor_path.length;
 	let focus_walked_up = false;
@@ -186,14 +180,14 @@ function read_node_selection(session: AnySession, canvas_el: HTMLElement): NodeS
 		const walk_anchor = anchor_path.length >= focus_path.length;
 		if (walk_focus) {
 			focus_root = focus_root.parentElement?.closest<HTMLElement>(NODE) ?? null;
-			if (!focus_root) return null;
-			focus_path = deserialize_path(focus_root.dataset.path!);
+			focus_path = own_path_of(focus_root, 'node');
+			if (!focus_path) return null;
 			focus_walked_up = true;
 		}
 		if (walk_anchor) {
 			anchor_root = anchor_root.parentElement?.closest<HTMLElement>(NODE) ?? null;
-			if (!anchor_root) return null;
-			anchor_path = deserialize_path(anchor_root.dataset.path!);
+			anchor_path = own_path_of(anchor_root, 'node');
+			if (!anchor_path) return null;
 			anchor_walked_up = true;
 		}
 	}
@@ -267,12 +261,12 @@ export function node_region_selection<S extends DocumentSchema>(
 	// Only the region's own surface: text, properties, gaps and nested nodes
 	// inside it are handled by the browser as everywhere else
 	const inner = target.closest(
-		'[data-type="text"], [data-type="property"], [data-gap-array-path], .empty-node-placeholder'
+		'[data-type="text"], [data-type="property"], .node-gap, .gap-marker, .empty-node-placeholder'
 	);
 	if (inner && region.contains(inner)) return null;
 	if (target.closest(NODE) !== node_el) return null;
-	const node_path = deserialize_path(node_el.dataset.path!);
-	if (node_path.length < 2) return null;
+	const node_path = own_path_of(node_el, 'node');
+	if (!node_path || node_path.length < 2) return null;
 	const array_path = node_path.slice(0, -1);
 	if (session.inspect(array_path)?.type !== 'node_array') return null;
 	const index = Number(node_path.at(-1));
@@ -367,15 +361,19 @@ function reveal_edge_gap(
 	reveal_rect(measure, target);
 }
 
+/** The element of the text property a text selection is in. */
+function text_element(canvas_el: HTMLElement, selection: TextSelection): HTMLElement | null {
+	const el = dom_index_of(canvas_el)?.property_at(selection.path);
+	return el?.dataset.type === 'text' ? el : null;
+}
+
 function write_text_selection(
 	session: AnySession,
 	canvas_el: HTMLElement,
 	selection: TextSelection,
 	scroll: boolean
 ) {
-	const el = canvas_el.querySelector<HTMLElement>(
-		`[data-path="${serialize_path(selection.path)}"][data-type="text"]`
-	);
+	const el = text_element(canvas_el, selection);
 	if (!el) return;
 	let anchor: { node: Node; offset: number } | null;
 	let focus: { node: Node; offset: number } | null;
@@ -414,17 +412,13 @@ function write_node_selection(
 	selection: NodeSelection,
 	scroll: boolean
 ) {
-	const array_path = serialize_path(selection.path);
-	const array_el = canvas_el.querySelector<HTMLElement>(
-		`[data-path="${array_path}"][data-type="node_array"]`
-	);
-	if (!array_el) return;
+	const index = dom_index_of(canvas_el);
+	const array_el = index?.array_at(selection.path);
+	if (!index || !array_el) return;
 	// The gap wrapper is display:contents; targeting it would make the browser
 	// normalize the range into the parent and break read-back
 	const gap_selectable = (offset: number) =>
-		array_el.querySelector(
-			`[data-gap-array-path="${array_path}"][data-gap-offset="${offset}"] .svedit-selectable`
-		);
+		index.gap_at(selection.path, offset)?.querySelector('.svedit-selectable') ?? null;
 	const anchor = gap_selectable(selection.anchor_offset);
 	const focus = is_selection_collapsed(selection) ? anchor : gap_selectable(selection.focus_offset);
 	if (!anchor || !focus) return;
@@ -437,12 +431,7 @@ function write_node_selection(
 	// itself when it is empty.
 	const length = session.get(selection.path)?.nodes?.length;
 	if (length === undefined) return;
-	const node_el = (index: number) =>
-		index < 0
-			? null
-			: canvas_el.querySelector(
-					`[data-path="${array_path}${PATH_SEPARATOR}${index}"][data-type="node"]`
-				);
+	const node_el = (at: number) => (at < 0 ? null : index.node_at([...selection.path, at]));
 	const is_backward = selection.anchor_offset > selection.focus_offset;
 	const cursor = is_backward ? selection.anchor_offset : selection.focus_offset;
 	const node_before = node_el(cursor - 1);
@@ -485,10 +474,9 @@ function write_property_selection(
 	selection: PropertySelection,
 	scroll: boolean
 ) {
-	const el = canvas_el.querySelector(
-		`[data-path="${serialize_path(selection.path)}"][data-type="property"]`
-	);
-	const selectable = el?.querySelector('.svedit-selectable');
+	const el = dom_index_of(canvas_el)?.property_at(selection.path);
+	const selectable =
+		el?.dataset.type === 'property' ? el.querySelector('.svedit-selectable') : null;
 	if (!selectable) return;
 	// Changes that keep the selection, such as each step of panning an image, find it in place.
 	// Setting it again would make the browser lay out the page on every step.
@@ -571,9 +559,7 @@ function remove_native_composition_text<S extends DocumentSchema>(
 	inserted_text: string
 ): void {
 	if (selection?.type !== 'text' || !inserted_text) return;
-	const el = canvas_el.querySelector(
-		`[data-path="${serialize_path(selection.path)}"][data-type="text"]`
-	);
+	const el = text_element(canvas_el, selection);
 	if (!el || (el.textContent ?? '') === session.get(selection.path).content) return;
 	const start_offset = Math.min(selection.anchor_offset, selection.focus_offset);
 	const start = find_text_position(el, start_offset);
@@ -663,8 +649,8 @@ export function park_dom_selection<S extends DocumentSchema>(
 	if (text_el?.contains(dom_selection!.focusNode)) {
 		const owner_el = text_el.parentElement?.closest<HTMLElement>(NODE);
 		try {
-			const owner_path = deserialize_path(text_el.dataset.path!).slice(0, -1);
-			if (owner_el && session.get(owner_path)?.id === owner_el.dataset.nodeId) return;
+			const owner_path = own_path_of(text_el, 'text')?.slice(0, -1);
+			if (owner_path && owner_el && session.get(owner_path)?.id === owner_el.dataset.nodeId) return;
 		} catch {
 			// The path no longer resolves
 		}
@@ -699,8 +685,9 @@ function field_selection(
 	session: AnySession,
 	field: HTMLElement,
 	direction: 'next' | 'previous'
-): Selection {
-	const path = deserialize_path(field.dataset.path!);
+): Selection | null {
+	const path = own_path_of(field);
+	if (!path) return null;
 	if (field.dataset.type === 'text') {
 		const offset = direction === 'next' ? 0 : get_char_length(session.get(path).content);
 		return { type: 'text', path, anchor_offset: offset, focus_offset: offset };
@@ -735,22 +722,21 @@ export function find_adjacent_field(
 	const selection = session.selection;
 	if (!selection) return pick(direction === 'next' ? fields[0] : fields.at(-1));
 
-	const path_str = serialize_path(selection.path);
+	const dom_index = dom_index_of(canvas_el);
+	if (!dom_index) return null;
 	if (selection.type === 'text' || selection.type === 'property') {
-		const index = fields.findIndex(
-			(field) => field.dataset.path === path_str && field.dataset.type === selection.type
-		);
+		const el = dom_index.property_at(selection.path);
+		const index = el?.dataset.type === selection.type ? fields.indexOf(el) : -1;
 		if (index === -1) return null;
 		return pick(fields[index + (direction === 'next' ? 1 : -1)]);
 	}
 
-	const array_el = canvas_el.querySelector(`[data-path="${path_str}"][data-type="node_array"]`);
+	const array_el = dom_index.array_at(selection.path);
 	if (!array_el) return null;
 	const nodes = session.get(selection.path)?.nodes as unknown[] | undefined;
 	const start = Math.min(selection.anchor_offset, selection.focus_offset);
 	const end = Math.max(selection.anchor_offset, selection.focus_offset);
-	const node_el = (index: number) =>
-		canvas_el.querySelector(`[data-path="${path_str}${PATH_SEPARATOR}${index}"][data-type="node"]`);
+	const node_el = (index: number) => dom_index.node_at([...selection.path, index]);
 	let el: Element | null;
 	let side: 'before' | 'after';
 	if (!nodes?.length) {
@@ -767,19 +753,4 @@ export function find_adjacent_field(
 	if (!el) return null;
 	const candidates = fields.filter((field) => is_past(field, el!, side, direction));
 	return pick(direction === 'next' ? candidates[0] : candidates.at(-1));
-}
-
-/** Warns about paths mounted more than once in a canvas; shared content needs distinct node arrays. */
-export function warn_duplicate_paths(canvas_el: HTMLElement | null | undefined): void {
-	const mounted = new Set<string>();
-	for (const el of canvas_el?.querySelectorAll('[data-path]') ?? []) {
-		const path_str = el.getAttribute('data-path')!;
-		if (el.closest('.svedit-canvas') !== canvas_el) continue;
-		if (mounted.has(path_str)) {
-			console.warn(
-				`[svedit] Path "${path_str}" is mounted more than once. Within a single Svedit document, each path may be mounted exactly once. To render shared content in multiple places (e.g. header + footer nav), use distinct node_arrays or separate Svedit instances.`
-			);
-		}
-		mounted.add(path_str);
-	}
 }

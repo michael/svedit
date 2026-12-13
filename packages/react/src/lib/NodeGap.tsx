@@ -1,4 +1,6 @@
-import { useSveditContext } from './context.js';
+import { useContext } from 'react';
+import { useAttach, useLatest } from './attach.js';
+import { NodeArrayMetaContext, useSveditContext } from './context.js';
 import { useSnapshot, shallow_equal } from './reactive.js';
 import { serialize_path } from '@svedit/core';
 import { should_position_gap } from './node_visibility.js';
@@ -109,50 +111,77 @@ export default function NodeGap({
 	const near_indices = registry.get_array_indices(path_str);
 	const array_store = registry.get_array_store(path_str);
 
-	const { is_editable, positioned } = useSnapshot(
-		[svedit, array_store],
+	// The array's id and item keys, shared by its gaps
+	const node_array = useContext(NodeArrayMetaContext)!;
+
+	const { is_editable, positioned, array_id, next_key, owner, next, before_last } = useSnapshot(
+		[svedit, array_store, node_array.store],
 		() => {
 			const is_editable = svedit.editable;
+			const positioned =
+				is_editable &&
+				should_position_gap(near_indices, registry.edge_map.get(path_str), offset, is_last, empty);
+			const keys = node_array.keys;
+			// The node after the gap, none after the last node and in an empty array
+			const next_key: string | undefined = empty ? undefined : keys[offset];
+			// The gap's anchors, by the names of the nodes beside it, never by
+			// their indexes: an insert elsewhere in the array rewrites no gap.
+			// Only gaps with a box need them. Leaving them out elsewhere spares
+			// off-screen gaps an anchor name, and a style change when their
+			// neighbors change.
+			let owner: string | null = null;
+			let next: string | null = null;
+			let before_last: string | null = null;
+			if (positioned || is_selection_endpoint || empty) {
+				const previous: string | undefined = empty || offset === 0 ? undefined : keys[offset - 1];
+				// A name no element carries stands in after the last node, so
+				// anchor() takes its fallback
+				next = (empty ? node_array.placeholder_key : next_key) ?? '__no-anchor';
+				// The node the gap belongs to: the first node for the gap before
+				// it, else the previous node; the placeholder in an empty array
+				owner = empty ? node_array.placeholder_key : String(previous ?? next_key);
+				// The last gap also needs the node before the last one, which it must not cover
+				if (is_last && count >= 2) before_last = String(keys.at(-2));
+			}
 			return {
 				is_editable,
-				positioned:
-					is_editable &&
-					should_position_gap(near_indices, registry.edge_map.get(path_str), offset, is_last, empty)
+				positioned,
+				array_id: node_array.array_id,
+				next_key: next_key ?? '',
+				owner,
+				next,
+				before_last
 			};
 		},
 		shallow_equal
 	);
 
+	// Registered by the array's id and the name of the node after the gap, so
+	// index shifts don't register the gap again
+	const latest = useLatest({ array_path, offset });
+	const ref = useAttach(`${array_id}:${next_key}`, (el) =>
+		svedit.dom_index.register_gap(
+			el,
+			array_id,
+			next_key,
+			() => latest.current.array_path,
+			() => latest.current.offset
+		)
+	);
+
 	if (!is_editable) return <div className="node-gap"></div>;
 
-	// Only gaps with a box need their anchor references and name. Leaving them
-	// out elsewhere spares off-screen gaps an anchor name, and a style change
-	// when indexes shift.
-	const has_box = positioned || is_selection_endpoint || empty;
-
-	const prev_idx = offset - 1;
-	const ref_anchor = is_first
-		? `--${serialize_path([...array_path, 0])}`
-		: `--${serialize_path([...array_path, prev_idx])}`;
-	const next = `--${serialize_path([...array_path, offset])}`;
-	const array_str = serialize_path(array_path);
-	const gap_style = {
-		'--_ref': ref_anchor,
-		'--_next': next,
-		'--_array': `--${array_str}`,
-		'--_flow': `--flow-${array_str}`
-	} as CSSProperties;
-	// The last gap also needs the node before the last one, which it must not cover
-	if (is_last && count >= 2) {
-		(gap_style as Record<string, string>)['--_bl'] = `--${serialize_path([
-			...array_path,
-			count - 2
-		])}`;
+	let gap_style: CSSProperties | undefined;
+	if (owner !== null) {
+		const vars: Record<string, string> = {
+			'--_ref': `--n-${owner}`,
+			'--_next': `--n-${next}`,
+			'--_array': `--a-${array_id}`,
+			'--_flow': `--flow-${array_id}`
+		};
+		if (before_last !== null) vars['--_bl'] = `--n-${before_last}`;
+		gap_style = vars as CSSProperties;
 	}
-
-	const anchor_name = is_first
-		? `--g-${serialize_path([...array_path, 0])}-gap-before`
-		: `--g-${serialize_path([...array_path, offset - 1])}-gap-after`;
 
 	return (
 		<div
@@ -165,14 +194,17 @@ export default function NodeGap({
 				full && 'full',
 				is_selection_endpoint && 'selection-endpoint'
 			)}
+			ref={ref}
 			data-type={type}
-			data-gap-array-path={path_str}
-			data-gap-offset={offset}
-			style={has_box ? gap_style : undefined}
+			style={gap_style}
 		>
 			<div
 				className="svedit-selectable"
-				style={has_box ? ({ anchorName: anchor_name } as CSSProperties) : undefined}
+				style={
+					owner !== null
+						? ({ anchorName: `--g-${owner}-${is_first ? 'before' : 'after'}` } as CSSProperties)
+						: undefined
+				}
 				onPointerDown={cycle_z_index}
 			>
 				<br />

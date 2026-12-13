@@ -4,11 +4,12 @@ import type { PropType, VNode } from 'vue';
 import {
 	char_slice,
 	get_char_length,
+	owner_name_of,
 	paths_equal,
-	serialize_path,
 	get_selection_range,
 	calculate_fragment_ranges
 } from '@svedit/core';
+import { use_register } from './attach.js';
 import { rooted_path, style_to_string } from './vue_utils.js';
 import type {
 	DocumentPath,
@@ -16,7 +17,7 @@ import type {
 	Fragment,
 	NodeAnchorContext,
 	SelectionRange,
-	SveditContext
+	SveditRenderContext
 } from './types.js';
 
 /**
@@ -40,15 +41,28 @@ export default defineComponent({
 		placeholder: { type: String, default: '' }
 	},
 	setup(props, { attrs }) {
-		const svedit = inject<SveditContext>('svedit')!;
+		const svedit = inject<SveditRenderContext>('svedit')!;
 
-		const path_str = computed(() => serialize_path(props.path));
 		// Carries its anchor name along with its node
 		const owner = inject<NodeAnchorContext | undefined>('node_anchor', undefined);
 		const anchored = computed(() => owner?.anchored ?? true);
 
 		// Rooted at the owning node, so index shifts of the owner don't re-read it
 		const rooted = rooted_path(() => props.path, owner);
+		// Its node's name and its own name its anchor and register its element
+		const owner_name = computed(() => owner_name_of(svedit.session, props.path, owner));
+		const property = computed(() => String(rooted.value[rooted.value.length - 1]));
+		const registration = use_register(
+			() => `${owner_name.value}__${property.value}`,
+			(el) =>
+				svedit.dom_index.register_property(
+					el,
+					'text',
+					owner_name.value,
+					property.value,
+					() => props.path
+				)
+		);
 		// Only re-evaluates while the selection is in the node owning this text
 		const selection = computed(() => {
 			const current = svedit.session.selection_in(rooted.value.slice(0, -1));
@@ -187,10 +201,12 @@ export default defineComponent({
 				children.push(h('br', { key: 'br' }));
 			}
 
+			const name = `${owner_name.value}__${property.value}`;
 			return h(
 				props.tag,
 				{
 					...rest,
+					...registration,
 					placeholder: props.placeholder,
 					class: [
 						'text svedit-selectable',
@@ -198,8 +214,7 @@ export default defineComponent({
 						{ empty: is_empty.value, focused: is_focused.value }
 					],
 					'data-type': 'text',
-					'data-path': path_str.value,
-					style: `${anchored.value ? `anchor-name: --${path_str.value};` : ''}${style_to_string(style)}`
+					style: `${anchored.value ? `anchor-name: --p-${name};` : ''}${style_to_string(style)}`
 				},
 				children
 			);

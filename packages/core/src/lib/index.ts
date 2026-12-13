@@ -62,9 +62,10 @@ export {
 	apply_input,
 	park_dom_selection,
 	find_adjacent_field,
-	warn_duplicate_paths,
 	node_region_selection
 } from './dom_selection.js';
+export { DomIndex, dom_index_of, path_of, gap_of } from './dom_index.js';
+export type { GapPosition } from './dom_index.js';
 
 export type {
 	HtmlPasteConfig,

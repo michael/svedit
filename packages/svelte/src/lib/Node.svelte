@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { getContext, setContext } from 'svelte';
-	import { serialize_path, paths_equal, selection_holds } from '@svedit/core';
-	import { FIRST, LAST, SECOND, pin_key } from './node_visibility.svelte.js';
-	import { PathTracker } from './stable.svelte.js';
+	import { node_key_of, paths_equal, selection_holds } from '@svedit/core';
+	import { FIRST, LAST, SECOND } from './node_visibility.svelte.js';
+	import { Stable } from './stable.svelte.js';
 	import type {
 		NodeArrayAttachmentContext,
 		NodeArrayRenderContext,
@@ -21,17 +21,18 @@
 	let { path, children, tag = 'div', class: css_class, style = '', ...rest }: NodeProps = $props();
 
 	// The node array item this node renders (passed its item's path).
-	// Everything but the path then follows the item's key and node id, so
-	// index shifts only update the path.
-	const tracker = new PathTracker(
-		() => path,
-		() => (item && (item.path === path || paths_equal(item.path, path)) ? item : null)
+	// Everything then follows the item's key and node id, so an index shift
+	// changes nothing the node renders.
+	const tracker = new Stable(() =>
+		item && (item.path === path || paths_equal(item.path, path)) ? item : null
 	);
 	let node = $derived(tracker.current ? tracker.current.node : svedit.session.get(path));
-	// Identifies the item for selection pins, see pin_key
-	let pin = $derived(
-		tracker.current ? pin_key(node_array!.pin_scope, tracker.current.key) : undefined
-	);
+	// The node's name: it names the anchors and the element, and registers the
+	// element for the lookups between the DOM and the document (DomIndex). No
+	// insert elsewhere changes it, which a path does.
+	let key = $derived(tracker.current ? tracker.current.key : node_key_of(svedit.session, path));
+	// Identifies the item for selection pins
+	let pin = $derived(tracker.current ? tracker.current.key : undefined);
 	// Outside node arrays nodes always carry their anchor name, else while
 	// near the viewport, pinned by the selection, or as one of the first two
 	// nodes of an anchored array.
@@ -50,14 +51,13 @@
 	// against, --node-box an opt-in name for the node element (see the
 	// styles). Inherited, so a component can move the reference box to a
 	// descendant.
-	const anchor_vars = (path_str: string) =>
-		`--node-anchor: --${path_str}; --node-box: --box-${path_str};`;
+	const anchor_vars = (name: string) => `--node-anchor: --n-${name}; --node-box: --box-${name};`;
 	// Marks the node inside a node selection, whose native highlight is hidden
 	let selected = $derived(!!pin && svedit.visibility_registry.is_selected(pin));
 	// A selected node gets its selection frame while it is named
 	$effect(() => {
 		if (!selected || !anchored) return;
-		const name = serialize_path(path);
+		const name = key;
 		const frames = svedit.visibility_registry.selection_frames;
 		frames.add(name);
 		return () => frames.delete(name);
@@ -81,11 +81,11 @@
 		get id() {
 			return node.id;
 		},
+		get key() {
+			return key;
+		},
 		get path() {
 			return path;
-		},
-		get pin() {
-			return pin;
 		}
 	});
 
@@ -123,22 +123,21 @@
 
 <svelte:element
 	this={tag}
-	id={node.id}
+	id={key}
 	class="node-{node.type} {css_class}{classes}"
 	data-node-id={node.id}
-	data-path={tracker.path_str}
 	data-type="node"
 	data-selected={selected ? '' : undefined}
 	data-holds-selection={holds_selection ? '' : undefined}
 	data-caret-before={caret_side === 'before' ? '' : undefined}
 	data-caret-after={caret_side === 'after' ? '' : undefined}
-	style="{anchored ? anchor_vars(serialize_path(path)) : ''}{style}"
+	style="{anchored ? anchor_vars(key) : ''}{style}"
 	{...rest}
 	{@attach (el: HTMLElement) => {
-		tracker.el = el;
 		const own = tracker.current;
 		return svedit.visibility_registry.track_node(own && node_array!.items, own?.key ?? '', pin)(el);
 	}}
+	{@attach (el: HTMLElement) => svedit.dom_index.register_node(el, key, () => path)}
 >
 	{@render children()}
 </svelte:element>

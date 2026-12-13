@@ -20,8 +20,7 @@ import type {
 //
 // A selection path is re-resolved by the node ids it passed through, not by
 // its indices: each step into a node array is recorded as the node id and
-// its occurrence among equal ids (the scheme of the bindings' item keys,
-// `id:occurrence`), and found again in the new document. So a block
+// its occurrence among equal ids, and found again in the new document. So a block
 // inserted, deleted or moved above the caret leaves the caret on its block.
 
 type Step =

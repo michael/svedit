@@ -7,7 +7,8 @@ import {
 	traverse_ids,
 	get_selection_range,
 	paths_equal,
-	snapshot
+	snapshot,
+	for_each_reference
 } from './utils.js';
 import {
 	resolve,
@@ -25,6 +26,9 @@ import {
 	apply_ops_from_outside,
 	generate_id,
 	get_selected_attachments,
+	build_copy_numbers,
+	mount_key,
+	mount_holder_id,
 	validate_selection
 } from './doc_utils.js';
 import type { ResolveTracker, SelectedAttachment } from './doc_utils.js';
@@ -159,6 +163,9 @@ const type_key = (id: NodeId) => `type:${id}`;
 const focus_key = (id: NodeId) => `focus:${id}`;
 const slot_key = (id: NodeId, property: string, index: number) => `slot:${id}:${property}:${index}`;
 
+// The copy numbers of a document that shares nothing. Never written.
+const NO_COPIES: ReadonlyMap<string, number> = new Map();
+
 export default class Session<S extends DocumentSchema = DocumentSchema> {
 	#store = new Store();
 
@@ -176,6 +183,26 @@ export default class Session<S extends DocumentSchema = DocumentSchema> {
 	#current!: Document;
 	#cells = new Map<NodeId, NodeCell>();
 	#focus_owner: NodeId | null = null;
+
+	// One name per mounted node. A document may reference a node several times
+	// (the same nav in the header and the footer), and every reference is a
+	// mount with a name of its own: the id for the first copy in reading
+	// order, `<id>__<k>` for the copy with k earlier copies (`copy_name`). The
+	// naming helpers in utils.ts compute names from the document, a path and
+	// three things kept here as plain data:
+	// - the reference count of every node, kept in step by #commit;
+	// - the nodes referenced twice or more. While there are none, which is
+	//   every document that shares nothing, every name is a bare id;
+	// - the copy numbers, rebuilt by a walk of the document
+	//   (`build_copy_numbers`) whenever a reference changed while a node is
+	//   shared.
+	// Nothing subscribes to the copy numbers. A name is computed by reading
+	// the node that holds the mount, so after a rebuild #commit notifies the
+	// `node` key of every holder of a mount whose number changed. A key read by
+	// every name would re-run every name on every insert.
+	#reference_counts = new Map<NodeId, number>();
+	#shared = new Set<NodeId>();
+	#copies: ReadonlyMap<string, number> = NO_COPIES;
 
 	#history_limit = Infinity;
 	#on_history_spill: ((entries: HistoryEntry[]) => void) | undefined = undefined;
@@ -466,8 +493,15 @@ export default class Session<S extends DocumentSchema = DocumentSchema> {
 			this.#changed('doc', previous_doc, doc);
 			const ids =
 				changed_ids ?? new Set([...Object.keys(previous?.nodes ?? {}), ...Object.keys(doc.nodes)]);
+			let references_changed = false;
+			// An id can be listed once per op that touched it; it is counted once
+			const counted = new Set<NodeId>();
 			for (const id of ids) {
 				const node = doc.nodes[id];
+				if (!counted.has(id)) {
+					counted.add(id);
+					if (this.#count_references(previous?.nodes[id], node)) references_changed = true;
+				}
 				let cell = this.#cells.get(id);
 				if (cell) {
 					const previous_node = cell.node;
@@ -489,7 +523,88 @@ export default class Session<S extends DocumentSchema = DocumentSchema> {
 					this.#cells.delete(id);
 				}
 			}
+			if (references_changed) this.#rebuild_copies(doc);
 		});
+	}
+
+	/**
+	 * Keeps the reference counts and the shared set in step with one changed
+	 * node. Returns whether its references changed at all: a text edit copies
+	 * the node and changes no reference.
+	 */
+	#count_references(previous: DocumentNode | undefined, next: DocumentNode | undefined): boolean {
+		if (previous === next) return false;
+		// A reference is an id in a property: a node moved from one property of
+		// its holder to another keeps the ids in order and still changes mounts
+		const previous_ids: NodeId[] = [];
+		const previous_properties: string[] = [];
+		const next_ids: NodeId[] = [];
+		const next_properties: string[] = [];
+		if (previous)
+			for_each_reference(this.#schema, previous, (id, property) => {
+				previous_ids.push(id);
+				previous_properties.push(property);
+			});
+		if (next)
+			for_each_reference(this.#schema, next, (id, property) => {
+				next_ids.push(id);
+				next_properties.push(property);
+			});
+		if (
+			previous_ids.length === next_ids.length &&
+			previous_ids.every(
+				(id, index) =>
+					id === next_ids[index] && previous_properties[index] === next_properties[index]
+			)
+		) {
+			return false;
+		}
+		for (const id of previous_ids) {
+			const count = (this.#reference_counts.get(id) ?? 0) - 1;
+			if (count <= 0) this.#reference_counts.delete(id);
+			else this.#reference_counts.set(id, count);
+			if (count < 2) this.#shared.delete(id);
+		}
+		for (const id of next_ids) {
+			const count = (this.#reference_counts.get(id) ?? 0) + 1;
+			this.#reference_counts.set(id, count);
+			if (count >= 2) this.#shared.add(id);
+		}
+		return true;
+	}
+
+	/**
+	 * Rebuilds the copy numbers after a reference changed, and notifies the
+	 * holders of the mounts whose number changed (see the note at #copies).
+	 */
+	#rebuild_copies(doc: Document): void {
+		const previous = this.#copies;
+		const next: ReadonlyMap<string, number> =
+			this.#shared.size > 0 ? build_copy_numbers(this.#schema, doc) : NO_COPIES;
+		this.#copies = next;
+		if (previous.size === 0 && next.size === 0) return;
+		const holders = new Set<NodeId>();
+		for (const [key, copy] of previous)
+			if (next.get(key) !== copy) holders.add(mount_holder_id(key));
+		for (const [key, copy] of next)
+			if (previous.get(key) !== copy) holders.add(mount_holder_id(key));
+		for (const id of holders) if (this.#cells.has(id)) this.#store.notify(node_key(id));
+	}
+
+	/** Whether any node is referenced more than once. While false every name is a bare id. */
+	get shares_nodes(): boolean {
+		return this.#shared.size > 0;
+	}
+
+	/**
+	 * The copy number of a mount: the node `id` referenced at `ordinal` in
+	 * `property` of the node named `holder_name`. 0 for the first copy in
+	 * reading order and for every mount of a node referenced once. See
+	 * `node_key_of` for the name it gives.
+	 */
+	copy_number(holder_name: string, property: string, id: NodeId, ordinal: number): number {
+		if (this.#copies.size === 0) return 0;
+		return this.#copies.get(mount_key(holder_name, property, id, ordinal)) ?? 0;
 	}
 
 	/** Update the slots of a node's arrays, notifying only changed indexes. */

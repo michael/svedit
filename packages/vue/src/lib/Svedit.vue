@@ -24,7 +24,7 @@ import {
 	apply_composition,
 	apply_input,
 	paths_equal,
-	warn_duplicate_paths,
+	DomIndex,
 	hold_dev_reloads,
 	node_region_selection
 } from '@svedit/core';
@@ -113,7 +113,7 @@ let focus_returned_by_pointer = false;
 // let is_mobile = computed(() => is_mobile_browser());
 // let is_chrome_desktop = computed(() => is_chrome_desktop_browser());
 
-const context: SveditContext<S> = {
+const context: SveditContext<S> & { dom_index: DomIndex } = {
 	get session() {
 		return props.session;
 	},
@@ -132,7 +132,11 @@ const context: SveditContext<S> = {
 	get canvas_focused() {
 		return canvas_focused.value;
 	},
-	focus_canvas
+	focus_canvas,
+	// The lookups between the DOM and the document
+	dom_index: new DomIndex(() => props.session),
+	path_of: (element: Element | null | undefined) => context.dom_index.path_of(element),
+	element_at: (path: DocumentPath) => context.dom_index.element_at(path)
 };
 
 provide('svedit', context);
@@ -141,8 +145,12 @@ create_node_visibility(context);
 /** Expose function so parent can call it */
 defineExpose({ focus_canvas });
 
-// Each path may be mounted once per document
-onMounted(() => warn_duplicate_paths(canvas_el.value));
+// The selection mapping finds the index through the canvas element
+let detach_dom_index: (() => void) | undefined;
+onMounted(() => {
+	if (canvas_el.value) detach_dom_index = context.dom_index.attach(canvas_el.value);
+});
+onBeforeUnmount(() => detach_dom_index?.());
 
 // In vite dev, hold code updates while this session has unsaved edits.
 // Post flush, so it never runs during server rendering.

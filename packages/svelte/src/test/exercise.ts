@@ -26,6 +26,7 @@ import { serialize_path } from '@svedit/core/src/lib/utils.js';
 import type { DocumentPath, PropertyDefinition } from '../lib/types.js';
 import SveditTestWithKeymap from './testing_components/SveditTestWithKeymap.svelte';
 import { expect_rendering_matches } from './test_utils.js';
+import { gap_at, path_str_of } from '@svedit/demo-shared/src/test_dom.js';
 
 /** The exercise can run over documents of any schema, so the session is untyped here. */
 type AnySession = Session<any>;
@@ -110,7 +111,7 @@ export function check(container: HTMLElement, session: AnySession, label: string
 	if (selection?.type === 'text') {
 		const focused = [...container.querySelectorAll<HTMLElement>('[data-type="text"].focused')];
 		expect(focused.length, `${label}: one focused property`).toBe(1);
-		expect(focused[0].dataset.path, `${label}: the focused property is the selection's`).toBe(
+		expect(path_str_of(focused[0]), `${label}: the focused property is the selection's`).toBe(
 			serialize_path(selection.path)
 		);
 		expect(
@@ -120,9 +121,7 @@ export function check(container: HTMLElement, session: AnySession, label: string
 	} else if (selection?.type === 'node' && selection.anchor_offset === selection.focus_offset) {
 		// In the gap at the caret's offset, not merely somewhere in the array:
 		// a nested array's gaps lie inside it too
-		const gap = container.querySelector(
-			`[data-gap-array-path="${serialize_path(selection.path)}"][data-gap-offset="${selection.anchor_offset}"]`
-		);
+		const gap = gap_at(container, selection.path, selection.anchor_offset);
 		expect(gap, `${label}: the node caret's gap is mounted`).not.toBeNull();
 		expect(
 			anchor !== null && gap!.contains(anchor),

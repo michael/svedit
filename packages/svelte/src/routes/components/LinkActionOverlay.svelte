@@ -1,6 +1,6 @@
 <script lang="ts">
 	import Icon from './Icon.svelte';
-	import { serialize_path } from 'svedit';
+	import { property_anchor_name } from 'svedit';
 	import type { DocumentPath } from 'svedit';
 	import { get_svedit_context } from '../svedit_context.js';
 	import { consume_link_autofocus } from '@svedit/demo-shared/src/link_autofocus.js';
@@ -29,7 +29,9 @@
 	// floating toolbar uses — so toggling a link morphs the toolbar into this
 	// popover at the exact same position and size.
 	let anchor_name = $derived(
-		svedit.session.selection?.type === 'text' ? serialize_path(svedit.session.selection.path) : null
+		svedit.session.selection?.type === 'text'
+			? property_anchor_name(svedit.session, svedit.session.selection.path)
+			: null
 	);
 
 	// One set per edit session: unchanged values are skipped so Enter
@@ -97,7 +99,7 @@
 
 {#if active_link_path && anchor_name}
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
-	<div class="link-popover" style="position-anchor: --{anchor_name};" onkeydown={handle_keydown}>
+	<div class="link-popover" style="position-anchor: {anchor_name};" onkeydown={handle_keydown}>
 		<input
 			class="url-field"
 			type="url"

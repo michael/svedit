@@ -4,6 +4,7 @@ import { createElement } from 'react';
 import { deserialize_path } from '@svedit/core';
 import SveditTestWithKeymap from './testing_components/SveditTestWithKeymap.js';
 import { settle, make_story_session } from './test_utils.js';
+import { path_str_of } from '@svedit/demo-shared/src/test_dom.js';
 
 async function render_editor(session: ReturnType<typeof make_story_session>) {
 	return (await render(createElement(SveditTestWithKeymap, { session }))).container;
@@ -76,7 +77,7 @@ describe('field navigation and typing at a node caret', () => {
 		const { session, canvas } = await mount();
 		const fields = canvas.querySelectorAll<HTMLElement>('[data-type="text"]');
 		const last = fields[fields.length - 1];
-		const selection = caret(deserialize_path(last.dataset.path!), 0);
+		const selection = caret(deserialize_path(path_str_of(last)!), 0);
 		session.selection = selection;
 		await settle();
 		expect(key(canvas, 'Tab').defaultPrevented).toBe(false);

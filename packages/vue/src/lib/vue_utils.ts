@@ -24,20 +24,6 @@ export function style_to_string(style: unknown): string {
 }
 
 /**
- * Item keys of a node array: node id and occurrence (`a:0`, `b:0`, `a:1`),
- * so repeated references keep stable keys. One pass over the ids, not one
- * count of earlier occurrences per item.
- */
-export function item_keys(node_ids: readonly NodeId[]): string[] {
-	const occurrences = new Map<NodeId, number>();
-	return node_ids.map((id) => {
-		const occurrence = occurrences.get(id) ?? 0;
-		occurrences.set(id, occurrence + 1);
-		return `${id}:${occurrence}`;
-	});
-}
-
-/**
  * A path rooted at the node rendering it (see root_path), as a computed that
  * keeps its value while the rooted path stays equal. Values read through it
  * depend on the owning node, not on the slot of its index, so index shifts

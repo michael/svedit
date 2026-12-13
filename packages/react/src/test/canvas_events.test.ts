@@ -6,6 +6,7 @@ import SveditTestWithInnerInput from './testing_components/SveditTestWithInnerIn
 import { KeyMapper } from '@svedit/core';
 import { settle, make_story_session } from './test_utils.js';
 import type { SveditContext } from '../lib/types.js';
+import { element_at } from '@svedit/demo-shared/src/test_dom.js';
 
 /**
  * The canvas handles input, composition and clipboard events for the
@@ -16,7 +17,6 @@ import type { SveditContext } from '../lib/types.js';
 
 const BUTTONS = ['page_1', 'body', 0, 'buttons'];
 const TITLE = ['page_1', 'body', 0, 'title'];
-const TITLE_SELECTOR = '[data-path="page_1__body__0__title"][data-type="text"]';
 
 async function mount(editable = true) {
 	const session = make_story_session(2);
@@ -260,7 +260,7 @@ describe('canvas events', () => {
 
 		// A click into the title: pointer down, then the browser places the
 		// caret and focuses the canvas
-		const title_el = container.querySelector(TITLE_SELECTOR) as HTMLElement;
+		const title_el = element_at(container, TITLE, 'text') as HTMLElement;
 		const text_node = first_text_node(title_el);
 		title_el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
 		window.getSelection()!.collapse(text_node, 3);
@@ -284,7 +284,7 @@ describe('canvas events', () => {
 		await settle();
 
 		// No pointer down: focus comes back by keyboard (Shift+Tab) or script
-		const title_el = container.querySelector(TITLE_SELECTOR) as HTMLElement;
+		const title_el = element_at(container, TITLE, 'text') as HTMLElement;
 		const text_node = first_text_node(title_el);
 		window.getSelection()!.collapse(text_node, 3);
 		if (document.activeElement !== canvas) canvas.focus();

@@ -2,7 +2,8 @@
 import { computed, h, onBeforeUnmount, onMounted, ref } from 'vue';
 import type { VNode } from 'vue';
 import {
-	serialize_path,
+	node_anchor_name,
+	property_anchor_name,
 	insert_node_of_type,
 	is_node_type_insertable,
 	can_insert_nodes
@@ -192,7 +193,7 @@ function handle_toolbar_keydown(event: KeyboardEvent) {
 }
 
 // Anchor for the floating toolbar. Every selectable element exposes
-// anchor-name: --{serialized_path}, so the toolbar attaches to the element
+// an anchor name (node_anchor_name, property_anchor_name), so the toolbar attaches to the element
 // owning the current selection with pure CSS anchor positioning.
 // last_node_anchor (multi-node only) is the last selected node's path,
 // exposed as --last-selected-node-anchor for a position-try fallback.
@@ -212,11 +213,11 @@ const floating_anchor = computed(
 			// When the selection touches a link mark, the link popover owns
 			// this spot (same pill, same anchor) — the toolbar yields.
 			if (active_link_mark.value) return null;
-			return { name: serialize_path(sel.path) };
+			return { name: property_anchor_name(props.session, sel.path) };
 		}
 
 		if (sel.type === 'property') {
-			return { name: serialize_path(sel.path) };
+			return { name: property_anchor_name(props.session, sel.path) };
 		}
 
 		if (sel.type === 'node') {
@@ -227,8 +228,10 @@ const floating_anchor = computed(
 				// selected, last_node_anchor lets CSS fall back to below the
 				// last one when above the first overflows.
 				return {
-					name: serialize_path([...sel.path, start]),
-					...(end - start > 1 ? { last_node_anchor: serialize_path([...sel.path, end - 1]) } : {})
+					name: node_anchor_name(props.session, [...sel.path, start]),
+					...(end - start > 1
+						? { last_node_anchor: node_anchor_name(props.session, [...sel.path, end - 1]) }
+						: {})
 				};
 			}
 			// Node caret: insertion is offered by the in-gap tool
@@ -475,9 +478,9 @@ const ContextualInputs = () => {
 		:key="floating_anchor.name"
 		class="editor-toolbar floating-toolbar"
 		:class="{ 'has-last-node-anchor': Boolean(floating_anchor.last_node_anchor) }"
-		:style="`position-anchor: --${floating_anchor.name};${
+		:style="`position-anchor: ${floating_anchor.name};${
 			floating_anchor.last_node_anchor
-				? ` --last-selected-node-anchor: --${floating_anchor.last_node_anchor};`
+				? ` --last-selected-node-anchor: ${floating_anchor.last_node_anchor};`
 				: ''
 		}`"
 		@keydown="handle_toolbar_keydown"

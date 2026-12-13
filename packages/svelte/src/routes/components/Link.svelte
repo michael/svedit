@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { serialize_path } from 'svedit';
+	import { node_key_of } from 'svedit';
 	import type { DocumentPath } from 'svedit';
 	import { get_svedit_context } from '../svedit_context.js';
 	import type { Nodes } from '@svedit/demo-shared/src/demo_schema.js';
@@ -20,13 +20,12 @@
 </script>
 
 <a
-	id={node.id}
+	id={node_key_of(svedit.session, path)}
 	data-node-id={node.id}
 	href={node?.href}
 	target={(node as any)?.target || '_self'}
 	title={svedit.editable && node?.href !== '' ? '⌘-click to open' : undefined}
 	onclick={handle_click}
-	style="anchor-name: --{serialize_path(path)};"
 >
 	{content}
 </a>

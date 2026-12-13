@@ -427,6 +427,19 @@ export type Document = {
 	};
 };
 
+/**
+ * What the naming helpers read (`node_key_at`, `node_key_of`, `array_id_of`,
+ * `node_anchor_name`, `property_anchor_name`, `array_anchor_name`): a
+ * Session, which keeps the copy numbers of shared nodes.
+ */
+export type NameSource = {
+	get(path: DocumentPath): unknown;
+	/** Whether any node is referenced more than once. While false every name is a bare id. */
+	readonly shares_nodes: boolean;
+	/** The copy number of the mount of `id` at `ordinal` in `property` of the node named `holder_name`. */
+	copy_number(holder_name: string, property: string, id: NodeId, ordinal: number): number;
+};
+
 /** Converts a document node to HTML, with access to recursive exporters. */
 export type NodeHtmlExporter<S extends DocumentSchema = DocumentSchema> = (
 	node: DocumentNode,
@@ -445,6 +458,17 @@ export type EditorContext<S extends DocumentSchema = DocumentSchema> = {
 	canvas_el: HTMLElement | undefined;
 	canvas_focused: boolean;
 	focus_canvas: () => void;
+	/**
+	 * The path of the node, node array, text or custom property an element is
+	 * or lies inside, null outside the editor's content. No element carries
+	 * its path; it is computed when asked.
+	 */
+	path_of: (element: Element | null | undefined) => DocumentPath | null;
+	/**
+	 * The element rendering the node, node array, text or custom property at
+	 * a path, null while nothing renders it.
+	 */
+	element_at: (path: DocumentPath) => HTMLElement | null;
 };
 
 /**

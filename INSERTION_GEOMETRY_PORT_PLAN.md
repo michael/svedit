@@ -94,6 +94,42 @@ commits. A stage that cannot meet its exit is not papered over: see "When a stag
   the work of 2026-12-11 to 13 already settled (frames removed, gaps always show, edge rule in CSS).
 - Exit: reference captures and baseline numbers written down.
 
+**Results (2026-12-13).** Benchmark: `node scripts/bench/run.mjs --reference c714c48 --sizes 2000,6000
+--cycles 2`, Apple M1 Pro, Chromium 159, medians in ms. "Main" is `origin/main` (0.16.3), "combined" the
+combined line at `25d8b0e`. `enter` is Enter at the end of the document, `enter_start` Enter at the end
+of the first text node (new in `scripts/bench/suite.js`). The run shared the machine with test runs, so
+read differences under about 10% as noise.
+
+| Binding, blocks | `enter` main | `enter` combined | `enter_start` main | `enter_start` combined | start / end, combined |
+| --------------- | -----------: | ---------------: | -----------------: | ---------------------: | --------------------: |
+| Svelte, 2,000   |         47.1 |             43.8 |                 94 |                   99.1 |                  2.3× |
+| Svelte, 6,000   |          119 |              123 |                260 |                    262 |                  2.1× |
+| React, 2,000    |          103 |             75.3 |                475 |                    345 |                  4.6× |
+| React, 6,000    |          330 |              203 |               1859 |                    875 |                  4.3× |
+| Vue, 2,000      |          476 |              130 |                692 |                    806 |                  6.2× |
+| Vue, 6,000      |     (failed) |              860 |           (failed) |                   8857 |                 10.3× |
+
+`origin/main` in Vue at 6,000 blocks did not finish the suite within the runner's 5 minutes, in all four
+runs. The other metrics, combined against main: Svelte within noise except `select_all` (0.6×); React
+0.4× to 0.9× on every timing; Vue 0.04× to 0.9× except `delete` (1.1×), `undo` (1.3×) and `enter_start`
+(1.2×) at 2,000 blocks. Full tables: the run's log, not kept in the repository.
+
+Oracle: `scripts/gap_oracle.js` keys a box by its array's id and its slot and records what an anchor
+points at, not its name, so builds that name elements differently compare. Captures (git-ignored, under
+`.vitest/oracle/`): `reference/main-demo` (the demo on a `main` build), `reference/insertion-geometry/`
+(`playground`, `lab`, `demo`), `svelte/base`, and per binding one capture per stage. The reference
+build captures identically twice (0 differences); Svelte, React and Vue on the combined line show 0
+differences among each other; the combined line against `main` on the demo shows 0 differences over 548
+boxes.
+
+Decision register (handover section 9): 9.1 to 9.5, 9.8, 9.9 and 9.13 describe frames, tabs, lanes and
+the ladder, which the branch removed later and which are not ported. 9.11 (one grey, nothing fades),
+9.12 (one plus glyph as a mask), 9.16 (flow switch as container queries), 9.20 and 9.21 (row flow in
+flow coordinates) stand; the combined line already has 9.16, 9.20, 9.21, 9.24 and 9.29. 9.23, 9.25,
+9.28, 9.30, 9.33 and 9.34 are stage 1. 9.26 (index attributes stamped in one pass) is superseded by
+9.34. The work of 2026-12-11 to 13 settled: gaps between nodes always show, an edge gap hides only where
+an enclosing array flows the same way (in CSS), frames are gone.
+
 ### 1. Identity: reconcile, then port (core and all three bindings)
 
 - Key spelling `<id>__<k>` everywhere public (CSS anchor names, element ids) and as the render key; the
@@ -108,10 +144,39 @@ commits. A stage that cannot meet its exit is not papered over: see "When a stag
   `shared_nodes.svelte.test.ts`). Port that; step 6 of that plan is still Johannes's.
 - Check that `2e3c7a5` and the per-node versions are superseded by the op engine and core's change keys,
   and drop them if so.
-- React and Vue have no per-item components of this kind. Vue's index-shift re-render (HANDOFF section
-  2. is re-measured here, since this stage may replace that work.
+- React and Vue have no per-item components of this kind. Vue's index-shift re-render (HANDOFF section 2. is re-measured here, since this stage may replace that work.
+- **Strategy (2026-12-13): the combined line's mechanism stays.** Its per-key components (`NodeArrayItem`,
+  `Stable`, `KeyedState`, `NodeArrayState`, the registry's pins) already absorb index shifts, and the
+  op engine and change keys in core depend on them. Only identity changes: keys are node names, anchors
+  are named by key, no element carries a path, and a `DomIndex` in core maps DOM and model for all three
+  bindings. `PathTracker`, `pin_key`, `pin_scope_of` and `item_key` are removed. The branch's `Item`
+  records, `NodeHandle` and per-node versions are not ported; core's `node:<id>` keys do what the
+  versions did.
 - Exit: selection mapping, keyed rendering, anchor name and shared node tests green in all four suites;
   Enter at the start no slower than at the end in each binding, by the stage 0 bench.
+
+**Results (2026-12-13).** Tests: core 461, Svelte 256, React 277, Vue 261, all green; `pnpm lint`,
+`pnpm check` and `pnpm build` green. Gap oracle: 0 differences over 8 states against the capture taken
+before the stage, and 0 between Svelte and React and between Svelte and Vue. Benchmark against the
+combined line (`25d8b0e`), 2,000 blocks, 3 cycles, median per keystroke:
+
+| Binding | `enter` before | `enter` after | `enter_start` before | `enter_start` after | start / end after |
+| ------- | -------------- | ------------- | -------------------- | ------------------- | ----------------- |
+| Svelte  | 39.3 ms        | 38.3 ms       | 87.3 ms              | 72.9 ms             | 1.9×              |
+| React   | 66.6 ms        | 67.1 ms       | 280 ms               | 276 ms              | 4.1×              |
+| Vue     | 124 ms         | 126 ms        | 753 ms               | 751 ms              | 6.0×              |
+
+The stage adds no cost in any binding. Three regressions it first brought were removed at their cause:
+in React every property handed `useSyncExternalStore` a new getter per render; in Vue each gap checked
+its registration while it rendered, which made every gap depend on the array; in Svelte each item read
+its node id from the array at its index, so every item re-read on every change.
+
+The second half of the exit condition does not hold: Enter at the start is slower than at the end in
+all three, as it was before the stage. The core is not the cause (the transform and commit take 0.8 ms
+at the end and 1.1 ms at the start, at 2,000 blocks). What remains is each binding's work for the
+shifted indices: every item's path, gap offset and index-dependent classes change. Svelte absorbs most
+of it per item; React and Vue re-render each item. This is decision 1 of "Decisions that are
+Johannes's" (live paths), and it stays open.
 
 ### 2. Nesting chrome and gap rules (all three bindings)
 

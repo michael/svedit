@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { serialize_path } from '@svedit/vue';
+import { node_key_of } from '@svedit/vue';
 import type { DocumentPath } from '@svedit/vue';
 import { get_svedit_context } from '../svedit_context.js';
 import type { Nodes } from '@svedit/demo-shared/src/demo_schema.js';
@@ -22,12 +22,11 @@ function handle_click(event: MouseEvent) {
 
 <template>
 	<a
-		:id="node.id"
+		:id="node_key_of(svedit.session, path)"
 		:data-node-id="node.id"
 		:href="node?.href"
 		:target="(node as any)?.target || '_self'"
 		:title="svedit.editable && node?.href !== '' ? '⌘-click to open' : undefined"
-		:style="`anchor-name: --${serialize_path(path)};`"
 		@click="handle_click"
 		>{{ content }}</a
 	>

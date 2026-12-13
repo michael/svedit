@@ -3,23 +3,23 @@
 	import {
 		char_slice,
 		get_char_length,
-		serialize_path,
+		owner_name_of,
 		get_selection_range,
 		calculate_fragment_ranges,
 		paths_equal
 	} from '@svedit/core';
 	import { root_path } from '@svedit/core';
-	import { PathTracker } from './stable.svelte.js';
+	import { Stable } from './stable.svelte.js';
 	import type {
 		TextPropertyProps,
 		Text,
 		Fragment,
 		NodeRenderContext,
 		SelectionRange,
-		SveditContext
+		SveditRenderContext
 	} from './types.js';
 
-	const svedit = getContext<SveditContext>('svedit');
+	const svedit = getContext<SveditRenderContext>('svedit');
 	const owner = getContext<NodeRenderContext | undefined>('node_anchor');
 	let {
 		path,
@@ -31,16 +31,11 @@
 	}: TextPropertyProps = $props();
 
 	// Rooted at the owning node, so index shifts of the owner don't re-read it
-	const tracker = new PathTracker(
-		() => path,
-		() => root_path(path, owner),
-		paths_equal
-	);
-	// The tracker writes path changes straight to the element
-	const track_el = (el: HTMLElement) => {
-		tracker.el = el;
-	};
-	let rooted = $derived(tracker.current);
+	const root = new Stable(() => root_path(path, owner), paths_equal);
+	let rooted = $derived(root.current);
+	// Its node's name and its own name its anchor and register its element
+	const owner_name = new Stable(() => owner_name_of(svedit.session, path, owner));
+	let property = $derived(String(rooted[rooted.length - 1]));
 	let text: Text = $derived(svedit.session.get(rooted));
 	// Only re-evaluates while the selection is in the node owning this text
 	let selection = $derived.by(() => {
@@ -87,14 +82,16 @@
 <svelte:element
 	this={tag}
 	data-type="text"
-	data-path={tracker.path_str}
-	style="{(owner?.anchored ?? true) ? `anchor-name: --${serialize_path(path)};` : ''}{style}"
+	style="{(owner?.anchored ?? true)
+		? `anchor-name: --p-${owner_name.current}__${property};`
+		: ''}{style}"
 	class="text svedit-selectable {css_class}"
 	class:empty={is_empty}
 	class:focused={is_focused}
 	{placeholder}
 	{...rest}
-	use:track_el
+	{@attach (el: HTMLElement) =>
+		svedit.dom_index.register_property(el, 'text', owner_name.current, property, () => path)}
 >
 	{#each fragments as fragment, index (index)}{#if typeof fragment === 'string'}{fragment}{:else if fragment.type === 'selection_highlight'}<span
 				class="selection-highlight"

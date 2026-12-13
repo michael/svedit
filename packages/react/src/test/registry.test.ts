@@ -1,6 +1,6 @@
 /**
- * The visibility registry registers nodes by item key (node id and
- * occurrence), never by path or index. Inserting a node above others only
+ * The visibility registry registers nodes by item key (the node's name),
+ * never by path or index. Inserting a node above others only
  * shifts their paths, so their registrations stay put: they are not torn
  * down, re-observed or measured again. New nodes are measured together in
  * one batch after the update that rendered them.
@@ -16,6 +16,7 @@ import SveditContextProbe from './testing_components/SveditContextProbe.js';
 import SveditTest from './testing_components/SveditTest.js';
 import { settle } from './test_utils.js';
 import type { Document } from '../lib/types.js';
+import { element_at, gap_at } from '@svedit/demo-shared/src/test_dom.js';
 
 const COUNT = 60;
 
@@ -115,13 +116,9 @@ describe('Visibility registry', () => {
 		expect(observes, 'observer registrations').toBeLessThanOrEqual(2);
 		expect(rects, 'rect reads of nodes').toBeLessThanOrEqual(2);
 		// The new node and its shifted neighbours are near
-		const first = container.querySelector('[data-path="page_1__body__0"][data-type="node"]');
+		const first = element_at(container, 'page_1__body__0', 'node');
 		expect(first?.getAttribute('data-node-id')).toBe('p_new');
-		expect(
-			container
-				.querySelector('.node-gap[data-gap-array-path="page_1__body"][data-gap-offset="1"]')
-				?.classList.contains('positioned')
-		).toBe(true);
+		expect(gap_at(container, 'page_1__body', 1)?.classList.contains('positioned')).toBe(true);
 	});
 
 	it('measures new nodes in one batch after the update', async () => {

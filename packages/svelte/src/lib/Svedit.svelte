@@ -9,7 +9,7 @@
 		apply_composition,
 		apply_input,
 		park_dom_selection,
-		warn_duplicate_paths,
+		DomIndex,
 		hold_dev_reloads,
 		node_region_selection
 	} from '@svedit/core';
@@ -95,7 +95,11 @@
 		get canvas_focused() {
 			return canvas_focused;
 		},
-		focus_canvas
+		focus_canvas,
+		// The lookups between the DOM and the document
+		dom_index: new DomIndex(() => session),
+		path_of: (element: Element | null | undefined) => context.dom_index.path_of(element),
+		element_at: (path: DocumentPath) => context.dom_index.element_at(path)
 	};
 	setContext('svedit', context);
 	create_node_visibility(context);
@@ -109,8 +113,7 @@
 		session.initialize_commands(context);
 	});
 
-	// Each path may be mounted once per document
-	$effect(() => warn_duplicate_paths(canvas_el));
+	$effect(() => (canvas_el ? context.dom_index.attach(canvas_el) : undefined));
 
 	// In vite dev, hold code updates while this session has unsaved edits
 	$effect(() => hold_dev_reloads(session));

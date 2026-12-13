@@ -6,6 +6,7 @@ import SveditTestWithInput from './testing_components/SveditTestWithInput.svelte
 import create_test_session from './create_test_session.js';
 import { join_text_node } from '@svedit/core/src/lib/transforms.js';
 import nanoid from '@svedit/demo-shared/src/nanoid.js';
+import { element_at } from '@svedit/demo-shared/src/test_dom.js';
 
 describe('Svedit.svelte', () => {
 	it('restores the native caret after a document change that keeps the selection object', async () => {
@@ -39,9 +40,7 @@ describe('Svedit.svelte', () => {
 
 		expect(session.selection).toBe(before);
 		const dom_selection = window.getSelection()!;
-		const title_el = container.querySelector(
-			'[data-path="page_1__body__0__title"][data-type="text"]'
-		)!;
+		const title_el = element_at(container, 'page_1__body__0__title', 'text')!;
 		expect(title_el.contains(dom_selection.anchorNode)).toBe(true);
 		const range = document.createRange();
 		range.setStart(title_el, 0);
@@ -65,9 +64,7 @@ describe('Svedit.svelte', () => {
 		await tick();
 		await new Promise((resolve) => setTimeout(resolve, 10));
 
-		const text_el = container.querySelector<HTMLElement>(
-			'[data-path="page_1__body__0__title"][data-type="text"]'
-		);
+		const text_el = element_at(container, 'page_1__body__0__title', 'text');
 		expect(text_el).not.toBeNull();
 		const scroll_into_view = vi.spyOn(Element.prototype, 'scrollIntoView');
 

@@ -29,6 +29,13 @@ import {
 	find_last_gap,
 	find_first_gap
 } from './test_utils.js';
+import {
+	element_at,
+	gap_at,
+	gap_offset_of,
+	markers_of,
+	path_str_of
+} from '@svedit/demo-shared/src/test_dom.js';
 
 /** Build a session whose page body holds `n` paragraphs. */
 function make_paragraph_session(n: number) {
@@ -227,7 +234,7 @@ describe('NodeGap visibility & placement', () => {
 			// wrap-fill behaviour.
 			const ctx = (globalThis as any).__svedit_ctx_for_test;
 			expect(ctx).toBeTruthy();
-			const edge_state = ctx.visibility_registry.edge_map.get(array_el.dataset.path);
+			const edge_state = ctx.visibility_registry.edge_map.get(path_str_of(array_el));
 			expect(edge_state).toBeTruthy();
 			expect(edge_state.last).toBe(true);
 
@@ -246,7 +253,7 @@ describe('NodeGap visibility & placement', () => {
 			const diag = {
 				positioned: last_gap.classList.contains('positioned'),
 				item_count: items.length,
-				array_path: array_el.dataset.path,
+				array_path: path_str_of(array_el),
 				array_rect: { x: arr_rect.x, y: arr_rect.y, w: arr_rect.width, h: arr_rect.height },
 				array_scroll: {
 					sl: array_el.scrollLeft,
@@ -256,12 +263,12 @@ describe('NodeGap visibility & placement', () => {
 					sh: array_el.scrollHeight,
 					ch: array_el.clientHeight
 				},
-				last_item_path: last_item.dataset.path,
+				last_item_path: path_str_of(last_item),
 				last_item_rect: { x: li_rect.x, y: li_rect.y, w: li_rect.width, h: li_rect.height },
 				last_item_in_viewport: li_rect.bottom > 0 && li_rect.top < window.innerHeight,
 				last_gap_prev_is_last_item: last_gap.previousElementSibling === last_item,
 				near_has_last: ctx.visibility_registry
-					.get_array_indices(array_el.dataset.path)
+					.get_array_indices(path_str_of(array_el))
 					.has(items.length - 1),
 				edge_state
 			};
@@ -277,7 +284,7 @@ describe('NodeGap visibility & placement', () => {
 			await ensure_last_item_observed(array_el);
 
 			const ctx = (globalThis as any).__svedit_ctx_for_test;
-			const edge_state = ctx.visibility_registry.edge_map.get(array_el.dataset.path);
+			const edge_state = ctx.visibility_registry.edge_map.get(path_str_of(array_el));
 			expect(edge_state?.last).toBe(true);
 
 			const last_gap = find_last_gap(array_el);
@@ -293,7 +300,7 @@ describe('NodeGap visibility & placement', () => {
 
 			// The story always has a buttons array, even when empty.
 			const empty_array = container.querySelector(
-				'[data-type="node_array"][data-path$="buttons"].empty'
+				'[data-type="node_array"][data-array-id$="__buttons"].empty'
 			);
 			expect(empty_array).not.toBeNull();
 
@@ -319,9 +326,7 @@ describe('NodeGap visibility & placement', () => {
 			// Mid gaps: offsets 1 and 2 (between buttons 0/1 and 1/2).
 			const mid_offsets = ['1', '2'];
 			for (const off of mid_offsets) {
-				const gap = array_el.querySelector(
-					`:scope > .node-gap.gap-after[data-gap-offset="${off}"]:not(.last)`
-				);
+				const gap = gap_at(array_el, path_str_of(array_el)!, Number(off))!;
 				expect(gap).not.toBeNull();
 				expect(gap.classList.contains('positioned')).toBe(true);
 			}
@@ -335,7 +340,7 @@ describe('NodeGap visibility & placement', () => {
 			await settle();
 
 			const array_el = find_buttons_array(container);
-			const path = array_el.dataset.path;
+			const path = path_str_of(array_el);
 			const ctx = (globalThis as any).__svedit_ctx_for_test;
 			expect(ctx).toBeTruthy();
 			const state = ctx.visibility_registry.edge_map.get(path);
@@ -346,7 +351,7 @@ describe('NodeGap visibility & placement', () => {
 	});
 
 	describe('mid-delete', () => {
-		// NodeArrayProperty keys children by `id:occurrence`, so a mid-delete
+		// NodeArrayProperty keys children by their names, so a mid-delete
 		// unmounts the deleted node's element and the following siblings
 		// re-register under their shifted paths. The registry's ownership
 		// guards keep the near-index entries valid regardless of the order in
@@ -389,7 +394,7 @@ describe('NodeGap visibility & placement', () => {
 			expect(session.doc.nodes.story_1.buttons.nodes.length).toBe(2);
 
 			// Near set: indices 0 and 1 remain (surviving DOM elements
-			// kept their data-path attributes — the element at index 1
+			// kept their paths — the element at index 1
 			// now renders what was at index 2). Index 2 is gone (trailing
 			// element unmounted by Vue's keyed-each-by-index).
 			expect(near.has(0)).toBe(true);
@@ -436,14 +441,12 @@ describe('NodeGap visibility & placement', () => {
 			expect(new_node.classList.contains('seen')).toBe(true);
 
 			const ctx = (globalThis as any).__svedit_ctx_for_test;
-			const array_path = array_el.dataset.path;
+			const array_path = path_str_of(array_el);
 			const visible = ctx.visibility_registry.get_array_indices(array_path);
 			expect(Array.from(visible as Set<number>).sort((a, b) => a - b)).toEqual([0, 1, 2]);
 
-			const markers = array_el.querySelectorAll<HTMLElement>(
-				`:scope > .gap-marker[data-gap-array-path="${array_path}"]`
-			);
-			expect(Array.from(markers, (marker) => marker.dataset.gapOffset)).toEqual(['0', '1', '2']);
+			const markers = markers_of(array_el, array_path!);
+			expect(Array.from(markers, (marker) => gap_offset_of(marker))).toEqual([0, 1, 2]);
 		});
 	});
 
@@ -533,9 +536,7 @@ describe('NodeGap visibility & placement', () => {
 			// Desired behaviour: recreated gaps are positioned (clickable).
 			expect(first_gap.classList.contains('positioned')).toBe(true);
 			expect(last_gap.classList.contains('positioned')).toBe(true);
-			const mid_gap = array_el.querySelector(
-				':scope > .node-gap.gap-after[data-gap-offset="1"]:not(.last)'
-			);
+			const mid_gap = gap_at(array_el, path_str_of(array_el)!, 1)!;
 			expect(mid_gap.classList.contains('positioned')).toBe(true);
 
 			// And the selectable hit area is actually clickable.
@@ -606,14 +607,10 @@ describe('NodeGap visibility & placement', () => {
 			const { container } = await render(SveditTest, { props: { session } });
 			await settle({ rafs: 8, ms: 200 });
 
-			const gap = container.querySelector<HTMLElement>(
-				`.node-gap[data-gap-array-path="page_1__body"][data-gap-offset="${OFFSET}"]`
-			)!;
+			const gap = gap_at(container, 'page_1__body', OFFSET)!;
 			const gap_sel = gap.querySelector('.svedit-selectable')!;
 			// The gap itself has no box while culled, so measure the node after it
-			const next_node = container.querySelector(
-				`[data-path="page_1__body__${OFFSET}"][data-type="node"]`
-			)!;
+			const next_node = element_at(container, `page_1__body__${OFFSET}`, 'node')!;
 			expect(next_node.getBoundingClientRect().top).toBeGreaterThan(window.innerHeight + 700);
 			expect(gap.classList.contains('positioned')).toBe(false);
 			expect(getComputedStyle(gap_sel).display).toBe('none');

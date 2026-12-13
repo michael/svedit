@@ -1,6 +1,6 @@
 /**
- * The visibility registry registers nodes by item key (node id and
- * occurrence), not by path. An insert shifts the paths of every node after
+ * The visibility registry registers nodes by item key (the node's name),
+ * not by path. An insert shifts the paths of every node after
  * it, and of every node array inside them, but none of them registers
  * again: only the new node is measured.
  */
@@ -14,6 +14,7 @@ import SveditTest from './testing_components/SveditTest.vue';
 import SveditContextProbe from './testing_components/SveditContextProbe.vue';
 import { settle } from './test_utils.js';
 import type { Document } from '../lib/types.js';
+import { element_at } from '@svedit/demo-shared/src/test_dom.js';
 
 const COUNT = 40;
 
@@ -109,9 +110,7 @@ describe('Visibility registry', () => {
 		insert_paragraph(session, 'p_new', 0);
 		await settle();
 
-		expect(
-			container.querySelector('[data-path="page_1__body__1__buttons__0"][data-type="node"]')
-		).not.toBeNull();
+		expect(element_at(container, 'page_1__body__1__buttons__0', 'node')).not.toBeNull();
 		expect(rect_reads).toEqual(['p_new']);
 	});
 

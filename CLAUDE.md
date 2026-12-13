@@ -25,10 +25,11 @@ with the conventions for that framework; read the one for the package you are ed
   tracker in their `Session` subclass (`packages/svelte/src/lib/reactivity.svelte.ts`, `packages/vue/src/lib/reactivity.ts`);
   React subscribes through `useSvedit`. A tracker's `trigger` must only write, never read, or effects that write session state loop.
 - Components, node visibility and attachments are per binding and intentionally duplicated across the three. All three
-  key node array items as `id:occurrence`, give nodes, properties and node arrays their anchor names only near the
+  key node array items by the node's name (`node_key_of`: the id, or `<id>__<k>` for a shared node), give nodes, properties and node arrays their anchor names only near the
   viewport, around the selection or in one of the first two nodes of an array, and register nodes with the
-  visibility registry by item key. Only the Svelte binding has the per-item components that absorb index shifts
-  without re-rendering (`NodeArrayItem`, `Stable`, `PathTracker`).
+  visibility registry by item key. No element carries a path: elements register with core's `DomIndex`
+  (`dom_index.ts`), which maps DOM and document by name. Only the Svelte binding has the per-item components that
+  absorb index shifts without re-rendering (`NodeArrayItem`, `Stable`).
 - Component styles are duplicated too (Svelte/Vue inline, React in `.css` files), so a copied component stays self-contained.
   `pnpm lint:styles` (part of `pnpm lint`) fails when they drift apart, including a dropped selector qualifier: change a
   component's styles in all three bindings. `pnpm lint:css-values` (also part of `pnpm lint`) fails on a comment inside

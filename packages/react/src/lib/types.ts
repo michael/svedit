@@ -2,6 +2,7 @@ import type { CSSProperties, ComponentType, JSX, ReactNode, Ref } from 'react';
 import type {
 	DocumentPath,
 	DocumentSchema,
+	DomIndex,
 	Listener,
 	NodeArrayAttachmentContext,
 	Session
@@ -164,16 +165,30 @@ export type SveditContext<S extends DocumentSchema = DocumentSchema> = {
 	canvas_el: HTMLElement | undefined;
 	canvas_focused: boolean;
 	focus_canvas: () => void;
+	/**
+	 * The path of the node, node array, text or custom property an element is
+	 * or lies inside, null outside the editor's content. No element carries
+	 * its path; it is computed when asked.
+	 */
+	path_of: (element: Element | null | undefined) => DocumentPath | null;
+	/**
+	 * The element rendering the node, node array, text or custom property at
+	 * a path, null while nothing renders it.
+	 */
+	element_at: (path: DocumentPath) => HTMLElement | null;
 	/** Subscribes to changes of the context's own state (not the session). */
 	subscribe: (listener: Listener) => () => void;
 	/** Change counter of the context's own state. */
 	version: number;
 	visibility_registry?: VisibilityRegistryApi;
+	/** Maps the editor's elements to paths and back, see DomIndex */
+	dom_index?: DomIndex;
 };
 
 /** Internal descendant context after Svedit's visibility registry is installed. */
 export type SveditRenderContext<S extends DocumentSchema = DocumentSchema> = SveditContext<S> & {
 	visibility_registry: VisibilityRegistryApi;
+	dom_index: DomIndex;
 };
 
 /** A React component registered in `config.node_components` or `config.system_components`. */
@@ -186,11 +201,13 @@ export type NodeArrayRenderContext = {
 	path_str: string;
 	/** The visibility state of the array's items */
 	items: NodeArrayState;
-	/** The item keys of the array as rendered (node id and occurrence) */
+	/** The item keys of the array as rendered: the nodes' names (see `node_key_of`) */
 	keys: readonly string[];
-	/** The array's pin scope, see pin_scope_of */
-	pin_scope: string;
-	/** Notifies when `keys` or `pin_scope` change */
+	/** The id of the node array (see `array_id_of`), which names its anchors */
+	array_id: string;
+	/** The name the placeholder of the empty node array is anchored by */
+	placeholder_key: string;
+	/** Notifies when `keys` or `array_id` change */
 	store: Store;
 	length: number;
 	mark_for: (node_index: number) => NodeArrayAttachmentContext | null;
@@ -200,13 +217,13 @@ export type NodeArrayRenderContext = {
 /**
  * Internal context a Node provides to the properties and node arrays inside
  * it. The fields are kept current by the Node; `store` notifies when
- * `anchored`, `pin` or `path` change.
+ * `anchored`, `key` or `path` change.
  */
 export type NodeRenderContext = {
 	/** Whether the node carries its anchor name */
 	anchored: boolean;
-	/** The node's pin key, undefined outside node arrays */
-	pin: string | undefined;
+	/** The node's name (see `node_key_of`), which names its anchors and those of its properties */
+	key: string;
 	/** The node's path */
 	path: DocumentPath;
 	store: Store;

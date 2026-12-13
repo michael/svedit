@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { getContext } from 'svelte';
-	import { serialize_path } from '@svedit/core';
-	import type { CustomPropertyProps, NodeRenderContext } from './types.js';
+	import { owner_name_of } from '@svedit/core';
+	import { Stable } from './stable.svelte.js';
+	import type { CustomPropertyProps, NodeRenderContext, SveditRenderContext } from './types.js';
 
 	let {
 		path,
@@ -11,17 +12,24 @@
 		style,
 		...rest
 	}: CustomPropertyProps = $props();
+	const svedit = getContext<SveditRenderContext>('svedit');
 	const owner = getContext<NodeRenderContext | undefined>('node_anchor');
 	let anchored = $derived(owner?.anchored ?? true);
+	// Its node's name and its own name its anchor and register its element
+	const owner_name = new Stable(() => owner_name_of(svedit.session, path, owner));
+	let property = $derived(String(path[path.length - 1]));
 </script>
 
 <svelte:element
 	this={tag}
 	class={css_class}
 	data-type="property"
-	data-path={serialize_path(path)}
-	style="{anchored ? `anchor-name: --${serialize_path(path)};` : ''}{style ? ` ${style}` : ''}"
+	style="{anchored ? `anchor-name: --p-${owner_name.current}__${property};` : ''}{style
+		? ` ${style}`
+		: ''}"
 	{...rest}
+	{@attach (el: HTMLElement) =>
+		svedit.dom_index.register_property(el, 'property', owner_name.current, property, () => path)}
 >
 	<!-- A single caret position that represents the selected property in the DOM -->
 	<div class="property-selectable">

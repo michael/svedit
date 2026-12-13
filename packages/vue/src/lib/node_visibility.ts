@@ -16,8 +16,8 @@
  * ## Registration by item key
  *
  * Each rendered node array has a NodeArrayState (created by
- * NodeArrayProperty), which holds its item keys (node id and occurrence)
- * and the near flag of each key. Node elements register with
+ * NodeArrayProperty), which holds its item keys (the nodes' names, see
+ * `node_key_of`) and the near flag of each key. Node elements register with
  * `v-attach` + `registry.track_node(array, key)`, node array containers
  * with `registry.track_array(array)`. The attachment key is the item key,
  * never the path: inserting or deleting a node shifts the paths of the
@@ -51,7 +51,7 @@
  *
  * ## Reactivity
  *
- * The index sets, the pinned paths and edge_map are shallow-reactive
+ * The index sets, the pinned items and edge_map are shallow-reactive
  * collections. Vue tracks `.has()` and `.get()` per key, so a write only
  * re-evaluates the gaps and nodes whose own entries changed. View classes
  * are toggled imperatively (they are CSS hooks for app code).
@@ -60,8 +60,8 @@
  */
 
 import { markRaw, nextTick, onBeforeUnmount, onMounted, shallowReactive, toRaw, watch } from 'vue';
-import { caret_side, serialize_path } from '@svedit/core';
-import type { DocumentPath, Selection } from '@svedit/core';
+import { caret_side, node_key_at, node_keys_of } from '@svedit/core';
+import type { NameSource, Selection } from '@svedit/core';
 
 /** Nodes within this distance (px) of the viewport count as near. */
 const OVERSCAN_PX = 500;
@@ -102,15 +102,15 @@ function apply_view_classes(el: HTMLElement, in_viewport: boolean, rect: DOMRect
 }
 
 /**
- * The items of a rendered node array, by item key (node id and
- * occurrence). Not reactive: the registry publishes what consumers read
+ * The items of a rendered node array, by item key (the node's name). Not
+ * reactive: the registry publishes what consumers read
  * (see get_array_indices and edge_map).
  */
 export class NodeArrayState {
 	/** The serialized path the state is published under */
 	path = '';
 	/** The item keys, in order */
-	keys: string[] = [];
+	keys: readonly string[] = [];
 	/** The near flag of each registered item key */
 	near: Map<string, boolean> = new Map();
 	/** The element owning each item key (see track_node) */
@@ -124,7 +124,7 @@ export class NodeArrayState {
 		markRaw(this);
 	}
 
-	set_keys(keys: string[]): void {
+	set_keys(keys: readonly string[]): void {
 		this.keys = keys;
 		this.#index_of = new Map(keys.map((key, index) => [key, index]));
 	}
@@ -149,29 +149,28 @@ export class NodeArrayState {
 type Pin = 'pinned' | 'selected' | 'selected_end' | 'holds' | 'caret_before' | 'caret_after';
 
 /**
- * The serialized paths of the nodes holding or containing a selection,
- * which keep their anchor names wherever they are: the nodes along the
- * selection path (which hold it), and the nodes of a node selection plus
- * one on each side (which mark the sides of a node caret).
+ * The items holding or containing a selection, by item key, which keep
+ * their anchor names wherever they are: the items along the selection path
+ * (which hold it), and the items around a node selection, of which the ones
+ * inside are selected and the two around a node caret mark its sides.
  */
-function get_selection_pins(
-	selection: Selection | null,
-	get: (path: DocumentPath) => unknown
-): Map<string, Pin> {
+function get_selection_pins(selection: Selection | null, source: NameSource): Map<string, Pin> {
 	const pins = new Map<string, Pin>();
 	if (!selection) return pins;
 	const path = selection.path;
-	path.forEach((segment, index) => {
-		if (typeof segment === 'number') pins.set(serialize_path(path.slice(0, index + 1)), 'holds');
-	});
-	if (selection.type === 'node') {
-		const start = Math.min(selection.anchor_offset, selection.focus_offset);
-		const end = Math.max(selection.anchor_offset, selection.focus_offset);
-		try {
-			const count = (get(path) as { nodes: unknown[] }).nodes.length;
-			for (let index = Math.max(0, start - 1); index <= end && index < count; index++) {
-				const node_path = [...path, index];
-				const side = start === end ? caret_side(selection, node_path) : null;
+	try {
+		for (let index = 1; index < path.length; index++) {
+			const segment = path[index];
+			if (typeof segment !== 'number') continue;
+			const key = node_key_at(source, path.slice(0, index), segment);
+			if (key !== undefined) pins.set(key, 'holds');
+		}
+		if (selection.type === 'node') {
+			const start = Math.min(selection.anchor_offset, selection.focus_offset);
+			const end = Math.max(selection.anchor_offset, selection.focus_offset);
+			const keys = node_keys_of(source, path);
+			for (let index = Math.max(0, start - 1); index <= end && index < keys.length; index++) {
+				const side = start === end ? caret_side(selection, [...path, index]) : null;
 				const pin: Pin =
 					index >= start && index < end
 						? index === start || index === end - 1
@@ -180,11 +179,11 @@ function get_selection_pins(
 						: side
 							? `caret_${side}`
 							: 'pinned';
-				pins.set(serialize_path(node_path), pin);
+				pins.set(keys[index], pin);
 			}
-		} catch {
-			// A selection that no longer resolves (e.g. after `session.doc = ...`) pins nothing more
 		}
+	} catch {
+		// A selection that no longer resolves (e.g. after `session.doc = ...`) pins nothing more
 	}
 	return pins;
 }
@@ -210,7 +209,7 @@ class VisibilityRegistry {
 	/** Per-array edge state, by serialized array path, see NodeArrayState.edge. */
 	edge_map: Map<string, EdgeState> = shallowReactive(new Map());
 
-	/** Serialized paths of the nodes holding or containing the selection */
+	/** The items holding or containing the selection, by item key */
 	#pins: Map<string, Pin> = shallowReactive(new Map());
 
 	/**
@@ -316,7 +315,7 @@ class VisibilityRegistry {
 	 * its near indexes and edge state under the path. Call it before the
 	 * array renders (and its items mount) with every change of either.
 	 */
-	set_array_keys(array: NodeArrayState, path: string, keys: string[]): void {
+	set_array_keys(array: NodeArrayState, path: string, keys: readonly string[]): void {
 		if (array.path !== path) {
 			this.#unpublish(array);
 			array.path = path;
@@ -364,50 +363,49 @@ class VisibilityRegistry {
 	}
 
 	/**
-	 * Whether the node at a serialized path keeps its anchor name wherever
-	 * it is: it holds or borders the selection, or ends a node selection
-	 * (see Pin).
+	 * Whether the item (by its key) keeps its anchor name wherever it is: it
+	 * holds or borders the selection, or ends a node selection (see Pin).
 	 */
-	is_pinned(path_str: string): boolean {
-		const pin = this.#pins.get(path_str);
+	is_pinned(key: string): boolean {
+		const pin = this.#pins.get(key);
 		return pin !== undefined && pin !== 'selected';
 	}
 
-	/** Whether the node at a serialized path lies inside a node selection. */
-	is_selected(path_str: string): boolean {
-		const pin = this.#pins.get(path_str);
+	/** Whether the item (by its key) lies inside a node selection. */
+	is_selected(key: string): boolean {
+		const pin = this.#pins.get(key);
 		return pin === 'selected' || pin === 'selected_end';
 	}
 
 	/**
-	 * The anchor names of the selected nodes that are named, which get a
+	 * The names of the selected nodes that carry their anchor name, which get a
 	 * selection frame (see NodeSelectionMarkers): selected nodes far from the
 	 * viewport have no anchor name and need no frame.
 	 */
 	readonly selection_frames: Set<string> = shallowReactive(new Set());
 
 	/**
-	 * Whether the node at a serialized path holds the selection at any
-	 * depth, see selection_holds.
+	 * Whether the item (by its key) holds the selection at any depth, see
+	 * selection_holds.
 	 */
-	holds_selection(path_str: string): boolean {
-		return this.#pins.get(path_str) === 'holds';
+	holds_selection(key: string): boolean {
+		return this.#pins.get(key) === 'holds';
 	}
 
-	/** The side of a node caret the node at a serialized path lies on, see caret_side. */
-	caret_side(path_str: string): 'before' | 'after' | null {
-		const pin = this.#pins.get(path_str);
+	/** The side of a node caret the item (by its key) lies on, see caret_side. */
+	caret_side(key: string): 'before' | 'after' | null {
+		const pin = this.#pins.get(key);
 		return pin === 'caret_before' ? 'before' : pin === 'caret_after' ? 'after' : null;
 	}
 
-	/** Pins the nodes holding or containing the selection, see is_pinned. */
-	pin_selection(selection: Selection | null, get: (path: DocumentPath) => unknown): void {
-		const pins = get_selection_pins(selection, get);
-		for (const path_str of [...toRaw(this.#pins).keys()]) {
-			if (!pins.has(path_str)) this.#pins.delete(path_str);
+	/** Pins the items holding or containing the selection, see is_pinned. */
+	pin_selection(selection: Selection | null, source: NameSource): void {
+		const pins = get_selection_pins(selection, source);
+		for (const key of [...toRaw(this.#pins).keys()]) {
+			if (!pins.has(key)) this.#pins.delete(key);
 		}
 		// Unchanged entries trigger nothing (Vue compares the values)
-		for (const [path_str, pin] of pins) this.#pins.set(path_str, pin);
+		for (const [key, pin] of pins) this.#pins.set(key, pin);
 	}
 
 	/**
@@ -633,11 +631,10 @@ class VisibilityRegistry {
  * @param svedit - Svedit context (session, editable)
  */
 export function create_node_visibility(svedit: {
-	session: {
+	session: NameSource & {
 		config?: { view_classes?: boolean; visibility_culling?: boolean };
 		doc: unknown;
 		selection: Selection | null;
-		get: (path: DocumentPath) => unknown;
 	};
 	editable: boolean;
 	visibility_registry?: VisibilityRegistryApi;
@@ -688,7 +685,7 @@ export function create_node_visibility(svedit: {
 	// `session.doc = ...`). Runs before the nodes render.
 	watch(
 		() => [svedit.session.selection, svedit.session.doc],
-		() => registry.pin_selection(svedit.session.selection, (path) => svedit.session.get(path)),
+		() => registry.pin_selection(svedit.session.selection, svedit.session),
 		{ flush: 'pre', immediate: true }
 	);
 
@@ -715,13 +712,13 @@ export type VisibilityRegistryApi = {
 	edge_map: Map<string, { first: boolean; last: boolean }>;
 	get_array_indices(array_path_str: string): Set<number>;
 	create_array_state(): NodeArrayState;
-	set_array_keys(array: NodeArrayState, path: string, keys: string[]): void;
+	set_array_keys(array: NodeArrayState, path: string, keys: readonly string[]): void;
 	release_array(array: NodeArrayState): void;
-	is_pinned(path_str: string): boolean;
-	is_selected(path_str: string): boolean;
+	is_pinned(key: string): boolean;
+	is_selected(key: string): boolean;
 	readonly selection_frames: Set<string>;
-	holds_selection(path_str: string): boolean;
-	caret_side(path_str: string): 'before' | 'after' | null;
+	holds_selection(key: string): boolean;
+	caret_side(key: string): 'before' | 'after' | null;
 	track_node(array: NodeArrayState | null, key: string): (el: HTMLElement) => () => void;
 	track_array(array: NodeArrayState): (el: Element) => () => void;
 };

@@ -2,15 +2,15 @@
 	import { getContext, setContext, untrack } from 'svelte';
 	import NodeArrayItem from './NodeArrayItem.svelte';
 	import {
-		serialize_path,
 		calculate_fragment_ranges,
+		copy_name,
+		owner_name_of,
 		paths_equal,
-		fits_cardinality,
-		PATH_SEPARATOR
+		fits_cardinality
 	} from '@svedit/core';
 	import { root_path } from '@svedit/core';
 	import { Stable } from './stable.svelte.js';
-	import { EMPTY_KEY, NodeArrayState, pin_scope_of } from './node_visibility.svelte.js';
+	import { EMPTY_KEY, NodeArrayState } from './node_visibility.svelte.js';
 	import DefaultNodeGap from './NodeGap.svelte';
 	import DefaultNodeGapMarkers from './NodeGapMarkers.svelte';
 	import type {
@@ -42,27 +42,19 @@
 		...rest
 	}: NodeArrayPropertyProps = $props();
 
-	let path_str = $derived(serialize_path(path));
 	let anchored = $derived(owner?.anchored ?? true);
 	// Rooted at the owning node, so index shifts of the owner don't re-read it
 	const root = new Stable(() => root_path(path, owner), paths_equal);
 	let rooted = $derived(root.current);
 	let value: NodeArray = $derived(svedit.session.get(rooted));
-	// Identifies the items for pinning, see pin_scope_of. Stable, so the
-	// index shifts of the owner don't reach the items.
-	const pin_scope = new Stable(() => {
-		const pin = owner?.pin;
-		const prefix = owner?.path ?? [];
-		const owned =
-			pin !== undefined &&
-			path.length > prefix.length &&
-			prefix.every((segment, index) => path[index] === segment);
-		return pin_scope_of(
-			path,
-			(path) => svedit.session.get(path),
-			owned ? { pin, path: prefix } : undefined
-		);
-	});
+	// The array is known by its id, `<name of its node>__<property>`, never
+	// by its path: the id names its anchors and registers its element
+	// (DomIndex), and no insert above the array changes it. Stable, so the
+	// index shifts of the owner don't reach what reads it.
+	const owner_name = new Stable(() => owner_name_of(svedit.session, path, owner));
+	let property = $derived(String(rooted[rooted.length - 1]));
+	let array_id = $derived(`${owner_name.current}__${property}`);
+	let placeholder_key = $derived(`__ph-${array_id}`);
 	let count = $derived(value.nodes.length);
 	// Cardinality from the schema (min_items / max_items). A full array has
 	// no room for another node, so its gaps and markers offer no insertion
@@ -76,14 +68,21 @@
 		const selection = svedit.session.selection_in(rooted.slice(0, -1));
 		return selection?.type === 'node' && paths_equal(selection.path, path) ? selection : null;
 	});
-	// Keyed by id and occurrence, so repeated references keep stable keys
-	let keys = $derived.by(() => {
+	// Keyed by the nodes' names: the id, or `<id>__<k>` for a node the
+	// document references more than once (see `node_key_of`). While nothing
+	// is shared the ids are the keys. The array is read from the session
+	// here, not through `value`: when a copy number changes, the session
+	// notifies the node that holds the mount, and its array is the same object.
+	let keys = $derived.by((): readonly string[] => {
+		const session = svedit.session;
+		const ids = (session.get(rooted) as NodeArray).nodes;
+		if (!session.shares_nodes) return ids;
 		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- Non-reactive local map.
-		const occurrences = new Map<string, number>();
-		return value.nodes.map((id) => {
-			const occurrence = occurrences.get(id) ?? 0;
-			occurrences.set(id, occurrence + 1);
-			return `${id}:${occurrence}`;
+		const ordinals = new Map<string, number>();
+		return ids.map((id) => {
+			const ordinal = ordinals.get(id) ?? 0;
+			ordinals.set(id, ordinal + 1);
+			return copy_name(id, session.copy_number(owner_name.current, property, id, ordinal));
 		});
 	});
 	// Neighbors, ends and visibility of the items, by key
@@ -154,8 +153,14 @@
 		get length() {
 			return count;
 		},
-		get path_str() {
-			return path_str;
+		get path() {
+			return path;
+		},
+		get array_id() {
+			return array_id;
+		},
+		get placeholder_key() {
+			return placeholder_key;
 		},
 		get anchored() {
 			return anchored;
@@ -165,9 +170,6 @@
 		},
 		get full() {
 			return full;
-		},
-		get pin_scope() {
-			return pin_scope.current;
 		},
 		// Checked before mark_for and annotations_for, so items only depend on
 		// their index while ranges exist
@@ -191,10 +193,11 @@
 	class:is-full={full}
 	class:at-min={at_min}
 	data-type="node_array"
-	data-path={path_str}
-	style="{anchored ? `anchor-name: --${path_str};` : ''}{style ? ` ${style}` : ''}"
+	data-array-id={array_id}
+	style="{anchored ? `anchor-name: --a-${array_id};` : ''}{style ? ` ${style}` : ''}"
 	{...rest}
 	{@attach svedit.visibility_registry.track_array(items)}
+	{@attach (el: HTMLElement) => svedit.dom_index.register_array(el, array_id, () => path)}
 >
 	{#if svedit.editable && anchored}
 		<!--
@@ -208,21 +211,21 @@
 			class:pair={count >= 2}
 			aria-hidden="true"
 			contenteditable="false"
-			style="anchor-name: --flow-{path_str}; --_array: --{path_str}; --_f: --{count
-				? `${path_str}${PATH_SEPARATOR}0`
-				: path_str};{count >= 2 ? ` --_s: --${path_str}${PATH_SEPARATOR}1;` : ''}"
+			style="anchor-name: --flow-{array_id}; --_array: --a-{array_id}; --_f: {count
+				? `--n-${keys[0]}`
+				: `--a-${array_id}`};{count >= 2 ? ` --_s: --n-${keys[1]};` : ''}"
 		>
 			<span></span>
 		</div>
 	{/if}
 	{#if count === 0 && svedit.editable}
-		{@const placeholder_path = `${path_str}${PATH_SEPARATOR}0`}
 		<div
 			class="empty-node-placeholder"
-			data-path={placeholder_path}
 			data-type="node"
-			style="anchor-name: --{placeholder_path};"
+			style="anchor-name: --n-{placeholder_key};"
 			{@attach svedit.visibility_registry.track_node(items, EMPTY_KEY)}
+			{@attach (el: HTMLElement) =>
+				svedit.dom_index.register_placeholder(el, array_id, () => [...path, 0])}
 		>
 			<NodeGap array_path={path} offset={0} count={0} empty {full} />
 		</div>

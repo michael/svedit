@@ -29,8 +29,12 @@
 //     window.__oracle_states(session) -> the selection states the headless
 //                                      capture walks, for a given session
 //
-// Keys look like `marker <array path> <offset>`. Two elements that resolve to
-// the same key (two editors on one document, a path that cannot be read) are
+// Keys look like `marker <array id> <slot>`, with the array id spelled
+// `<owner node id>__<property>` and the slot counted in nodes, and an overlay
+// is keyed by what its anchor points at. Nothing in a key or a box is a path or
+// an anchor name, so a build that names by path and one that names by key
+// produce comparable captures. Two elements that resolve to
+// the same key (two editors on one document, an array that cannot be read) are
 // never overwritten: the second gets a `#2` suffix and the key is listed in
 // `collisions`, which the headless capture requires to be empty.
 //
@@ -117,50 +121,112 @@
 	// A resolved length in px as a number; anything else (auto, a percentage,
 	// an unresolved anchor()) is kept as its string, never as NaN.
 	const length_of = (value) => (/^-?[0-9.e+-]+px$/.test(value) ? r2(parseFloat(value)) : value);
-	const array_path_of = (arr) => {
+	// The id of an array, `<owner node id>__<property>`: read from
+	// `data-array-id` where the build writes it, built from the owning node's
+	// id and the last segment of the array's path where it does not.
+	const array_id_of = (arr) => {
 		if (!arr) return '?';
-		if (arr.dataset.path) return arr.dataset.path;
+		if (arr.dataset.arrayId) return arr.dataset.arrayId;
 		const marker = arr.querySelector(':scope > .gap-marker');
-		return marker ? marker.dataset.gapArrayPath : '?';
+		const path = arr.dataset.path ?? (marker ? marker.dataset.gapArrayPath : undefined);
+		if (!path) return '?';
+		const segments = path.split('__');
+		const owner = arr.parentElement ? arr.parentElement.closest('[data-type="node"]') : null;
+		const owner_id = owner && owner.dataset.nodeId ? owner.dataset.nodeId : segments[0];
+		return owner_id + '__' + segments[segments.length - 1];
 	};
-	const gap_offset_of = (g) => {
-		if (g.dataset.gapOffset !== undefined) return g.dataset.gapOffset;
+	// A gap's slot is the number of the array's own nodes before it in DOM order.
+	const gap_slot_of = (g) => {
 		// An empty array's only gap sits inside the placeholder, which is a
-		// node element but not a node: offset 0, not counted.
-		if (g.closest('.empty-node-placeholder')) return '0';
+		// node element but not a node: slot 0, not counted.
+		if (g.closest('.empty-node-placeholder') || g.classList.contains('empty')) return '0';
 		const arr = g.closest('[data-type="node_array"]');
 		if (!arr) return '?';
-		let offset = 0;
+		let slot = 0;
 		for (const el of arr.querySelectorAll('.node-gap, [data-type="node"]')) {
 			if (el.closest('[data-type="node_array"]') !== arr) continue;
-			if (el === g) return String(offset);
-			if (el.dataset.type === 'node') offset++;
+			if (el === g) return String(slot);
+			if (el.dataset.type === 'node') slot++;
 		}
 		return '?';
 	};
-	// The anchor an overlay is positioned against names the selected node or
-	// property: `--page_1__body__0` becomes `page_1__body__0`.
-	const overlay_target_of = (el) => {
-		const anchor = getComputedStyle(el).getPropertyValue('position-anchor').trim();
-		return anchor && anchor !== 'auto' ? anchor.replace(/^--/, '') : '?';
+	// A marker's offset: an attribute in builds that stamp it; else read from
+	// the marker's own anchor name, which ends in the name of the node after
+	// its gap (the node's element id), or in `__end` after the last node.
+	const marker_offset_of = (m, arr) => {
+		if (m.dataset.gapOffset !== undefined) return m.dataset.gapOffset;
+		const nodes = [...arr.querySelectorAll('[data-type="node"]')].filter(
+			(el) =>
+				el.closest('[data-type="node_array"]') === arr && !el.matches('.empty-node-placeholder')
+		);
+		const name = getComputedStyle(m).anchorName;
+		const prefix = '--gm-' + arr.dataset.arrayId + '-';
+		if (!name.startsWith(prefix)) return '?';
+		const next = name.slice(prefix.length);
+		if (next === '__end') return String(nodes.length);
+		const index = nodes.findIndex((el) => el.id === next);
+		return index === -1 ? '?' : String(index);
+	};
+	const marker_key_of = (m) => {
+		const arr = m?.closest('[data-type="node_array"]');
+		return arr ? array_id_of(arr) + ' ' + marker_offset_of(m, arr) : '?';
+	};
+	// What an element is in the document, in words no build spells differently:
+	// a node by its id, an array by its id, a text or custom property by its
+	// owning node and its position among that node's own properties.
+	const describe = (el) => {
+		const own = el.closest(
+			'[data-type="node"], [data-type="node_array"], [data-type="text"], [data-type="property"]'
+		);
+		if (!own) return '?';
+		const part = own === el ? '' : ' part';
+		const type = own.dataset.type;
+		if (type === 'node') return 'node ' + (own.dataset.nodeId || '?') + part;
+		if (type === 'node_array') return 'array ' + array_id_of(own) + part;
+		const owner = own.parentElement ? own.parentElement.closest('[data-type="node"]') : null;
+		if (!owner) return 'property ? 0' + part;
+		let index = 0;
+		for (const candidate of owner.querySelectorAll('[data-type="text"], [data-type="property"]')) {
+			if (candidate.parentElement.closest('[data-type="node"]') !== owner) continue;
+			if (candidate === own) break;
+			index++;
+		}
+		return 'property ' + (owner.dataset.nodeId || '?') + ' ' + index + part;
+	};
+	// Anchor names are spelled by path in one build and by key in another, so
+	// a capture records what a name points at, never the name. Built once per
+	// capture from every element inside an editor that carries a name.
+	let anchor_targets = new Map();
+	const read_anchor_targets = () => {
+		anchor_targets = new Map();
+		for (const el of document.querySelectorAll('.svedit *')) {
+			const names = getComputedStyle(el).anchorName;
+			if (!names || names === 'none') continue;
+			for (const name of names.split(',')) {
+				const trimmed = name.trim();
+				if (!anchor_targets.has(trimmed)) anchor_targets.set(trimmed, el);
+			}
+		}
+	};
+	const anchor_target_of = (name) => {
+		const el = anchor_targets.get(name);
+		return el ? describe(el) : name;
 	};
 	const key_of = (el) => {
 		const list = el.classList;
-		if (list.contains('gap-marker'))
-			return 'marker ' + el.dataset.gapArrayPath + ' ' + el.dataset.gapOffset;
+		if (list.contains('gap-marker')) return 'marker ' + marker_key_of(el);
 		if (list.contains('svedit-selectable')) {
 			const g = el.closest('.node-gap');
-			return 'sel ' + array_path_of(g.closest('[data-type="node_array"]')) + ' ' + gap_offset_of(g);
+			return 'sel ' + array_id_of(g.closest('[data-type="node_array"]')) + ' ' + gap_slot_of(g);
 		}
-		if (list.contains('caret') || list.contains('svedit-caret')) {
-			const m = el.closest('.gap-marker');
-			return 'caret ' + (m ? m.dataset.gapArrayPath + ' ' + m.dataset.gapOffset : '?');
-		}
-		if (list.contains('selected-node-overlay')) return 'node-overlay ' + overlay_target_of(el);
+		if (list.contains('caret') || list.contains('svedit-caret'))
+			return 'caret ' + marker_key_of(el.closest('.gap-marker'));
+		const anchor = getComputedStyle(el).getPropertyValue('position-anchor').trim();
+		if (list.contains('selected-node-overlay')) return 'node-overlay ' + anchor_target_of(anchor);
 		if (list.contains('selected-property-overlay'))
-			return 'property-overlay ' + overlay_target_of(el);
+			return 'property-overlay ' + anchor_target_of(anchor);
 		if (list.contains('empty-node-placeholder'))
-			return 'placeholder ' + array_path_of(el.closest('[data-type="node_array"]'));
+			return 'placeholder ' + array_id_of(el.closest('[data-type="node_array"]'));
 		return 'el ' + el.className;
 	};
 	const rect_of = (el) => {
@@ -170,6 +236,8 @@
 	const paint_of = (cs) => {
 		const o = {};
 		for (const p of PROPS) o[p] = norm(cs.getPropertyValue(p));
+		const anchor = o['position-anchor'];
+		if (anchor.startsWith('--')) o['position-anchor'] = anchor_target_of(anchor);
 		return o;
 	};
 	// A pseudo-element's box. A fixed one reads its insets directly (viewport
@@ -213,6 +281,7 @@
 			collisions.push(key);
 			boxes[key + ' #' + n] = entry;
 		};
+		read_anchor_targets();
 		for (const el of document.querySelectorAll(SELECTOR)) {
 			const cs = getComputedStyle(el);
 			const key = key_of(el);

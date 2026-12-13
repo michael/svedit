@@ -14,6 +14,7 @@ import Svedit from '../lib/Svedit.js';
 import ExtentTable from './testing_components/ExtentTable.js';
 import { settle } from './test_utils.js';
 import type { DocumentNode, DocumentSchema } from '@svedit/core';
+import { element_at, gap_at, marker_at } from '@svedit/demo-shared/src/test_dom.js';
 
 // The fixture reuses gap_extent's node component: a body holding one row of
 // cells (a row-flow array), each cell a column of texts
@@ -111,21 +112,13 @@ const rect = (el: Element | null): Box => {
 };
 
 function gap(container: Element, array_path: string, offset: number) {
-	return rect(
-		container.querySelector(
-			`.node-gap[data-gap-array-path="${array_path}"][data-gap-offset="${offset}"] .svedit-selectable`
-		)
-	);
+	return rect(gap_at(container, `${array_path}`, offset)?.querySelector('.svedit-selectable'));
 }
 function marker(container: Element, array_path: string, offset: number) {
-	return rect(
-		container.querySelector(
-			`.gap-marker[data-gap-array-path="${array_path}"][data-gap-offset="${offset}"]`
-		)
-	);
+	return rect(marker_at(container, `${array_path}`, offset));
 }
 function node(container: Element, path: string) {
-	return rect(container.querySelector(`[data-type="node"][data-path="${path}"]`));
+	return rect(element_at(container, `${path}`, 'node'));
 }
 function cells(container: Element, count: number) {
 	return Array.from({ length: count }, (_, index) => node(container, `${ROW}__${index}`));
@@ -248,7 +241,7 @@ describe('row gap geometry', () => {
 
 	it('keeps the gaps of a row whose only node has no width beside it', async () => {
 		const container = await setup(['zero'], 1);
-		const row = rect(container.querySelector(`[data-type="node_array"][data-path="${ROW}"]`));
+		const row = rect(element_at(container, `${ROW}`, 'node_array'));
 		const [cell] = cells(container, 1);
 		expect(cell.width, 'the node has no width').toBeLessThan(1);
 		for (const [kind, box] of both(container, ROW, 0)) {
@@ -276,7 +269,7 @@ describe('row gap geometry', () => {
 
 	it('measures the flow once per array in a hidden, never empty box', async () => {
 		const container = await setup(['rtl']);
-		const row = container.querySelector(`[data-type="node_array"][data-path="${ROW}"]`)!;
+		const row = element_at(container, `${ROW}`, 'node_array')!;
 		const flow = row.firstElementChild as HTMLElement;
 		expect(flow.classList.contains('svedit-array-flow')).toBe(true);
 		expect(flow.getAttribute('contenteditable')).toBe('false');
@@ -289,7 +282,7 @@ describe('row gap geometry', () => {
 		expect_edge(box.width, 24, 'the reference gap');
 
 		const ltr = await setup([]);
-		const ltr_row = ltr.querySelector(`[data-type="node_array"][data-path="${ROW}"]`)!;
+		const ltr_row = element_at(ltr, `${ROW}`, 'node_array')!;
 		const ltr_box = ltr_row.firstElementChild!.getBoundingClientRect();
 		const ltr_array = ltr_row.getBoundingClientRect();
 		expect_edge(ltr_box.left, (ltr_array.left + ltr_array.right) / 2 + 1, 'rightwards');
@@ -317,9 +310,7 @@ describe('row gap geometry', () => {
 
 		it('keeps the column gaps between nodes, and stops the edge gaps at the array', async () => {
 			const container = await setup(['positioned']);
-			const array_box = rect(
-				container.querySelector(`[data-type="node_array"][data-path="${CONTENT}"]`)
-			);
+			const array_box = rect(element_at(container, `${CONTENT}`, 'node_array'));
 			const first = node(container, `${CONTENT}__0`);
 			const second = node(container, `${CONTENT}__1`);
 			// Column rules hold: the mid gap spans its node and lies between the two

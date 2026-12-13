@@ -14,6 +14,13 @@ import { tick } from 'svelte';
 import { render } from 'vitest-browser-svelte';
 import SveditTest from './testing_components/SveditTest.svelte';
 import { settle, make_paragraph_session } from './test_utils.js';
+import {
+	element_at,
+	gap_at,
+	gap_offset_of,
+	marker_at,
+	markers_of
+} from '@svedit/demo-shared/src/test_dom.js';
 
 const COUNT = 80;
 const settle_scroll = () => settle({ rafs: 8, ms: 200 });
@@ -21,13 +28,11 @@ const settle_scroll = () => settle({ rafs: 8, ms: 200 });
 const has_anchor = (el: Element | null) =>
 	/(?:anchor-name|--node-anchor):\s*--/.test(el?.getAttribute('style') ?? '');
 const node_el = (container: HTMLElement, index: number) =>
-	container.querySelector(`[data-path="page_1__body__${index}"][data-type="node"]`);
+	element_at(container, `page_1__body__${index}`, 'node');
 const text_el = (container: HTMLElement, index: number) =>
-	container.querySelector(`[data-path="page_1__body__${index}__content"][data-type="text"]`);
+	element_at(container, `page_1__body__${index}__content`, 'text');
 const gap_el = (container: HTMLElement, offset: number) =>
-	container.querySelector(
-		`.node-gap[data-gap-array-path="page_1__body"][data-gap-offset="${offset}"]`
-	);
+	gap_at(container, 'page_1__body', offset);
 
 /** Whether an element is in view, or clearly far from it (overscan is 500px). */
 function in_view(el: Element | null) {
@@ -41,8 +46,8 @@ function far(el: Element | null) {
 
 /** Indexes of the body nodes currently in view. */
 function nodes_in_view(container: HTMLElement) {
-	const count = container.querySelectorAll(
-		'[data-path^="page_1__body__"][data-type="node"]'
+	const count = element_at(container, 'page_1__body', 'node_array')!.querySelectorAll(
+		':scope > [data-type="node"]'
 	).length;
 	return Array.from({ length: count }, (_, i) => i).filter((i) => in_view(node_el(container, i)));
 }
@@ -124,33 +129,32 @@ describe('Anchor names', () => {
 		expect(far(node_el(container, 5))).toBe(true);
 		expect(has_anchor(node_el(container, 5))).toBe(false);
 
-		const markers = container.querySelectorAll<HTMLElement>(
-			'.gap-marker[data-gap-array-path="page_1__body"]'
-		);
+		const markers = markers_of(container, 'page_1__body');
 		expect(markers.length).toBeGreaterThan(1);
 		for (const marker of markers) {
-			const offset = marker.dataset.gapOffset;
+			const offset = gap_offset_of(marker);
 			expect(marker.getBoundingClientRect().width, `marker ${offset}`).toBeGreaterThan(100);
 			const style = marker.getAttribute('style') ?? '';
-			const refs = Array.from(style.matchAll(/--_(?:ref|next|f|s):\s*--page_1__body__(\d+)(?=;)/g));
+			// A marker names its nodes by their names, which are their element ids
+			const refs = Array.from(style.matchAll(/--_(?:ref|next|f|s):\s*--n-([\w-]+)(?=;)/g));
 			expect(refs.length, `marker ${offset} references`).toBeGreaterThan(0);
-			for (const [, index] of refs) {
-				expect(has_anchor(node_el(container, Number(index))), `marker ${offset} -> ${index}`).toBe(
-					true
-				);
+			for (const [, name] of refs) {
+				expect(has_anchor(document.getElementById(name)), `marker ${offset} -> ${name}`).toBe(true);
 			}
 		}
 
 		// The array's flow box reads the first two nodes, which stay named
-		const flow = container.querySelector('[data-path="page_1__body"] > .svedit-array-flow');
+		const flow = element_at(container, 'page_1__body', 'node_array')!.querySelector(
+			':scope > .svedit-array-flow'
+		);
 		const flow_refs = Array.from(
-			(flow?.getAttribute('style') ?? '').matchAll(/--_[fs]:\s*--page_1__body__(\d+)(?=;|$)/g)
+			(flow?.getAttribute('style') ?? '').matchAll(/--_[fs]:\s*--n-([\w-]+)(?=;|$)/g)
 		);
 		expect(flow_refs.length, 'flow box references').toBe(2);
 		// In a column nothing reads it, so it has no box to look up
 		expect(getComputedStyle(flow!).display, 'flow box in a column').toBe('none');
-		for (const [, index] of flow_refs) {
-			expect(has_anchor(node_el(container, Number(index))), `flow box -> ${index}`).toBe(true);
+		for (const [, name] of flow_refs) {
+			expect(has_anchor(document.getElementById(name)), `flow box -> ${name}`).toBe(true);
 		}
 
 		// A mid gap, and the last edge gap (narrowed to the reference gap the
@@ -163,9 +167,8 @@ describe('Anchor names', () => {
 				focus_offset: offset
 			};
 			await settle();
-			const active = container.querySelector<HTMLElement>(
-				`.gap-marker.active[data-gap-array-path="page_1__body"][data-gap-offset="${offset}"]`
-			);
+			const marker = marker_at(container, 'page_1__body', offset);
+			const active = marker?.classList.contains('active') ? marker : null;
 			expect(active, `active marker ${offset}`).not.toBeNull();
 			expect(active!.getBoundingClientRect().width, `active marker ${offset}`).toBeGreaterThan(100);
 			const caret = active!.querySelector('.caret');

@@ -15,6 +15,7 @@ import Svedit from '../lib/Svedit.svelte';
 import ExtentTable from './testing_components/ExtentTable.svelte';
 import { settle } from './test_utils.js';
 import type { DocumentNode, DocumentSchema } from '@svedit/core';
+import { element_at, gap_at, marker_at } from '@svedit/demo-shared/src/test_dom.js';
 
 // Widened, as the editor components take a session of any schema
 const schema: DocumentSchema = define_document_schema({
@@ -105,17 +106,13 @@ async function setup() {
 const rect = (el: Element | null) => el!.getBoundingClientRect();
 
 function gap(container: Element, array_path: string, offset: number) {
-	return container.querySelector(
-		`.node-gap[data-gap-array-path="${array_path}"][data-gap-offset="${offset}"] .svedit-selectable`
-	);
+	return gap_at(container, `${array_path}`, offset)?.querySelector('.svedit-selectable');
 }
 function marker(container: Element, array_path: string, offset: number) {
-	return container.querySelector(
-		`.gap-marker[data-gap-array-path="${array_path}"][data-gap-offset="${offset}"]`
-	);
+	return marker_at(container, `${array_path}`, offset);
 }
 function node(container: Element, path: string) {
-	return container.querySelector(`[data-type="node"][data-path="${path}"]`);
+	return element_at(container, `${path}`, 'node');
 }
 
 /** Expects two edges to agree within a pixel. */
@@ -180,14 +177,12 @@ describe('gap geometry tokens', () => {
 		const container = await setup();
 		// A plain node carries one name, its reference box
 		const plain = node(container, 'xt_doc__body__0__rows__0__cells__0__content__0')!;
-		expect(getComputedStyle(plain).anchorName).toBe(
-			'--xt_doc__body__0__rows__0__cells__0__content__0'
-		);
+		expect(getComputedStyle(plain).anchorName).toBe(`--n-${plain.id}`);
 
 		const tab = node(container, 'xt_doc__body__1')!;
 		const head = tab.querySelector('.xt-tab-head')!;
-		expect(getComputedStyle(tab).anchorName).toBe('--box-xt_doc__body__1');
-		expect(getComputedStyle(head).anchorName).toBe('--xt_doc__body__1');
+		expect(getComputedStyle(tab).anchorName).toBe(`--box-${tab.id}`);
+		expect(getComputedStyle(head).anchorName).toBe(`--n-${tab.id}`);
 
 		const head_box = rect(head);
 		const tab_box = rect(tab);

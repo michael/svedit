@@ -10,8 +10,8 @@ import {
 	withDirectives
 } from 'vue';
 import type { PropType } from 'vue';
-import { selection_holds, serialize_path } from '@svedit/core';
-import { vAttach } from './attach.js';
+import { node_key_of, selection_holds } from '@svedit/core';
+import { vAttach, use_register } from './attach.js';
 import { style_to_string } from './vue_utils.js';
 import type {
 	DocumentPath,
@@ -32,8 +32,8 @@ import type {
  * position against, --node-box an opt-in name for the node element.
  * Inherited, so a component can move the reference box to a descendant.
  */
-function anchor_vars(path_str: string) {
-	return `--node-anchor: --${path_str}; --node-box: --box-${path_str};`;
+function anchor_vars(name: string) {
+	return `--node-anchor: --n-${name}; --node-box: --box-${name};`;
 }
 
 export default defineComponent({
@@ -55,8 +55,6 @@ export default defineComponent({
 	setup(props, { attrs, slots }) {
 		const svedit = inject<SveditRenderContext>('svedit')!;
 
-		const path_str = computed(() => serialize_path(props.path));
-
 		const node_array_meta = inject<NodeArrayRenderContext | undefined>(
 			'node_array_meta',
 			undefined
@@ -67,20 +65,23 @@ export default defineComponent({
 			const index = props.path.at(-1);
 			return node_array_meta && typeof index === 'number' ? index : -1;
 		});
-		// The item key (node id and occurrence) this node is registered by. An
-		// element keeps its key while its index shifts, see NodeArrayProperty.
+		// The item key (the node's name) this node is registered by. An element
+		// keeps its key while its index shifts, see NodeArrayProperty.
 		const item_key = computed(() =>
 			child_index.value < 0 ? undefined : node_array_meta!.item_key(child_index.value)
 		);
-		// An item reads its node by id (from its key), so it depends on the
-		// node, not on the slot of its index, and index shifts don't notify it
-		const own_id = computed(() => {
-			const key = item_key.value;
-			return key === undefined ? undefined : key.slice(0, key.lastIndexOf(':'));
-		});
+		// An item reads its node by id, so it depends on the node, not on the
+		// slot of its index, and index shifts don't notify it
+		const own_id = computed(() =>
+			child_index.value < 0 ? undefined : node_array_meta!.item_id(child_index.value)
+		);
 		const node = computed(() =>
 			svedit.session.get(own_id.value === undefined ? props.path : [own_id.value])
 		);
+		// The node's name: it names the anchors and the element, and registers the
+		// element for the lookups between the DOM and the document (DomIndex). No
+		// insert elsewhere changes it, which a path does.
+		const key = computed(() => item_key.value ?? node_key_of(svedit.session, props.path));
 		// Outside node arrays nodes always carry their anchor name, else while
 		// near the viewport, pinned by the selection, or as one of the first two
 		// nodes of an anchored array (gap markers measure row gaps with them).
@@ -89,7 +90,7 @@ export default defineComponent({
 			if (index < 0) return true;
 			return (
 				node_array_meta!.near.has(index) ||
-				svedit.visibility_registry.is_pinned(path_str.value) ||
+				svedit.visibility_registry.is_pinned(key.value) ||
 				(index < 2 && node_array_meta!.anchored)
 			);
 		});
@@ -102,6 +103,9 @@ export default defineComponent({
 			get id() {
 				return own_id.value ?? node.value?.id;
 			},
+			get key() {
+				return key.value;
+			},
 			get path() {
 				return props.path;
 			}
@@ -111,12 +115,12 @@ export default defineComponent({
 		// hidden. Read from the node's pin, so a node selection moving in a
 		// large array updates only the nodes entering or leaving it.
 		const selected = computed(
-			() => child_index.value >= 0 && svedit.visibility_registry.is_selected(path_str.value)
+			() => child_index.value >= 0 && svedit.visibility_registry.is_selected(key.value)
 		);
 		// A selected node gets its selection frame while it is named
 		watchEffect((on_cleanup) => {
 			if (!selected.value || !anchored.value) return;
-			const name = path_str.value;
+			const name = key.value;
 			const frames = svedit.visibility_registry.selection_frames;
 			frames.add(name);
 			on_cleanup(() => frames.delete(name));
@@ -128,10 +132,10 @@ export default defineComponent({
 		const holds_selection = computed(() =>
 			child_index.value < 0
 				? selection_holds(svedit.session.selection, props.path)
-				: svedit.visibility_registry.holds_selection(path_str.value)
+				: svedit.visibility_registry.holds_selection(key.value)
 		);
 		const caret_side = computed(() =>
-			child_index.value < 0 ? null : svedit.visibility_registry.caret_side(path_str.value)
+			child_index.value < 0 ? null : svedit.visibility_registry.caret_side(key.value)
 		);
 		const is_last = computed(
 			() =>
@@ -148,6 +152,12 @@ export default defineComponent({
 			child_index.value < 0 ? '' : node_array_meta!.range_classes(child_index.value)
 		);
 
+		// The index computes the path when asked
+		const registration = use_register(
+			() => key.value,
+			(el) => svedit.dom_index.register_node(el, key.value, () => props.path)
+		);
+
 		return () => {
 			const { class: css_class, style, ...rest } = attrs;
 			const classes = `node-${node.value.type} ${normalizeClass(css_class) || ''}${
@@ -159,16 +169,16 @@ export default defineComponent({
 					props.tag,
 					{
 						...rest,
-						id: node.value.id,
+						...registration,
+						id: key.value,
 						class: classes,
 						'data-node-id': node.value.id,
-						'data-path': path_str.value,
 						'data-type': 'node',
 						'data-selected': selected.value ? '' : undefined,
 						'data-holds-selection': holds_selection.value ? '' : undefined,
 						'data-caret-before': caret_side.value === 'before' ? '' : undefined,
 						'data-caret-after': caret_side.value === 'after' ? '' : undefined,
-						style: `${anchored.value ? anchor_vars(path_str.value) : ''}${style_to_string(style)}`
+						style: `${anchored.value ? anchor_vars(key.value) : ''}${style_to_string(style)}`
 					},
 					slots.default?.()
 				),
@@ -176,18 +186,13 @@ export default defineComponent({
 					[
 						vAttach,
 						// Items register by key, so index shifts don't register them again
-						item_key.value === undefined
-							? {
-									key: path_str.value,
-									attach: svedit.visibility_registry.track_node(null, '')
-								}
-							: {
-									key: item_key.value,
-									attach: svedit.visibility_registry.track_node(
-										node_array_meta!.items,
-										item_key.value
-									)
-								}
+						{
+							key: key.value,
+							attach:
+								item_key.value === undefined
+									? svedit.visibility_registry.track_node(null, '')
+									: svedit.visibility_registry.track_node(node_array_meta!.items, item_key.value)
+						}
 					]
 				]
 			);

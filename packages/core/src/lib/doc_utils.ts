@@ -16,6 +16,8 @@ import {
 	serialize_path,
 	are_ranges_exclusive,
 	for_each_reference,
+	copy_name,
+	copy_id,
 	snapshot,
 	is_complex_text
 } from './utils.js';
@@ -1387,6 +1389,75 @@ export function count_references(schema: DocumentSchema, doc: Document, node_id:
 		});
 	}
 	return count;
+}
+
+// Separates the parts of a mount key. A control character: neither a name nor
+// a property name can contain it.
+const MOUNT_SEPARATOR = '\u0000';
+
+/**
+ * The key of a mount in the copy map (`build_copy_numbers`): the node `id`
+ * referenced at `ordinal` in `property` of the node named `holder_name`. The
+ * holder's name, not its id: X under B and X under B__1 are two mounts.
+ */
+export function mount_key(
+	holder_name: string,
+	property: string,
+	id: NodeId,
+	ordinal: number
+): string {
+	return `${holder_name}${MOUNT_SEPARATOR}${property}${MOUNT_SEPARATOR}${id}${MOUNT_SEPARATOR}${ordinal}`;
+}
+
+/** The id of the holder a mount key names. */
+export function mount_holder_id(key: string): NodeId {
+	return copy_id(key.slice(0, key.indexOf(MOUNT_SEPARATOR)));
+}
+
+/**
+ * The copy numbers of a document: a depth-first walk from the document root,
+ * following every reference in `for_each_reference` order. The k-th visit of
+ * a node id is its copy k, named `<id>__<k>` (`copy_name`), so the first
+ * copy in reading order keeps the bare id, HTML's own rule for a duplicated
+ * id. A copy's number follows its holder's copy: X under B and X under B__1
+ * are two mounts, and both count. The map holds an entry per mount whose
+ * number is not zero, keyed by `mount_key`; a missing entry is a bare id.
+ *
+ * A reference back to a node the walk is inside of cannot be rendered; it is
+ * skipped with a warning.
+ */
+export function build_copy_numbers(schema: DocumentSchema, doc: Document): Map<string, number> {
+	const copies = new Map<string, number>();
+	const visits = new Map<NodeId, number>();
+	const stack = new Set<NodeId>();
+	const walk = (id: NodeId, name: string): void => {
+		const node = doc.nodes[id];
+		if (!node) return;
+		stack.add(id);
+		let current_property = '';
+		const ordinals = new Map<NodeId, number>();
+		for_each_reference(schema, node, (ref_id, property) => {
+			if (property !== current_property) {
+				current_property = property;
+				ordinals.clear();
+			}
+			const ordinal = ordinals.get(ref_id) ?? 0;
+			ordinals.set(ref_id, ordinal + 1);
+			if (stack.has(ref_id)) {
+				console.warn(
+					`[svedit] Node "${id}" references "${ref_id}" in "${property}", and "${ref_id}" contains "${id}": a cycle, which cannot be rendered. The reference is skipped.`
+				);
+				return;
+			}
+			const copy = visits.get(ref_id) ?? 0;
+			visits.set(ref_id, copy + 1);
+			if (copy > 0) copies.set(mount_key(name, property, ref_id, ordinal), copy);
+			walk(ref_id, copy_name(ref_id, copy));
+		});
+		stack.delete(id);
+	};
+	walk(doc.document_id, doc.document_id);
+	return copies;
 }
 
 /** Reference counts for every referenced node, in one document scan. */

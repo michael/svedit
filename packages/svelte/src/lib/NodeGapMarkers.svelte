@@ -1,7 +1,6 @@
 <script lang="ts">
 	import { getContext } from 'svelte';
 	import NodeCaret from './NodeCaret.svelte';
-	import { PATH_SEPARATOR, serialize_path } from '@svedit/core';
 	import type { DocumentPath, NodeArrayRenderContext, SveditRenderContext } from './types.js';
 
 	/**
@@ -62,12 +61,16 @@
 	const node_array = getContext<NodeArrayRenderContext>('node_array_meta');
 	let NodeGapTools = $derived(svedit.session.config.system_components?.node_gap_tools);
 	let node_gap_class = $derived(svedit.session.config.node_gap_class);
-	let path_str = $derived(serialize_path(path));
+
+	// A marker is known by the node after its gap, never by its offset, so an
+	// insert elsewhere in the array keeps the markers on screen as they are
+	const slot_of = (keys: readonly string[], offset: number) =>
+		`${node_array.array_id}-${keys[offset] ?? '__end'}`;
 
 	let caret_gap_key = $derived.by(() => {
 		const selection = node_array.node_selection;
 		if (!selection || selection.anchor_offset !== selection.focus_offset) return null;
-		return `${path_str}-gap-${selection.anchor_offset}`;
+		return slot_of(node_array.items.keys, selection.anchor_offset);
 	});
 
 	let gaps = $derived.by((): GapMarker[] => {
@@ -75,10 +78,12 @@
 		// which changes when their owner moves
 		const near_indices = node_array.items.near_indices();
 		if (near_indices.length === 0) return NO_GAPS;
-		const anchor = (index: number) => `--${path_str}${PATH_SEPARATOR}${index}`;
-		const array_vars = `;--_array:--${path_str};--_flow:--flow-${path_str}`;
+		const keys = node_array.items.keys;
+		const array_id = node_array.array_id;
+		const anchor = (index: number) => `--n-${keys[index]}`;
+		const array_vars = `;--_array:--a-${array_id};--_flow:--flow-${array_id}`;
 		const marker = (offset: number, type: string, vars: string): GapMarker => ({
-			key: `${path_str}-gap-${offset}`,
+			key: slot_of(keys, offset),
 			offset,
 			type,
 			vars: `${vars}${array_vars}`,
@@ -93,7 +98,7 @@
 						marker(
 							0,
 							'gap-empty',
-							`--_ct:--g-${path_str}${PATH_SEPARATOR}0-gap-before;--_ref:${anchor(0)}`
+							`--_ct:--g-${node_array.placeholder_key}-before;--_ref:--n-${node_array.placeholder_key}`
 						)
 					]
 				: NO_GAPS;
@@ -105,11 +110,10 @@
 
 		const edge_state = node_array.items.edge;
 		const edge = (offset: number, adjacent: number) => {
-			const gap_anchor = offset === 0 ? `0-gap-before` : `${offset - 1}-gap-after`;
 			return marker(
 				offset,
 				'gap-edge',
-				`--_ct:--g-${path_str}${PATH_SEPARATOR}${gap_anchor};--_ref:${anchor(adjacent)}`
+				`--_ct:--g-${keys[adjacent]}-${offset === 0 ? 'before' : 'after'};--_ref:${anchor(adjacent)}`
 			);
 		};
 
@@ -124,7 +128,7 @@
 				marker(
 					offset,
 					'gap-mid',
-					`--_ct:--g-${path_str}${PATH_SEPARATOR}${offset - 1}-gap-after;--_ref:${anchor(offset - 1)};--_next:${anchor(offset)}`
+					`--_ct:--g-${keys[offset - 1]}-after;--_ref:${anchor(offset - 1)};--_next:${anchor(offset)}`
 				)
 			);
 		}
@@ -144,8 +148,15 @@
 		class:pair={gap.has_pair}
 		class:full
 		style={`${gap.vars};anchor-name:--gm-${gap.key}`}
-		data-gap-array-path={path_str}
-		data-gap-offset={gap.offset}
+		{@attach (el: HTMLElement) => {
+			const array_path = path;
+			const offset = gap.offset;
+			return svedit.dom_index.register_marker(
+				el,
+				() => array_path,
+				() => offset
+			);
+		}}
 		contenteditable="false"
 	>
 		<!-- A marker must never be empty: Chrome treats an empty non-editable element as a caret

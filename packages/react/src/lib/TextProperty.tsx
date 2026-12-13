@@ -2,17 +2,24 @@ import { useContext, useMemo } from 'react';
 import {
 	char_slice,
 	get_char_length,
-	serialize_path,
 	get_selection_range,
 	calculate_fragment_ranges
 } from '@svedit/core';
-import { NodeAnchorContext } from './context.js';
+import { useAttach, useLatest } from './attach.js';
+import { NodeAnchorContext, useSveditContext } from './context.js';
 import { useSvedit } from './hooks.js';
-import { useOwnerAnchored } from './node_visibility.js';
+import { useOwnerAnchored, useOwnerName } from './node_visibility.js';
 import { shallow_equal } from './reactive.js';
 import { anchor_style, class_names } from './react_utils.js';
 import type { ReactNode } from 'react';
-import type { Mark, Fragment, SelectionRange, TextPropertyProps, Text } from './types.js';
+import type {
+	Mark,
+	Fragment,
+	SelectionRange,
+	SveditRenderContext,
+	TextPropertyProps,
+	Text
+} from './types.js';
 import type { Session } from '@svedit/core';
 import './TextProperty.css';
 
@@ -78,9 +85,27 @@ export default function TextProperty({
 	style,
 	...rest
 }: TextPropertyProps) {
-	const path_str = serialize_path(path);
+	const svedit = useSveditContext() as SveditRenderContext;
+	const owner = useContext(NodeAnchorContext);
 	// Carries its anchor name along with its node
-	const anchored = useOwnerAnchored(useContext(NodeAnchorContext));
+	const anchored = useOwnerAnchored(owner);
+	// Its node's name and its own name its anchor and register its element
+	const owner_name = useOwnerName(svedit, path, owner);
+	const property = String(path[path.length - 1]);
+	const anchor_name = `--p-${owner_name}__${property}`;
+	const latest_path = useLatest(path);
+	const ref = useAttach(
+		anchor_name,
+		(el) =>
+			svedit.dom_index.register_property(
+				el,
+				'text',
+				owner_name,
+				property,
+				() => latest_path.current
+			),
+		rest.ref
+	);
 
 	const { session, text, is_focused, is_empty, highlight_start, highlight_end, node_components } =
 		useSvedit((context) => {
@@ -183,6 +208,7 @@ export default function TextProperty({
 	return (
 		<Tag
 			{...rest}
+			ref={ref}
 			placeholder={placeholder}
 			className={class_names(
 				'text svedit-selectable',
@@ -191,8 +217,7 @@ export default function TextProperty({
 				is_focused && 'focused'
 			)}
 			data-type="text"
-			data-path={path_str}
-			style={anchored ? anchor_style(`--${path_str}`, style) : style}
+			style={anchored ? anchor_style(anchor_name, style) : style}
 		>
 			{children}
 		</Tag>

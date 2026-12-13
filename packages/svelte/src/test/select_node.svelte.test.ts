@@ -9,6 +9,7 @@ import { render } from 'vitest-browser-svelte';
 import SveditTestWithInnerInput from './testing_components/SveditTestWithInnerInput.svelte';
 import { KeyMapper } from '@svedit/core';
 import { settle, make_story_session } from './test_utils.js';
+import { element_at, gap_at } from '@svedit/demo-shared/src/test_dom.js';
 
 async function mount_editor(editable: boolean) {
 	const session = make_story_session(2);
@@ -24,12 +25,11 @@ async function mount_editor(editable: boolean) {
 }
 
 const BODY = ['page_1', 'body'];
-const STORY = '[data-path="page_1__body__0"][data-type="node"]';
 const STORY_SELECTION = { type: 'node', path: BODY, anchor_offset: 0, focus_offset: 1 };
 
 async function mount(editable = true) {
 	const { session, canvas, input } = await mount_editor(editable);
-	const story = canvas.querySelector(STORY) as HTMLElement;
+	const story = element_at(canvas, 'page_1__body__0', 'node') as HTMLElement;
 	story.setAttribute('data-select', 'node');
 	// Start with focus outside the canvas, in a form field next to it
 	input.focus();
@@ -88,14 +88,10 @@ describe('data-select="node"', () => {
 		const { session, story } = await mount();
 		const before = session.selection;
 		const targets = {
-			text: story.querySelector('[data-path="page_1__body__0__title"][data-type="text"]'),
-			property: story.querySelector('[data-path="page_1__body__0__image"][data-type="property"]'),
-			gap: story.querySelector(
-				'[data-gap-array-path="page_1__body__0__buttons"] .svedit-selectable'
-			),
-			nested_node: story.querySelector(
-				'[data-path="page_1__body__0__buttons__0"][data-type="node"]'
-			)
+			text: element_at(story, 'page_1__body__0__title', 'text'),
+			property: element_at(story, 'page_1__body__0__image', 'property'),
+			gap: gap_at(story, 'page_1__body__0__buttons', 0)?.querySelector('.svedit-selectable'),
+			nested_node: element_at(story, 'page_1__body__0__buttons__0', 'node')
 		};
 		for (const [name, target] of Object.entries(targets)) {
 			expect(target, name).toBeTruthy();

@@ -15,6 +15,7 @@ import { caret_side, deserialize_path, selection_holds } from '@svedit/core';
 import type { Selection } from '@svedit/core';
 import SveditTest from './testing_components/SveditTest.svelte';
 import { settle, make_story_session } from './test_utils.js';
+import { element_at, path_str_of } from '@svedit/demo-shared/src/test_dom.js';
 
 type TestSession = ReturnType<typeof make_story_session>;
 
@@ -41,22 +42,22 @@ async function mount(n_buttons = 3) {
 }
 
 const node_el = (container: HTMLElement, path_str: string) =>
-	container.querySelector<HTMLElement>(`[data-path="${path_str}"][data-type="node"]`)!;
+	element_at(container, `${path_str}`, 'node')!;
 
 /** The state attributes of every rendered node, against the core helpers. */
 function expect_state_matches(container: HTMLElement, session: TestSession) {
-	const nodes = [...container.querySelectorAll<HTMLElement>('[data-type="node"][data-path]')];
+	const nodes = [...container.querySelectorAll<HTMLElement>('[data-type="node"]')];
 	expect(nodes.length).toBeGreaterThan(0);
 	for (const el of nodes) {
-		const path = deserialize_path(el.dataset.path!);
+		const path = deserialize_path(path_str_of(el)!);
 		const side = caret_side(session.selection, path);
 		expect({
-			path: el.dataset.path,
+			path: path_str_of(el),
 			holds: el.hasAttribute('data-holds-selection'),
 			before: el.hasAttribute('data-caret-before'),
 			after: el.hasAttribute('data-caret-after')
 		}).toEqual({
-			path: el.dataset.path,
+			path: path_str_of(el),
 			holds: selection_holds(session.selection, path),
 			before: side === 'before',
 			after: side === 'after'
@@ -64,7 +65,7 @@ function expect_state_matches(container: HTMLElement, session: TestSession) {
 	}
 }
 
-/** The data-paths of the nodes whose state attributes were written. */
+/** The paths of the nodes whose state attributes were written. */
 function watch_writes(container: HTMLElement) {
 	let records: MutationRecord[] = [];
 	const observer = new MutationObserver((delivered) => records.push(...delivered));
@@ -76,7 +77,7 @@ function watch_writes(container: HTMLElement) {
 	return () => {
 		const taken = [...records, ...observer.takeRecords()];
 		records = [];
-		return [...new Set(taken.map((record) => (record.target as HTMLElement).dataset.path))]
+		return [...new Set(taken.map((record) => path_str_of(record.target as HTMLElement)))]
 			.filter(Boolean)
 			.sort();
 	};

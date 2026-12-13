@@ -1,12 +1,13 @@
-import { serialize_path, useNode, useSvedit } from '@svedit/react';
+import { node_key_of, useNode, useSvedit } from '@svedit/react';
 import type { MarkComponentProps } from '@svedit/react';
-import type { CSSProperties, MouseEvent } from 'react';
+import type { MouseEvent } from 'react';
 import type { Nodes } from '@svedit/demo-shared/src/demo_schema.js';
 import './Link.css';
 
 export default function Link({ path, content }: MarkComponentProps) {
 	const node = useNode<Nodes['link']>(path);
 	const editable = useSvedit((context) => context.editable);
+	const name = useSvedit((context) => node_key_of(context.session, path));
 
 	function handle_click(event: MouseEvent<HTMLAnchorElement>) {
 		// While editing, a plain click places the caret (opening the link
@@ -20,14 +21,13 @@ export default function Link({ path, content }: MarkComponentProps) {
 
 	return (
 		<a
-			id={node.id}
+			id={name}
 			data-node-id={node.id}
 			className="mark-link"
 			href={node?.href}
 			// eslint-disable-next-line @typescript-eslint/no-explicit-any
 			target={(node as any)?.target || '_self'}
 			title={editable && node?.href !== '' ? '⌘-click to open' : undefined}
-			style={{ anchorName: `--${serialize_path(path)}` } as CSSProperties}
 			onClick={handle_click}
 		>
 			{content}

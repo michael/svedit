@@ -13,6 +13,7 @@ import SveditTest from './testing_components/SveditTest.js';
 import create_test_session from './create_test_session.js';
 import { settle } from './test_utils.js';
 import type { DocumentPath, Selection } from '../lib/types.js';
+import { element_at, gap_offset_of } from '@svedit/demo-shared/src/test_dom.js';
 
 const LIST_PATH: DocumentPath = ['page_1', 'body', 2, 'list_items'];
 const BODY_PATH: DocumentPath = ['page_1', 'body'];
@@ -37,7 +38,7 @@ async function setup({ list = {}, body = {} }: { list?: Limits; body?: Limits })
 }
 
 function array_el(container: Element, path_str: string) {
-	return container.querySelector<HTMLElement>(`[data-type="node_array"][data-path="${path_str}"]`)!;
+	return element_at(container, `${path_str}`, 'node_array')!;
 }
 
 /** The gap selectables and markers of an array that have a box (are not display: none). */
@@ -54,9 +55,8 @@ function offered(array: HTMLElement) {
 
 /** The gaps of the array itself, not of arrays nested in its nodes. */
 function own_gaps(array: HTMLElement): HTMLElement[] {
-	const path_str = array.getAttribute('data-path');
-	return Array.from(
-		array.querySelectorAll<HTMLElement>(`.node-gap[data-gap-array-path="${path_str}"]`)
+	return Array.from(array.querySelectorAll<HTMLElement>('.node-gap')).filter(
+		(gap) => gap.closest('[data-type="node_array"]') === array
 	);
 }
 
@@ -118,7 +118,7 @@ describe('node array cardinality in the view', () => {
 		session.selection = caret;
 		await settle();
 		expect(offered(list)).toMatchObject({ gaps: 1, markers: 1 });
-		const caret_gap = own_gaps(list).find((gap) => gap.dataset.gapOffset === '2')!;
+		const caret_gap = own_gaps(list).find((gap) => gap_offset_of(gap) === 2)!;
 		expect(caret_gap.classList.contains('selection-endpoint')).toBe(true);
 		expect(list.querySelector(':scope > .gap-marker.active')).not.toBeNull();
 		expect(caret_gap.contains(window.getSelection()!.anchorNode)).toBe(true);
@@ -132,7 +132,7 @@ describe('node array cardinality in the view', () => {
 		expect(offered(list)).toMatchObject({ gaps: 2, markers: 0 });
 		const dom_selection = window.getSelection()!;
 		const endpoint_gap = (offset: string) =>
-			own_gaps(list).find((gap) => gap.dataset.gapOffset === offset)!;
+			own_gaps(list).find((gap) => String(gap_offset_of(gap)) === offset)!;
 		expect(endpoint_gap('0').contains(dom_selection.anchorNode)).toBe(true);
 		expect(endpoint_gap('2').contains(dom_selection.focusNode)).toBe(true);
 		expect(session.selection).toEqual(all);

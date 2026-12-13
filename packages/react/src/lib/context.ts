@@ -39,7 +39,7 @@ export const NodeArrayMetaContext = createContext<NodeArrayRenderContext | undef
 
 /**
  * Internal context a Node gives the properties and node arrays inside it:
- * whether it carries its anchor name, which they follow, and its pin key,
- * which the node arrays inside continue.
+ * whether it carries its anchor name, which they follow, and its name,
+ * which names their anchors.
  */
 export const NodeAnchorContext = createContext<NodeRenderContext | undefined>(undefined);

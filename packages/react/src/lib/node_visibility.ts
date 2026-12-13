@@ -20,9 +20,9 @@
  * containers with `registry.track_array(array)`, so observation follows
  * the actual DOM lifecycle, including DOM recreation without a document
  * change (e.g. dev-mode HMR). Registrations are keyed by the array state
- * and the item key (node id and occurrence), never by path or index:
- * inserting or deleting a node leaves the registrations and near flags of
- * the nodes after it untouched.
+ * and the item key (the node's name, see `node_key_of`), never by path or
+ * index: inserting or deleting a node leaves the registrations and near
+ * flags of the nodes after it untouched.
  *
  * Gaps and gap markers still look their array up by path
  * (`get_array_indices`, `get_array_store`, `edge_map`). Every array state
@@ -48,7 +48,7 @@
  *
  * State lives in plain Sets and Maps. Writes notify stores: a per-path
  * store for the gaps and markers of an array, a per-array store keyed by
- * item key for its nodes, and a registry store keyed by pin key for the
+ * item key for its nodes, and a registry store keyed by item key for the
  * selection pins. Subscribers filter by key (see `keyed_source`), so only
  * the components whose own entries changed re-evaluate.
  *
@@ -59,10 +59,10 @@
  */
 
 import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react';
-import { caret_side } from '@svedit/core';
+import { caret_side, node_key_at, node_keys_of, owner_name_of } from '@svedit/core';
 import { Store } from './reactive.js';
 import type { NodeRenderContext } from './types.js';
-import type { DocumentPath, NodeId, Selection } from '@svedit/core';
+import type { DocumentPath, NameSource, Selection } from '@svedit/core';
 import type { Listener, Subscribable } from '@svedit/core';
 
 /** Nodes within this distance (px) of the viewport count as near. */
@@ -128,9 +128,38 @@ function subscribe_none(): () => void {
 }
 
 /**
- * The items of a rendered node array, by item key (node id and
- * occurrence): which are near the viewport, and which element renders
- * each. Owned by NodeArrayProperty for its lifetime.
+ * The name of the node a property or node array at `path` belongs to (see
+ * `owner_name_of`). With the property's own name it names the property's
+ * anchor and registers its element.
+ */
+export function useOwnerName(
+	svedit: { session: NameSource & Subscribable },
+	path: DocumentPath,
+	owner: NodeRenderContext | undefined
+): string {
+	// Directly below its owning node the name is the node's, which the node
+	// keeps current. Elsewhere it is read from the document, which any change
+	// may alter.
+	let direct = !!owner && path.length === owner.path.length + 1;
+	for (let index = 0; direct && index < owner!.path.length; index++)
+		direct = path[index] === owner!.path[index];
+	const get = direct ? key_getter(owner!) : () => owner_name_of(svedit.session, path, owner);
+	return useSyncExternalStore(direct ? owner!.store.subscribe : svedit.session.subscribe, get, get);
+}
+
+// One getter per node, so the many properties that read their node's name
+// hand React the same function on every render and schedule no store check
+const key_getters = new WeakMap<NodeRenderContext, () => string>();
+function key_getter(owner: NodeRenderContext): () => string {
+	let get = key_getters.get(owner);
+	if (!get) key_getters.set(owner, (get = () => owner.key));
+	return get;
+}
+
+/**
+ * The items of a rendered node array, by item key (the node's name): which
+ * are near the viewport, and which element renders each. Owned by
+ * NodeArrayProperty for its lifetime.
  */
 export class NodeArrayState {
 	/** Item keys of the nodes near the viewport */
@@ -170,78 +199,29 @@ export class NodeArrayState {
  * visible ones cost.
  */
 type Pin = 'pinned' | 'selected' | 'selected_end' | 'holds' | 'caret_before' | 'caret_after';
-type Lookup = <T>(path: Selection['path']) => T;
 
 /**
- * Identifies an item for pinning by the scope of its node array (see
- * pin_scope_of) and its item key, e.g. `page_1.body.p_3:0`. Unlike its
- * path, it survives index shifts, and unlike its node id, it tells apart
- * the places a node is rendered.
+ * The items holding or containing a selection, by item key, which keep
+ * their anchor names wherever they are: the items along the selection path
+ * (which hold it), and the items around a node selection, of which the ones
+ * inside are selected and the two around a node caret mark its sides.
  */
-export function pin_key(scope: string, key: string): string {
-	return `${scope}.${key}`;
-}
-
-/** The item key of a node array's node at an index: its id and occurrence. */
-function item_key(nodes: NodeId[], index: number): string {
-	let occurrence = 0;
-	for (let i = 0; i < index; i++) if (nodes[i] === nodes[index]) occurrence++;
-	return `${nodes[index]}:${occurrence}`;
-}
-
-/**
- * The pin scope of a rendered node array: its path with node array indexes
- * replaced by item keys, e.g. `page_1.body.story_1:0.buttons`. Continues
- * the pin key of an owning item, whose path is a prefix of the path, so
- * only indexes below it are looked up.
- */
-export function pin_scope_of(
-	path: DocumentPath,
-	get: Lookup,
-	owner?: { pin: string; path: DocumentPath }
-): string {
-	let scope = owner ? owner.pin : String(path[0]);
-	for (let index = owner ? owner.path.length : 1; index < path.length; index++) {
-		const segment = path[index];
-		if (typeof segment === 'number')
-			scope += `.${item_key(get<{ nodes: NodeId[] }>(path.slice(0, index)).nodes, segment)}`;
-		else scope += `.${segment}`;
-	}
-	return scope;
-}
-
-/**
- * The items holding or containing a selection, which keep their anchor
- * names wherever they are: the items along the selection path (which hold
- * it), and the items around a node selection, of which the ones inside are
- * selected and the two around a node caret mark its sides.
- */
-function get_selection_pins(selection: Selection | null, get: Lookup): Map<string, Pin> {
+function get_selection_pins(selection: Selection | null, source: NameSource): Map<string, Pin> {
 	const pins = new Map<string, Pin>();
 	if (!selection) return pins;
 	const path = selection.path;
 	try {
-		// The scope of each node array along the path, built like pin_scope_of
-		let scope = String(path[0]);
 		for (let index = 1; index < path.length; index++) {
 			const segment = path[index];
-			if (typeof segment !== 'number') {
-				scope += `.${segment}`;
-				continue;
-			}
-			const key = item_key(get<{ nodes: NodeId[] }>(path.slice(0, index)).nodes, segment);
-			pins.set(pin_key(scope, key), 'holds');
-			scope += `.${key}`;
+			if (typeof segment !== 'number') continue;
+			const key = node_key_at(source, path.slice(0, index), segment);
+			if (key !== undefined) pins.set(key, 'holds');
 		}
 		if (selection.type === 'node') {
 			const start = Math.min(selection.anchor_offset, selection.focus_offset);
 			const end = Math.max(selection.anchor_offset, selection.focus_offset);
-			const nodes = get<{ nodes: NodeId[] }>(path).nodes;
-			const occurrences = new Map<NodeId, number>();
-			for (let index = 0; index <= end && index < nodes.length; index++) {
-				const occurrence = occurrences.get(nodes[index]) ?? 0;
-				occurrences.set(nodes[index], occurrence + 1);
-				if (index < start - 1) continue;
+			const keys = node_keys_of(source, path);
+			for (let index = Math.max(0, start - 1); index <= end && index < keys.length; index++) {
 				const side = start === end ? caret_side(selection, [...path, index]) : null;
 				const pin: Pin =
 					index >= start && index < end
@@ -251,7 +231,7 @@ function get_selection_pins(selection: Selection | null, get: Lookup): Map<strin
 						: side
 							? `caret_${side}`
 							: 'pinned';
-				pins.set(pin_key(scope, `${nodes[index]}:${occurrence}`), pin);
+				pins.set(keys[index], pin);
 			}
 		}
 	} catch {
@@ -287,7 +267,7 @@ class VisibilityRegistry {
 	 */
 	edge_map: Map<string, EdgeState> = new Map();
 
-	/** Notifies the pin keys whose pin changed, see is_pinned. */
+	/** Notifies the item keys whose pin changed, see is_pinned. */
 	pins = new Store();
 
 	// Near indexes and change notifiers per array path, read by gaps and markers
@@ -396,7 +376,7 @@ class VisibilityRegistry {
 	}
 
 	/**
-	 * Whether the item (see pin_key) keeps its anchor name wherever it is:
+	 * Whether the item (by its key) keeps its anchor name wherever it is:
 	 * it holds or borders the selection, or ends a node selection (see Pin).
 	 */
 	is_pinned(key: string): boolean {
@@ -405,7 +385,7 @@ class VisibilityRegistry {
 	}
 
 	/**
-	 * The anchor names of the selected nodes that are named, which get a
+	 * The names of the selected nodes that carry their anchor name, which get a
 	 * selection frame (see NodeSelectionMarkers): selected nodes far from the
 	 * viewport have no anchor name and need no frame. `frames_store`
 	 * notifies changes; the list keeps its identity until one.
@@ -431,22 +411,22 @@ class VisibilityRegistry {
 	}
 
 	/**
-	 * Whether the item (see pin_key) holds the selection at any depth, see
+	 * Whether the item (by its key) holds the selection at any depth, see
 	 * selection_holds.
 	 */
 	holds_selection(key: string): boolean {
 		return this.#pinned.get(key) === 'holds';
 	}
 
-	/** The side of a node caret the item (see pin_key) lies on, see caret_side. */
+	/** The side of a node caret the item (by its key) lies on, see caret_side. */
 	caret_side(key: string): 'before' | 'after' | null {
 		const pin = this.#pinned.get(key);
 		return pin === 'caret_before' ? 'before' : pin === 'caret_after' ? 'after' : null;
 	}
 
 	/** Pins the items holding or containing the selection, see is_pinned. */
-	pin_selection(selection: Selection | null, get: Lookup): void {
-		const pins = get_selection_pins(selection, get);
+	pin_selection(selection: Selection | null, source: NameSource): void {
+		const pins = get_selection_pins(selection, source);
 		const changed: string[] = [];
 		for (const key of this.#pinned.keys()) if (!pins.has(key)) changed.push(key);
 		for (const [key, pin] of pins) if (this.#pinned.get(key) !== pin) changed.push(key);
@@ -752,9 +732,8 @@ class VisibilityRegistry {
  */
 export function useNodeVisibility(
 	svedit: {
-		session: {
+		session: NameSource & {
 			config?: { view_classes?: boolean; visibility_culling?: boolean };
-			get: Lookup;
 		};
 		visibility_registry?: VisibilityRegistryApi;
 	},
@@ -806,7 +785,7 @@ export function useNodeVisibility(
 	// `session.doc = ...`). Pinned before paint, so the nodes re-render with
 	// their names in the same frame.
 	useLayoutEffect(() => {
-		registry.pin_selection(inputs.selection, (path) => svedit.session.get(path));
+		registry.pin_selection(inputs.selection, svedit.session);
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [registry, inputs.selection, inputs.doc]);
 

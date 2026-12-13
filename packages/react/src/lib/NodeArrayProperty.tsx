@@ -2,17 +2,22 @@
    it memoizes child elements across renders so unchanged siblings bail out of reconciliation. */
 import { useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import UnknownNode from './UnknownNode.js';
-import { serialize_path, calculate_fragment_ranges, fits_cardinality } from '@svedit/core';
+import {
+	serialize_path,
+	calculate_fragment_ranges,
+	copy_name,
+	fits_cardinality
+} from '@svedit/core';
 import DefaultNodeGap from './NodeGap.js';
 import DefaultNodeGapMarkers from './NodeGapMarkers.js';
-import { useAttach } from './attach.js';
+import { useAttach, useLatest } from './attach.js';
 import { NodeAnchorContext, NodeArrayMetaContext, useSveditContext } from './context.js';
 import { useSvedit } from './hooks.js';
-import { EMPTY_KEY, NodeArrayState, pin_scope_of, useOwnerAnchored } from './node_visibility.js';
-import { Store, shallow_equal, useSnapshot } from './reactive.js';
+import { EMPTY_KEY, NodeArrayState, useOwnerAnchored, useOwnerName } from './node_visibility.js';
+import { Store, shallow_equal } from './reactive.js';
 import { anchor_style, class_names } from './react_utils.js';
 import type { CSSProperties, ReactElement, ReactNode } from 'react';
-import type { DocumentPath, Session, Subscribable } from '@svedit/core';
+import type { NameSource, Session } from '@svedit/core';
 import type {
 	AnyComponent,
 	NodeArray,
@@ -26,19 +31,6 @@ import type {
 	SveditRenderContext
 } from './types.js';
 import './NodeArrayProperty.css';
-
-const NO_STORES: Subscribable[] = [];
-const EMPTY_PATH: DocumentPath = [];
-
-/** Compares the owner's pin and path by content, see useSnapshot */
-function owner_equal(
-	a: { owner_pin: string | undefined; owner_path: DocumentPath },
-	b: { owner_pin: string | undefined; owner_path: DocumentPath }
-): boolean {
-	return (
-		a.owner_pin === b.owner_pin && serialize_path(a.owner_path) === serialize_path(b.owner_path)
-	);
-}
 
 function get_fragments(session: Session, node_ids: NodeId[], marks: Mark[]): NodeArrayFragment[] {
 	const ranges = calculate_fragment_ranges(node_ids.length, marks);
@@ -126,16 +118,24 @@ function attachment_contexts_equal(
 }
 
 /**
- * The item keys of a node array: id and occurrence, so repeated references
- * keep stable keys. Built in one pass, since counting the earlier
- * occurrences for every item is quadratic in the array length.
+ * The item keys of a node array: the nodes' names, which are the id, or
+ * `<id>__<k>` for a node the document references more than once (see
+ * `node_key_of`). While nothing is shared the ids are the keys. Built in one
+ * pass, since counting the earlier references for every item is quadratic
+ * in the array length.
  */
-export function item_keys(node_ids: readonly NodeId[]): string[] {
-	const occurrences = new Map<NodeId, number>();
+export function item_keys(
+	source: NameSource,
+	owner_name: string,
+	property: string,
+	node_ids: readonly NodeId[]
+): readonly string[] {
+	if (!source.shares_nodes) return node_ids;
+	const ordinals = new Map<NodeId, number>();
 	return node_ids.map((id) => {
-		const occurrence = occurrences.get(id) ?? 0;
-		occurrences.set(id, occurrence + 1);
-		return `${id}:${occurrence}`;
+		const ordinal = ordinals.get(id) ?? 0;
+		ordinals.set(id, ordinal + 1);
+		return copy_name(id, source.copy_number(owner_name, property, id, ordinal));
 	});
 }
 
@@ -179,8 +179,8 @@ export default function NodeArrayProperty({
 }: NodeArrayPropertyProps) {
 	const svedit = useSveditContext() as SveditRenderContext;
 	const registry = svedit.visibility_registry;
-	// Pre-joined once per path change; reused by data-path and by every
-	// NodeGap's should_position_gap call to avoid N+1 joins per render.
+	// Pre-joined once per path change; reused by every NodeGap's
+	// should_position_gap call to avoid N+1 joins per render.
 	const path_str = serialize_path(path);
 	const owner = useContext(NodeAnchorContext);
 	// The array carries its anchor name along with its owning node, and so
@@ -188,10 +188,17 @@ export default function NodeArrayProperty({
 	const anchored = useOwnerAnchored(owner);
 	// The visibility state of the items, registered by item key
 	const [items] = useState(() => new NodeArrayState());
+	// The array is known by its id, `<name of its node>__<property>`, never
+	// by its path: the id names its anchors and registers its element
+	// (DomIndex), and no insert above the array changes it.
+	const owner_name = useOwnerName(svedit, path, owner);
+	const property = String(path[path.length - 1]);
+	const array_id = `${owner_name}__${property}`;
 
 	const {
 		session,
 		value,
+		names,
 		is_focused,
 		full,
 		at_min,
@@ -208,6 +215,11 @@ export default function NodeArrayProperty({
 		let types = '';
 		for (const id of value.nodes) types += `${session.get(id)?.type ?? ''},`;
 		for (const mark of value.marks) types += `${session.get(mark.node_id)?.type ?? ''},`;
+		// The names of shared nodes follow the rest of the document, so they
+		// take part in the snapshot. Null while the ids are the names.
+		const names = session.shares_nodes
+			? item_keys(session, owner_name, property, value.nodes).join('\n')
+			: null;
 		// Mirrors the TextProperty pattern: a `focused` class follows
 		// the model selection. Used by the CSS rule in NodeArrayProperty.css
 		// to hide the empty-array NodeGap while the caret is in the
@@ -226,6 +238,7 @@ export default function NodeArrayProperty({
 			session,
 			value,
 			types,
+			names,
 			is_focused: !!node_selection,
 			full: !fits_cardinality(definition, length + 1, length),
 			at_min: !fits_cardinality(definition, length - 1, length),
@@ -246,37 +259,24 @@ export default function NodeArrayProperty({
 	const marks: Mark[] = value.marks;
 	const annotations: Attachment[] = value.annotations;
 	const count = node_ids.length;
-	const keys = useMemo(() => item_keys(node_ids), [node_ids]);
-	// Identifies the items for pinning, see pin_scope_of. It continues the
-	// owning node's pin key, so the owner's index shifts don't reach it.
-	const { owner_pin, owner_path } = useSnapshot(
-		owner ? [owner.store] : NO_STORES,
-		() => ({ owner_pin: owner?.pin, owner_path: owner?.path ?? EMPTY_PATH }),
-		owner_equal
+	const keys = useMemo(
+		() => (names === null ? node_ids : item_keys(session, owner_name, property, node_ids)),
+		[session, owner_name, property, node_ids, names]
 	);
-	const owned =
-		owner_pin !== undefined &&
-		path.length > owner_path.length &&
-		owner_path.every((segment, index) => path[index] === segment);
-	const pin_scope = pin_scope_of(
-		path,
-		(lookup_path) => session.get(lookup_path),
-		owned ? { pin: owner_pin, path: owner_path } : undefined
-	);
-	// The keys and pin scope the child nodes read, kept current during
-	// render, so children rendering in the same pass read them; the store
-	// notifies the others after the commit.
-	const [published] = useState(() => ({ keys, pin_scope, store: new Store() }));
+	// The keys and array id the child nodes and gaps read, kept current
+	// during render, so children rendering in the same pass read them; the
+	// store notifies the others after the commit.
+	const [published] = useState(() => ({ keys, array_id, store: new Store() }));
 	/* eslint-disable react-hooks/immutability -- the published object is mutable by design, see above */
 	published.keys = keys;
-	published.pin_scope = pin_scope;
+	published.array_id = array_id;
 	/* eslint-enable react-hooks/immutability */
-	const notified = useRef({ keys, pin_scope });
+	const notified = useRef({ keys, array_id });
 	useLayoutEffect(() => {
-		if (notified.current.keys === keys && notified.current.pin_scope === pin_scope) return;
-		notified.current = { keys, pin_scope };
+		if (notified.current.keys === keys && notified.current.array_id === array_id) return;
+		notified.current = { keys, array_id };
 		published.store.notify();
-	}, [published, keys, pin_scope]);
+	}, [published, keys, array_id]);
 
 	// Publish the committed keys and path, which moves the near state of the
 	// gaps along when the array's path shifts
@@ -297,8 +297,11 @@ export default function NodeArrayProperty({
 			get keys() {
 				return published.keys;
 			},
-			get pin_scope() {
-				return published.pin_scope;
+			get array_id() {
+				return published.array_id;
+			},
+			get placeholder_key() {
+				return `__ph-${published.array_id}`;
 			},
 			store: published.store,
 			get length() {
@@ -400,9 +403,26 @@ export default function NodeArrayProperty({
 		return children;
 	}
 
-	const placeholder_path = serialize_path([...path, 0]);
-	const placeholder_ref = useAttach('placeholder', registry.track_node(items, EMPTY_KEY));
-	const array_ref = useAttach('array', registry.track_array(items));
+	const latest_path = useLatest(path);
+	const placeholder_ref = useAttach(`placeholder:${array_id}`, (el) => {
+		const untrack = registry.track_node(items, EMPTY_KEY)(el);
+		const unregister = svedit.dom_index.register_placeholder(el, array_id, () => [
+			...latest_path.current,
+			0
+		]);
+		return () => {
+			untrack();
+			unregister();
+		};
+	});
+	const array_ref = useAttach(`array:${array_id}`, (el) => {
+		const untrack = registry.track_array(items)(el);
+		const unregister = svedit.dom_index.register_array(el, array_id, () => latest_path.current);
+		return () => {
+			untrack();
+			unregister();
+		};
+	});
 
 	const children: ReactNode[] = [];
 
@@ -413,11 +433,11 @@ export default function NodeArrayProperty({
 	// stop.
 	if (editable && anchored) {
 		const flow_style: Record<string, string> = {
-			anchorName: `--flow-${path_str}`,
-			'--_array': `--${path_str}`,
-			'--_f': count ? `--${serialize_path([...path, 0])}` : `--${path_str}`
+			anchorName: `--flow-${array_id}`,
+			'--_array': `--a-${array_id}`,
+			'--_f': count ? `--n-${keys[0]}` : `--a-${array_id}`
 		};
-		if (count >= 2) flow_style['--_s'] = `--${serialize_path([...path, 1])}`;
+		if (count >= 2) flow_style['--_s'] = `--n-${keys[1]}`;
 		children.push(
 			<div
 				key="array-flow"
@@ -437,9 +457,8 @@ export default function NodeArrayProperty({
 				key="empty-node-placeholder"
 				ref={placeholder_ref}
 				className="empty-node-placeholder"
-				data-path={placeholder_path}
 				data-type="node"
-				style={anchor_style(`--${placeholder_path}`)}
+				style={anchor_style(`--n-__ph-${array_id}`)}
 			>
 				<NodeGap
 					array_path={path}
@@ -497,8 +516,8 @@ export default function NodeArrayProperty({
 					at_min && 'at-min'
 				)}
 				data-type="node_array"
-				data-path={path_str}
-				style={anchored ? anchor_style(`--${path_str}`, style) : style}
+				data-array-id={array_id}
+				style={anchored ? anchor_style(`--a-${array_id}`, style) : style}
 			>
 				{children}
 			</Tag>

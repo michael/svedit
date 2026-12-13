@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, inject } from 'vue';
-import { serialize_path } from '@svedit/core';
+import { property_anchor_name } from '@svedit/core';
 import type { SveditRenderContext } from './types.js';
 
 const svedit = inject<SveditRenderContext>('svedit')!;
-// Anchor names of the selected nodes that are named: the ones near the
+// Names of the selected nodes that carry their anchor name: the ones near the
 // viewport and the two ends (see the visibility registry's selection_frames)
 const frames = computed(() => [...svedit.visibility_registry.selection_frames]);
 </script>
@@ -14,7 +14,7 @@ const frames = computed(() => [...svedit.visibility_registry.selection_frames]);
 		v-if="svedit.session.selection?.type === 'property'"
 		class="selected-property-overlay"
 		:class="{ unfocused: !svedit.canvas_focused }"
-		:style="`position-anchor: --${serialize_path(svedit.session.selection.path)};`"
+		:style="`position-anchor: ${property_anchor_name(svedit.session, svedit.session.selection.path)};`"
 	></div>
 
 	<div
@@ -22,7 +22,7 @@ const frames = computed(() => [...svedit.visibility_registry.selection_frames]);
 		:key="name"
 		class="selected-node-overlay"
 		:class="{ unfocused: !svedit.canvas_focused }"
-		:style="`position-anchor: --${name}`"
+		:style="`position-anchor: --n-${name};`"
 	></div>
 </template>
 

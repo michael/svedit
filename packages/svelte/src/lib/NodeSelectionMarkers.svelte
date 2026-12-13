@@ -1,11 +1,11 @@
 <script lang="ts">
 	import { getContext } from 'svelte';
-	import { serialize_path } from '@svedit/core';
+	import { property_anchor_name } from '@svedit/core';
 	import type { SveditRenderContext } from './types.js';
 
 	const svedit = getContext<SveditRenderContext>('svedit');
 
-	// Anchor names of the selected nodes that are named: the ones near the
+	// Names of the selected nodes that carry their anchor name: the ones near the
 	// viewport and the two ends (see the visibility registry's selection_frames)
 	let selected_node_anchors = $derived([...svedit.visibility_registry.selection_frames]);
 </script>
@@ -14,7 +14,7 @@
 	<div
 		class="selected-property-overlay"
 		class:unfocused={!svedit.canvas_focused}
-		style="position-anchor: --{serialize_path(svedit.session.selection.path)};"
+		style="position-anchor: {property_anchor_name(svedit.session, svedit.session.selection.path)};"
 	></div>
 {/if}
 
@@ -22,7 +22,7 @@
 	<div
 		class="selected-node-overlay"
 		class:unfocused={!svedit.canvas_focused}
-		style="position-anchor: --{anchor};"
+		style="position-anchor: --n-{anchor};"
 	></div>
 {/each}
 

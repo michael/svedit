@@ -8,6 +8,7 @@ import { ToggleMarkCommand, ToggleAnnotationCommand } from '@svedit/core/src/lib
 import SveditTest from './testing_components/SveditTest.svelte';
 import Section from './testing_components/Section.svelte';
 import AnnotationAwareNode from './testing_components/AnnotationAwareNode.svelte';
+import { element_at } from '@svedit/demo-shared/src/test_dom.js';
 
 function create_annotation_session() {
 	const session = create_test_session();
@@ -263,9 +264,7 @@ describe('annotation toggle selection semantics', () => {
 	}
 
 	function title_in_window(container: HTMLElement) {
-		const r = container
-			.querySelector('[data-path="page_1__body__0__title"][data-type="text"]')!
-			.getBoundingClientRect();
+		const r = element_at(container, 'page_1__body__0__title', 'text')!.getBoundingClientRect();
 		return r.top >= 0 && r.bottom <= window.innerHeight;
 	}
 

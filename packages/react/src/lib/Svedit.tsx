@@ -27,7 +27,7 @@ import {
 	selections_equal,
 	apply_composition,
 	apply_input,
-	warn_duplicate_paths,
+	DomIndex,
 	hold_dev_reloads,
 	node_region_selection
 } from '@svedit/core';
@@ -42,6 +42,7 @@ import './Svedit.css';
 
 import type {
 	AnyComponent,
+	DocumentPath,
 	DocumentSchema,
 	TextSelection,
 	SveditContext,
@@ -91,6 +92,7 @@ type CanvasState = {
 	is_composing: boolean;
 	canvas_focused: boolean;
 	canvas_el: HTMLElement | undefined;
+	detach_index?: () => void;
 };
 
 /**
@@ -147,8 +149,10 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 		store.notify();
 	}
 
-	const context = useMemo<SveditContext<S>>(
-		() => ({
+	const context = useMemo<SveditContext<S>>(() => {
+		// The lookups between the DOM and the document
+		const dom_index = new DomIndex(() => latest.current.session);
+		return {
 			get session() {
 				return latest.current.session;
 			},
@@ -185,11 +189,13 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 			get version() {
 				return store.version;
 			},
-			visibility_registry: undefined
-		}),
+			visibility_registry: undefined,
+			dom_index,
+			path_of: (element: Element | null | undefined) => dom_index.path_of(element),
+			element_at: (element_path: DocumentPath) => dom_index.element_at(element_path)
+		};
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-		[]
-	);
+	}, []);
 	const focus_canvas = context.focus_canvas;
 
 	// Must run during render: descendants read the registry while rendering.
@@ -438,9 +444,6 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 		session.initialize_commands(context);
 	}, [session, config, context]);
 
-	// Each path may be mounted once per document
-	useEffect(() => warn_duplicate_paths(state.canvas_el), [state]);
-
 	// In vite dev, hold code updates while this session has unsaved edits
 	useEffect(() => hold_dev_reloads(session), [session]);
 
@@ -533,11 +536,14 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 		(el: HTMLDivElement | null) => {
 			if (state.canvas_el === (el ?? undefined)) return;
 			state.canvas_el = el ?? undefined;
+			// Makes the index the one of this canvas, for the selection mapping
+			state.detach_index?.();
+			state.detach_index = el ? context.dom_index!.attach(el) : undefined;
 			// Descendants rendered before the ref attached; wake readers of
 			// `context.canvas_el`.
 			store.notify();
 		},
-		[state, store]
+		[state, store, context]
 	);
 
 	// React's onFocus/onBlur are focusin/focusout: they also fire for

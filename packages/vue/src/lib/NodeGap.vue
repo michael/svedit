@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, inject } from 'vue';
 import { serialize_path } from '@svedit/core';
+import { use_register } from './attach.js';
 import { should_position_gap } from './node_visibility.js';
 import type { DocumentPath, NodeArrayRenderContext, SveditRenderContext } from './types.js';
 
@@ -105,28 +106,47 @@ const is_selection_endpoint = computed(() => !!node_array?.is_endpoint(props.off
 // when indexes shift.
 const has_box = computed(() => positioned.value || is_selection_endpoint.value || props.empty);
 
-const gap_style = computed(() => {
-	if (!is_editable.value || !has_box.value) return undefined;
-	const prev_idx = props.offset - 1;
-	const ref_anchor = is_first.value
-		? `--${serialize_path([...props.array_path, 0])}`
-		: `--${serialize_path([...props.array_path, prev_idx])}`;
-	const next = `--${serialize_path([...props.array_path, props.offset])}`;
-	const array_anchor = `--${serialize_path(props.array_path)}`;
+// The gap's anchors, by the names of the nodes beside it, never by their
+// indexes: an insert elsewhere in the array rewrites no gap. Read only
+// while the gap has a box, so the other gaps don't depend on the keys.
+const anchors = computed(() => {
+	if (!is_editable.value || !has_box.value || !node_array) return null;
+	const keys = node_array.keys;
+	const array_id = node_array.array_id;
+	// The node after the gap (none after the last node: a name no element
+	// carries, so anchor() takes its fallback) and the node before it
+	const next = props.empty ? node_array.placeholder_key : keys[props.offset];
+	const previous = props.empty ? undefined : keys[props.offset - 1];
+	// The node the gap belongs to: the first node for the gap before it,
+	// else the previous node; the placeholder in an empty array
+	const owner = props.empty ? node_array.placeholder_key : (previous ?? next);
 	// The last gap also needs the node before the last one, which it must not cover
-	const before_last =
-		is_last.value && props.count >= 2
-			? `;--_bl:--${serialize_path([...props.array_path, props.count - 2])}`
-			: '';
-	return `--_ref:${ref_anchor};--_next:${next};--_array:${array_anchor};--_flow:--flow-${serialize_path(props.array_path)}${before_last}`;
+	const before_last = is_last.value && props.count >= 2 ? `;--_bl:--n-${keys.at(-2)}` : '';
+	return {
+		vars: `--_ref:--n-${owner};--_next:--n-${next ?? '__no-anchor'};--_array:--a-${array_id};--_flow:--flow-${array_id}${before_last}`,
+		name: `anchor-name:--g-${owner}-${is_first.value ? 'before' : 'after'}`
+	};
 });
 
-const selectable_style = computed(() => {
-	if (!is_editable.value || !has_box.value) return undefined;
-	if (is_first.value)
-		return `anchor-name:--g-${serialize_path([...props.array_path, 0])}-gap-before`;
-	return `anchor-name:--g-${serialize_path([...props.array_path, props.offset - 1])}-gap-after`;
-});
+// The gap registers under its array and the node after it (none for the gap
+// at the end and the one of an empty array), with its offset computed when
+// asked. Its vnode is keyed by both, so it registers once and never checks
+// again: a check on every update would make each gap depend on the array.
+const next_name = () =>
+	!node_array || props.empty || is_last.value ? '' : (node_array.item_key(props.offset) ?? '');
+const registration = use_register(
+	() => (node_array ? `${node_array.array_id} ${next_name()}` : ''),
+	(el) =>
+		node_array
+			? svedit.dom_index.register_gap(
+					el,
+					node_array.array_id,
+					next_name(),
+					() => node_array.path,
+					() => props.offset
+				)
+			: undefined
+);
 
 function cycle_z_index(e: MouseEvent) {
 	const el = e.currentTarget as HTMLElement;
@@ -152,12 +172,12 @@ function cycle_z_index(e: MouseEvent) {
 			full,
 			'selection-endpoint': is_selection_endpoint
 		}"
+		@vue:before-mount="registration.onVnodeBeforeMount"
+		@vue:before-unmount="registration.onVnodeBeforeUnmount"
 		:data-type="type"
-		:data-gap-array-path="path_str"
-		:data-gap-offset="offset"
-		:style="gap_style"
+		:style="anchors?.vars"
 	>
-		<div class="svedit-selectable" :style="selectable_style" @pointerdown="cycle_z_index">
+		<div class="svedit-selectable" :style="anchors?.name" @pointerdown="cycle_z_index">
 			<br />
 		</div>
 	</div>

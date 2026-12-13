@@ -7,6 +7,7 @@ import type {
 	DocumentSchema,
 	DocumentNode,
 	DocumentPath,
+	NameSource,
 	NodeId
 } from './types.js';
 
@@ -291,6 +292,207 @@ export function deserialize_path(serialized_path: string): DocumentPath {
 	});
 }
 
+/**
+ * The name of copy `copy` of the node `id`: the id itself for the first copy
+ * in reading order, `<id>__<copy>` for the ones after it. An id never
+ * contains `__`, so the name splits back without ambiguity.
+ */
+export function copy_name(id: NodeId, copy: number): string {
+	return copy === 0 ? id : `${id}${PATH_SEPARATOR}${copy}`;
+}
+
+/** The id a node's name belongs to: the name without its `__<copy>` suffix. */
+export function copy_id(name: string): NodeId {
+	const suffix = name.lastIndexOf(PATH_SEPARATOR);
+	return suffix > 0 && /^\d+$/.test(name.slice(suffix + PATH_SEPARATOR.length))
+		? name.slice(0, suffix)
+		: name;
+}
+
+// The ordinal of an item is how many earlier items of its array hold the same
+// id. Built in one pass per ids array and remembered by the array's identity,
+// which holds because a document's ids arrays are never changed in place.
+// Null when no id repeats, so the common case allocates nothing.
+const ordinals_by_ids = new WeakMap<readonly string[], readonly number[] | null>();
+function ordinals_of(ids: readonly string[]): readonly number[] | null {
+	const cached = ordinals_by_ids.get(ids);
+	if (cached !== undefined) return cached;
+	const seen = new Map<string, number>();
+	let repeated = false;
+	const ordinals = ids.map((id) => {
+		const ordinal = seen.get(id) ?? 0;
+		seen.set(id, ordinal + 1);
+		if (ordinal > 0) repeated = true;
+		return ordinal;
+	});
+	const result = repeated ? ordinals : null;
+	ordinals_by_ids.set(ids, result);
+	return result;
+}
+
+/**
+ * The names of the nodes of the array at `array_path`, in order (see
+ * `node_key_at`). While nothing in the document is shared this is the ids
+ * array itself.
+ */
+export function node_keys_of(doc: NameSource, array_path: DocumentPath): readonly string[] {
+	const ids = (doc.get(array_path) as { nodes?: string[] } | undefined)?.nodes ?? [];
+	if (!doc.shares_nodes) return ids;
+	const property = String(array_path[array_path.length - 1]);
+	const holder = node_key_of(doc, array_path.slice(0, -1));
+	const ordinals = ordinals_of(ids);
+	return ids.map((id, index) =>
+		copy_name(id, doc.copy_number(holder, property, id, ordinals?.[index] ?? 0))
+	);
+}
+
+/**
+ * The name of the node at `index` of the array at `array_path`: its id, or
+ * `<id>__<k>` when the document references the node more than once and this
+ * mount is the one with k earlier copies in reading order. Undefined outside
+ * the array. The name keys the node's rendering and names its anchors
+ * (`node_anchor_name`). While nothing in the document is shared it is the id.
+ */
+export function node_key_at(
+	doc: NameSource,
+	array_path: DocumentPath,
+	index: number
+): string | undefined {
+	const ids = (doc.get(array_path) as { nodes?: string[] } | undefined)?.nodes;
+	if (!ids || index < 0 || index >= ids.length) return undefined;
+	const id = ids[index];
+	if (!doc.shares_nodes) return id;
+	const property = String(array_path[array_path.length - 1]);
+	const holder = node_key_of(doc, array_path.slice(0, -1));
+	return copy_name(id, doc.copy_number(holder, property, id, ordinals_of(ids)?.[index] ?? 0));
+}
+
+/**
+ * The mount a node path names when its last segment is not an index: a
+ * `node` property's path ends in the property name, a mark or annotation
+ * payload's in `'marks' | 'annotations', i, 'node_id'`. Null for the root
+ * and for a path that names no mount.
+ */
+function mount_at(
+	doc: NameSource,
+	node_path: DocumentPath
+): { holder_path: DocumentPath; property: string; id: NodeId; ordinal: number } | null {
+	const length = node_path.length;
+	const last = node_path[length - 1];
+	if (length < 2 || typeof last !== 'string') return null;
+	const kind = node_path[length - 3];
+	if (
+		last === 'node_id' &&
+		length >= 5 &&
+		typeof node_path[length - 2] === 'number' &&
+		(kind === 'marks' || kind === 'annotations')
+	) {
+		const holder_path = node_path.slice(0, -4);
+		const property = String(node_path[length - 4]);
+		const index = node_path[length - 2] as number;
+		const value = (doc.get(holder_path) as Record<string, unknown> | undefined)?.[property] as
+			{ nodes?: NodeId[]; marks?: Attachment[]; annotations?: Attachment[] } | undefined;
+		const id = value?.[kind]?.[index]?.node_id;
+		if (typeof id !== 'string') return null;
+		// The property's enumeration: its nodes, then its marks, then its annotations
+		let ordinal = 0;
+		for (const other of value!.nodes ?? []) if (other === id) ordinal += 1;
+		const earlier =
+			kind === 'marks'
+				? (value!.marks ?? []).slice(0, index)
+				: [...(value!.marks ?? []), ...(value!.annotations ?? []).slice(0, index)];
+		for (const range of earlier) if (range.node_id === id) ordinal += 1;
+		return { holder_path, property, id, ordinal };
+	}
+	const holder_path = node_path.slice(0, -1);
+	const id = (doc.get(holder_path) as Record<string, unknown> | undefined)?.[last];
+	return typeof id === 'string' ? { holder_path, property: last, id, ordinal: 0 } : null;
+}
+
+/**
+ * The name of the node at `node_path`: `node_key_at` for an array item; for
+ * the root, a `node` property or a mark or annotation payload, the id or
+ * `<id>__<k>` by the same rule. Unique in the document, and stable while
+ * nodes are inserted or removed elsewhere, which a path is not.
+ */
+export function node_key_of(doc: NameSource, node_path: DocumentPath): string {
+	const last = node_path[node_path.length - 1];
+	if (node_path.length === 1) return String(last);
+	if (typeof last === 'number') {
+		const key = node_key_at(doc, node_path.slice(0, -1), last);
+		if (key !== undefined) return key;
+	} else if (doc.shares_nodes) {
+		const mount = mount_at(doc, node_path);
+		if (mount) {
+			const holder = node_key_of(doc, mount.holder_path);
+			return copy_name(mount.id, doc.copy_number(holder, mount.property, mount.id, mount.ordinal));
+		}
+	}
+	const node = doc.get(node_path) as { id?: string } | undefined;
+	return node?.id ?? serialize_path(node_path);
+}
+
+/**
+ * The name of the node the property or node array at `path` belongs to.
+ * `owner` is the node a binding renders the property in, with its name and
+ * path: a property directly below it takes that name without a read of the
+ * document, so the indexes along the path are not read either.
+ */
+export function owner_name_of(
+	doc: NameSource,
+	path: DocumentPath,
+	owner?: { key: string; path: DocumentPath }
+): string {
+	const prefix = owner?.path;
+	if (prefix && path.length === prefix.length + 1) {
+		let owned = true;
+		for (let index = 0; index < prefix.length && owned; index++)
+			owned = path[index] === prefix[index];
+		if (owned) return owner.key;
+	}
+	return node_key_of(doc, path.slice(0, -1));
+}
+
+/**
+ * The `anchor-name` of the node at `node_path`, the one gaps, markers, the
+ * node caret and the selection outline position against: `--n-<name>`, with
+ * the name from `node_key_of`. Anchor your own overlays to it:
+ *
+ *   position-anchor: node_anchor_name(session, node_path)
+ *
+ * The name is applied while the node is near the viewport or holds the
+ * selection.
+ */
+export function node_anchor_name(doc: NameSource, node_path: DocumentPath): string {
+	return `--n-${node_key_of(doc, node_path)}`;
+}
+
+/**
+ * The `anchor-name` of the text or custom property at `property_path`:
+ * `--p-<name>__<property>`, with the name of the node the property belongs
+ * to (see `node_key_of`).
+ */
+export function property_anchor_name(doc: NameSource, property_path: DocumentPath): string {
+	const property = property_path[property_path.length - 1];
+	return `--p-${node_key_of(doc, property_path.slice(0, -1))}${PATH_SEPARATOR}${property}`;
+}
+
+/**
+ * The id of the node array at `array_path`: `<name>__<property>`, with the
+ * name of the node the array belongs to (see `node_key_of`). Rendered as
+ * `data-array-id`. Unique in the document: two copies of one node hold two
+ * arrays.
+ */
+export function array_id_of(doc: NameSource, array_path: DocumentPath): string {
+	const property = array_path[array_path.length - 1];
+	return `${node_key_of(doc, array_path.slice(0, -1))}${PATH_SEPARATOR}${property}`;
+}
+
+/** The `anchor-name` of the node array at `array_path`: `--a-<array id>` (see `array_id_of`). */
+export function array_anchor_name(doc: NameSource, array_path: DocumentPath): string {
+	return `--a-${array_id_of(doc, array_path)}`;
+}
+
 /** Compare two document paths segment by segment, preserving segment types. */
 export function paths_equal(a: DocumentPath, b: DocumentPath): boolean {
 	if (a.length !== b.length) return false;
@@ -299,15 +501,22 @@ export function paths_equal(a: DocumentPath, b: DocumentPath): boolean {
 }
 
 /**
- * Call `visit` once per outgoing node reference of a node: `node`
- * properties, `node_array` entries, and the payload nodes of marks and
- * annotations on `text` and `node_array` properties. Multiplicity matters
- * for reference counting, so repeated references are visited repeatedly.
+ * Call `visit` once per outgoing node reference of a node, with the property
+ * it sits in: `node` properties, `node_array` entries, and the payload nodes
+ * of marks and annotations on `text` and `node_array` properties.
+ * Multiplicity matters for reference counting, so repeated references are
+ * visited repeatedly.
+ *
+ * The order is a contract: properties in schema order, and inside a property
+ * its nodes, then its marks, then its annotations. It is the reading order
+ * that numbers the copies of a shared node (`build_copy_numbers`), and the
+ * ordinal a mount is looked up by counts earlier references in this order
+ * (`node_key_at`, `node_key_of`).
  */
 export function for_each_reference(
 	schema: DocumentSchema,
 	node: DocumentNode,
-	visit: (node_id: NodeId) => void
+	visit: (node_id: NodeId, property: string) => void
 ): void {
 	const properties = schema[node.type]?.properties;
 	for (const name in properties) {
@@ -315,13 +524,13 @@ export function for_each_reference(
 		const value = node[name];
 		if (value == null) continue;
 		if (type === 'node') {
-			if (typeof value === 'string') visit(value);
+			if (typeof value === 'string') visit(value, name);
 			continue;
 		}
 		if (type !== 'node_array' && type !== 'text') continue;
-		if (type === 'node_array') for (const id of value.nodes ?? []) visit(id);
-		for (const range of value.marks ?? []) visit(range.node_id);
-		for (const range of value.annotations ?? []) visit(range.node_id);
+		if (type === 'node_array') for (const id of value.nodes ?? []) visit(id, name);
+		for (const range of value.marks ?? []) visit(range.node_id, name);
+		for (const range of value.annotations ?? []) visit(range.node_id, name);
 	}
 }
 

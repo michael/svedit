@@ -32,6 +32,11 @@ export function tick() {
 	return new Promise<void>((resolve) => setTimeout(resolve, 0));
 }
 
+/** A session over the given nodes, with `page_1` as its document. */
+export function make_session(nodes: Document['nodes']) {
+	return new Session(document_schema, { document_id: 'page_1', nodes }, create_test_config());
+}
+
 /** Sleep one or more requestAnimationFrame ticks. */
 export function raf(times = 1) {
 	return new Promise<void>((resolve) => {
@@ -129,14 +134,14 @@ export function make_image_grid_session(n_items: number) {
 /** Find the (non-empty) buttons node-array inside the rendered tree. */
 export function find_buttons_array(container: HTMLElement) {
 	return container.querySelector<HTMLElement>(
-		'[data-type="node_array"][data-path$="buttons"]:not(.empty)'
+		'[data-type="node_array"][data-array-id$="__buttons"]:not(.empty)'
 	);
 }
 
 /** Find the image-grid items node-array inside the rendered tree. */
 export function find_image_grid_array(container: HTMLElement) {
 	return container.querySelector<HTMLElement>(
-		'[data-type="node_array"][data-path$="image_grid_items"]'
+		'[data-type="node_array"][data-array-id$="__image_grid_items"]'
 	);
 }
 

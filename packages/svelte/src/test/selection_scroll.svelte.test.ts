@@ -8,7 +8,7 @@
  *    didn't scroll the array to expose the new node + cursor. Root
  *    cause: render_selection's skip condition matched after the insert
  *    because Svelte reuses the trailing-gap DOM element with a shifted
- *    `data-gap-offset`, so __get_node_selection_from_dom() reads back
+ *    its offset, so __get_node_selection_from_dom() reads back
  *    the new offset and the JSON compare against the new model passed.
  *
  * 2. After add-then-delete back to a non-overflowing state, the
@@ -46,6 +46,7 @@ import {
 	find_last_gap,
 	find_first_gap
 } from './test_utils.js';
+import { element_at } from '@svedit/demo-shared/src/test_dom.js';
 
 function insert_button(session) {
 	const tr = session.tr;
@@ -206,7 +207,7 @@ describe('node-selection scroll-into-view (wrap-grid image_grid)', () => {
 		await settle_grid();
 
 		const new_item_path = `page_1__body__0__image_grid_items__${trailing_offset}`;
-		const new_item = container.querySelector(`[data-path="${new_item_path}"]`);
+		const new_item = element_at(container, new_item_path, 'node');
 		expect(new_item).not.toBeNull();
 
 		const r = new_item.getBoundingClientRect();
@@ -266,7 +267,7 @@ describe('node-selection: DOM-driven vs. model-driven', () => {
 
 	it('does scrollIntoView when a model-driven selection change leaves the DOM at a stale scroll (insert)', async () => {
 		// Regression for the original bug: Svelte reuses the trailing
-		// gap DOM element with a shifted data-gap-offset after an
+		// gap DOM element with a shifted offset after an
 		// insert, so a DOM readback matches the new model — but the
 		// scroll position is stale and the new node + cursor are off-
 		// screen. Model-driven path must skip the skip.
@@ -397,8 +398,10 @@ describe('node-selection scroll-into-view (edge gaps of off-screen arrays)', () 
 		const arr = find_buttons_array(container);
 		arr.scrollLeft = max_scroll_left(arr) - 40;
 		await settle();
-		const last_button = container.querySelector(
-			'[data-path="page_1__body__0__buttons__19"][data-type="node"]'
+		const last_button = element_at(
+			container,
+			'page_1__body__0__buttons__19',
+			'node'
 		) as HTMLElement;
 		// The last button is cut off by the row but lies inside the window
 		expect(intersects_window(last_button)).toBe(true);
@@ -417,7 +420,7 @@ describe('node-selection scroll-into-view (edge gaps of off-screen arrays)', () 
 		const { container } = await render(SveditTest, { session });
 		await settle();
 		const arr = container.querySelector(
-			'[data-type="node_array"][data-path$="buttons"]'
+			'[data-type="node_array"][data-array-id$="__buttons"]'
 		) as HTMLElement;
 		expect(arr).not.toBeNull();
 		focus_canvas(container);
@@ -441,9 +444,7 @@ describe('node-selection scroll-into-view (edge gaps of off-screen arrays)', () 
 		const session = make_story_session(3);
 		const { container } = await render(SveditTest, { session });
 		await settle();
-		const body = container.querySelector(
-			'[data-type="node_array"][data-path="page_1__body"]'
-		) as HTMLElement;
+		const body = element_at(container, 'page_1__body', 'node_array') as HTMLElement;
 		expect(body).not.toBeNull();
 		focus_canvas(container);
 
@@ -481,12 +482,8 @@ describe('node-selection scroll-into-view (edge gaps of off-screen arrays)', () 
 		const session = make_story_session(3);
 		const { container } = await render(SveditTest, { session });
 		await settle();
-		const body = container.querySelector(
-			'[data-type="node_array"][data-path="page_1__body"]'
-		) as HTMLElement;
-		const node = body.querySelector(
-			'[data-path="page_1__body__0"][data-type="node"]'
-		) as HTMLElement;
+		const body = element_at(container, 'page_1__body', 'node_array') as HTMLElement;
+		const node = element_at(body, 'page_1__body__0', 'node') as HTMLElement;
 		node.style.minHeight = `${window.innerHeight * 3}px`;
 		await settle();
 		expect(node.getBoundingClientRect().height).toBeGreaterThan(window.innerHeight * 2);
@@ -601,9 +598,7 @@ describe('text caret reveal', () => {
 	}
 
 	function text_el(container: HTMLElement) {
-		return container.querySelector(
-			'[data-path="page_1__body__0__description"][data-type="text"]'
-		) as HTMLElement;
+		return element_at(container, 'page_1__body__0__description', 'text') as HTMLElement;
 	}
 
 	/** The rect of a collapsed range at a character offset of the description. */
@@ -1092,9 +1087,7 @@ describe('node caret reveal in an embedding scroller', () => {
 		canvas.focus({ preventScroll: true });
 		scroller.scrollTop = 0;
 		await settle();
-		const node_after = container.querySelector(
-			'[data-path="page_1__body__0__buttons__1"][data-type="node"]'
-		) as HTMLElement;
+		const node_after = element_at(container, 'page_1__body__0__buttons__1', 'node') as HTMLElement;
 		const s = scroller.getBoundingClientRect();
 		const before = node_after.getBoundingClientRect();
 		// Hidden by the scroller, though the window alone would show it

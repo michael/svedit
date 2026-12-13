@@ -16,14 +16,16 @@ import UnknownNode from './UnknownNode.vue';
 import {
 	serialize_path,
 	calculate_fragment_ranges,
+	copy_name,
 	fits_cardinality,
+	owner_name_of,
 	paths_equal
 } from '@svedit/core';
 import DefaultNodeGap from './NodeGap.vue';
 import DefaultNodeGapMarkers from './NodeGapMarkers.vue';
-import { vAttach } from './attach.js';
+import { vAttach, use_register } from './attach.js';
 import { EMPTY_KEY } from './node_visibility.js';
-import { item_keys, rooted_path, style_to_string } from './vue_utils.js';
+import { rooted_path, style_to_string } from './vue_utils.js';
 import type {
 	DocumentPath,
 	NodeArrayAttachmentContext,
@@ -101,8 +103,7 @@ export default defineComponent({
 			() => svedit.session.config.system_components?.node_gap_markers ?? DefaultNodeGapMarkers
 		);
 
-		// Pre-joined once per path change; reused by data-path and by every
-		// NodeGap's should_position_gap call to avoid N+1 joins per render.
+		// The path the registry publishes the array's state under
 		const path_str = computed(() => serialize_path(props.path));
 
 		// The anchor context of the owning node, if any
@@ -110,6 +111,13 @@ export default defineComponent({
 		// Rooted at the owning node, so index shifts of the owner don't re-read it
 		const rooted = rooted_path(() => props.path, owner);
 		const raw_value = computed(() => svedit.session.get(rooted.value));
+		// The array is known by its id, `<name of its node>__<property>`, never
+		// by its path: the id names its anchors and registers its element
+		// (DomIndex), and no insert above the array changes it.
+		const owner_name = computed(() => owner_name_of(svedit.session, props.path, owner));
+		const property = computed(() => String(rooted.value[rooted.value.length - 1]));
+		const array_id = computed(() => `${owner_name.value}__${property.value}`);
+		const placeholder_key = computed(() => `__ph-${array_id.value}`);
 		const node_ids = computed<NodeId[]>(() => raw_value.value.nodes);
 		const marks = computed<Mark[]>(() => raw_value.value.marks);
 		const annotations = computed<Attachment[]>(() => raw_value.value.annotations);
@@ -144,8 +152,22 @@ export default defineComponent({
 			return fragments;
 		}
 
-		// Keyed by id and occurrence, so repeated references keep stable keys
-		const keys = computed(() => item_keys(node_ids.value));
+		// Keyed by the nodes' names: the id, or `<id>__<k>` for a node the
+		// document references more than once (see `node_key_of`). While nothing
+		// is shared the ids are the keys. The array is read from the session
+		// here, not through `raw_value`: when a copy number changes, the session
+		// notifies the node that holds the mount, and its array is the same object.
+		const keys = computed((): readonly string[] => {
+			const session = svedit.session;
+			const ids = (session.get(rooted.value) as { nodes: NodeId[] }).nodes;
+			if (!session.shares_nodes) return ids;
+			const ordinals = new Map<string, number>();
+			return ids.map((id) => {
+				const ordinal = ordinals.get(id) ?? 0;
+				ordinals.set(id, ordinal + 1);
+				return copy_name(id, session.copy_number(owner_name.value, property.value, id, ordinal));
+			});
+		});
 
 		// The array carries its anchor name while its owning node does (always
 		// outside nodes), and its first two nodes carry theirs while it does
@@ -156,9 +178,15 @@ export default defineComponent({
 		// the near indexes move along when they shift.
 		const registry = svedit.visibility_registry;
 		const items = registry.create_array_state();
+		// The node id of each item, in the order of the keys. Not reactive: an
+		// item reads its own id, which it keeps while its index shifts.
+		let item_ids: readonly NodeId[] = [];
 		watch(
 			[path_str, keys],
-			([path, item_keys]) => registry.set_array_keys(items, path, item_keys),
+			([path, item_keys]) => {
+				item_ids = node_ids.value;
+				registry.set_array_keys(items, path, item_keys);
+			},
 			{ flush: 'pre', immediate: true }
 		);
 		onUnmounted(() => registry.release_array(items));
@@ -353,6 +381,21 @@ export default defineComponent({
 			item_key(node_index: number) {
 				return items.keys[node_index];
 			},
+			item_id(node_index: number) {
+				return item_ids[node_index];
+			},
+			get keys() {
+				return keys.value;
+			},
+			get path() {
+				return props.path;
+			},
+			get array_id() {
+				return array_id.value;
+			},
+			get placeholder_key() {
+				return placeholder_key.value;
+			},
 			get near() {
 				return near.value;
 			},
@@ -376,6 +419,7 @@ export default defineComponent({
 		function render_nodes(nodes_slice: NodeId[], start_index: number): VNode[] {
 			const children: VNode[] = [];
 			const count = node_ids.value.length;
+			const gap_key = `gap:${array_id.value}:`;
 			nodes_slice.forEach((id, slice_index) => {
 				const index = start_index + slice_index;
 				const node = svedit.session.get(id);
@@ -383,10 +427,11 @@ export default defineComponent({
 				const child = get_child_props(key, index, get_mark(index), get_annotation_contexts(index));
 				// The gap before a node is keyed with the node, so it stays with
 				// the node across reorders (mirrors the keyed each block that
-				// owned both the gap and the node).
+				// owned both the gap and the node), and with the array's id, which
+				// it registers under: a gap never has to check either again.
 				children.push(
 					h(NodeGap.value, {
-						key: `gap:${key}`,
+						key: `${gap_key}${key}`,
 						array_path: props.path,
 						offset: index,
 						count,
@@ -402,6 +447,16 @@ export default defineComponent({
 			});
 			return children;
 		}
+
+		// The index computes the paths when asked
+		const array_registration = use_register(
+			() => array_id.value,
+			(el) => svedit.dom_index.register_array(el, array_id.value, () => props.path)
+		);
+		const placeholder_registration = use_register(
+			() => array_id.value,
+			(el) => svedit.dom_index.register_placeholder(el, array_id.value, () => [...props.path, 0])
+		);
 
 		// We use the anchor of node_array in Overlays.vue to position the last insertion point in a horizontal layout based on the right edge of the container
 		return () => {
@@ -420,8 +475,8 @@ export default defineComponent({
 			// child, so it is laid out before every box that anchors to it. Never
 			// empty: Chrome treats an empty non-editable element as a caret stop.
 			if (svedit.editable && anchored.value) {
-				const first = count ? serialize_path([...props.path, 0]) : path_str.value;
-				const second = count >= 2 ? ` --_s: --${serialize_path([...props.path, 1])};` : '';
+				const first = count ? `--n-${keys.value[0]}` : `--a-${array_id.value}`;
+				const second = count >= 2 ? ` --_s: --n-${keys.value[1]};` : '';
 				children.push(
 					h(
 						'div',
@@ -430,7 +485,7 @@ export default defineComponent({
 							class: ['svedit-array-flow', { pair: count >= 2 }],
 							'aria-hidden': 'true',
 							contenteditable: 'false',
-							style: `anchor-name: --flow-${path_str.value}; --_array: --${path_str.value}; --_f: --${first};${second}`
+							style: `anchor-name: --flow-${array_id.value}; --_array: --a-${array_id.value}; --_f: ${first};${second}`
 						},
 						[h('span')]
 					)
@@ -438,20 +493,20 @@ export default defineComponent({
 			}
 
 			if (count === 0 && svedit.editable) {
-				const placeholder_path = serialize_path([...props.path, 0]);
 				children.push(
 					withDirectives(
 						h(
 							'div',
 							{
 								key: 'empty-node-placeholder',
+								...placeholder_registration,
 								class: 'empty-node-placeholder',
-								'data-path': placeholder_path,
 								'data-type': 'node',
-								style: `anchor-name: --${placeholder_path};`
+								style: `anchor-name: --n-${placeholder_key.value};`
 							},
 							[
 								h(NodeGap.value, {
+									key: `gap:${array_id.value}`,
 									array_path: props.path,
 									offset: 0,
 									count: 0,
@@ -498,7 +553,7 @@ export default defineComponent({
 			if (count > 0) {
 				children.push(
 					h(NodeGap.value, {
-						key: 'gap:last',
+						key: `gap:${array_id.value}:`,
 						array_path: props.path,
 						offset: count,
 						count,
@@ -522,13 +577,14 @@ export default defineComponent({
 					props.tag,
 					{
 						...rest,
+						...array_registration,
 						class: [
 							css_class,
 							{ focused: is_focused.value, 'is-full': full.value, 'at-min': at_min.value }
 						],
 						'data-type': 'node_array',
-						'data-path': path_str.value,
-						style: `${anchored.value ? `anchor-name: --${path_str.value};` : ''}${
+						'data-array-id': array_id.value,
+						style: `${anchored.value ? `anchor-name: --a-${array_id.value};` : ''}${
 							extra_style ? ` ${extra_style}` : ''
 						}`
 					},

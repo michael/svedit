@@ -3,6 +3,7 @@ import { render } from 'vitest-browser-vue';
 import { userEvent } from 'vitest/browser';
 import SveditTest from './testing_components/SveditTest.vue';
 import { settle, make_story_session } from './test_utils.js';
+import { gap_array_of, gap_offset_of } from '@svedit/demo-shared/src/test_dom.js';
 
 /**
  * Arrow keys in the first or last node gap have nowhere to go, so the caret
@@ -39,8 +40,8 @@ describe('arrow keys at the outer node gaps', () => {
 				const anchor = window.getSelection()!.anchorNode!;
 				const anchor_el = anchor instanceof Element ? anchor : anchor.parentElement!;
 				expect(anchor_el.classList.contains('svedit-selectable')).toBe(true);
-				const gap = anchor_el.closest<HTMLElement>('[data-gap-array-path="page_1__body"]');
-				expect(gap?.dataset.gapOffset).toBe(String(offset));
+				expect(gap_array_of(anchor_el)).toBe('page_1__body');
+				expect(gap_offset_of(anchor_el)).toBe(offset);
 			}
 		});
 	}

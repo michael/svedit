@@ -1,10 +1,11 @@
 /**
- * Coverage for the item keys of a node array: node id and occurrence,
- * computed in one pass over the ids.
+ * Coverage for the item keys of a node array: the nodes' names, computed in
+ * one pass over the ids.
  *
- * Keys decide which React elements survive an edit. They must stay in the
- * `id:occurrence` form (gap keys and the visibility registry use the same
- * shape) and must not cost a pass over the earlier items per item.
+ * Keys decide which React elements survive an edit. They must be the names
+ * `node_key_of` gives (gap keys, anchor names, the DOM index and the
+ * visibility registry use them) and must not cost a pass over the earlier
+ * items per item.
  */
 
 import { describe, it, expect, beforeEach } from 'vitest';
@@ -17,7 +18,8 @@ import { item_keys } from '../lib/NodeArrayProperty.js';
 import SveditTest from './testing_components/SveditTest.js';
 import SveditContextProbe from './testing_components/SveditContextProbe.js';
 import { settle, tick } from './test_utils.js';
-import type { Document, DocumentPath, NodeId } from '../lib/types.js';
+import type { Document, DocumentPath, NameSource, NodeId } from '../lib/types.js';
+import { element_at, gap_offset_of, path_str_of } from '@svedit/demo-shared/src/test_dom.js';
 
 const BODY: DocumentPath = ['page_1', 'body'];
 const text = (content: string) => ({ content, marks: [], annotations: [] });
@@ -52,23 +54,55 @@ function make_paragraph_session(n: number) {
 /** The node elements of the body, in DOM order. */
 function body_nodes(container: Element): HTMLElement[] {
 	return [
-		...container.querySelectorAll<HTMLElement>(
-			'[data-type="node_array"][data-path="page_1__body"] > [data-type="node"]'
+		...element_at(container, BODY, 'node_array')!.querySelectorAll<HTMLElement>(
+			':scope > [data-type="node"]'
 		)
 	];
 }
 
+/** A name source whose copy numbers are the ordinals, as when every mount is in one array. */
+function make_source(shares_nodes: boolean): NameSource {
+	return {
+		get: () => undefined,
+		shares_nodes,
+		copy_number: (_holder_name, _property, _id, ordinal) => ordinal
+	};
+}
+
 describe('item_keys', () => {
-	it('keys items by id and occurrence', () => {
-		expect(item_keys(['a', 'b', 'a', 'c', 'a', 'b'])).toEqual([
-			'a:0',
-			'b:0',
-			'a:1',
-			'c:0',
-			'a:2',
-			'b:1'
+	it('keys items by their ids while nothing is shared', () => {
+		const ids = ['a', 'b', 'c'];
+		expect(item_keys(make_source(false), 'page_1', 'body', ids)).toBe(ids);
+		expect(item_keys(make_source(false), 'page_1', 'body', [])).toEqual([]);
+	});
+
+	it('keys the copies of a shared node by id and copy number', () => {
+		expect(item_keys(make_source(true), 'page_1', 'body', ['a', 'b', 'a', 'c', 'a', 'b'])).toEqual([
+			'a',
+			'b',
+			'a__1',
+			'c',
+			'a__2',
+			'b__1'
 		]);
-		expect(item_keys([])).toEqual([]);
+		expect(item_keys(make_source(true), 'page_1', 'body', [])).toEqual([]);
+	});
+
+	it('asks for the copy number by owner, property, id and ordinal', () => {
+		const asked: unknown[][] = [];
+		const source: NameSource = {
+			get: () => undefined,
+			shares_nodes: true,
+			copy_number: (...args) => {
+				asked.push(args);
+				return 0;
+			}
+		};
+		expect(item_keys(source, 'story_1__1', 'buttons', ['a', 'a'])).toEqual(['a', 'a']);
+		expect(asked).toEqual([
+			['story_1__1', 'buttons', 'a', 0],
+			['story_1__1', 'buttons', 'a', 1]
+		]);
 	});
 
 	it('reads every id once', () => {
@@ -83,9 +117,9 @@ describe('item_keys', () => {
 				return Reflect.get(target, property, receiver);
 			}
 		});
-		const keys = item_keys(counted);
+		const keys = item_keys(make_source(true), 'page_1', 'body', counted);
 		expect(keys.length).toBe(n);
-		expect(keys[n - 1]).toBe(`n_99:${n / 100 - 1}`);
+		expect(keys[n - 1]).toBe(`n_99__${n / 100 - 1}`);
 		expect(reads).toBeLessThanOrEqual(n);
 	});
 });
@@ -113,7 +147,7 @@ describe('NodeArrayProperty keyed items', () => {
 		expect(after.map((el) => el.dataset.nodeId)).toEqual(['p_new', 'p_0', 'p_1', 'p_2']);
 		// The existing nodes keep their elements and follow their new index
 		expect(after.slice(1)).toEqual(before);
-		expect(after.map((el) => el.dataset.path)).toEqual([
+		expect(after.map((el) => path_str_of(el))).toEqual([
 			'page_1__body__0',
 			'page_1__body__1',
 			'page_1__body__2',
@@ -130,7 +164,7 @@ describe('NodeArrayProperty keyed items', () => {
 		tr.set(BODY, { nodes: ['p_0', 'p_2', 'p_1', 'p_2', 'p_0'], marks: [], annotations: [] });
 		session.apply(tr);
 		await settle();
-		expect(body_nodes(container).map((el) => [el.dataset.nodeId, el.dataset.path])).toEqual([
+		expect(body_nodes(container).map((el) => [el.dataset.nodeId, path_str_of(el)])).toEqual([
 			['p_0', 'page_1__body__0'],
 			['p_2', 'page_1__body__1'],
 			['p_1', 'page_1__body__2'],
@@ -159,7 +193,7 @@ describe('NodeArrayProperty keyed items', () => {
 		remove.set(BODY, { nodes: ['p_2', 'p_1', 'p_2', 'p_0'], marks: [], annotations: [] });
 		session.apply(remove);
 		await settle();
-		expect(body_nodes(container).map((el) => [el.dataset.nodeId, el.dataset.path])).toEqual([
+		expect(body_nodes(container).map((el) => [el.dataset.nodeId, path_str_of(el)])).toEqual([
 			['p_2', 'page_1__body__0'],
 			['p_1', 'page_1__body__1'],
 			['p_2', 'page_1__body__2'],
@@ -167,10 +201,10 @@ describe('NodeArrayProperty keyed items', () => {
 		]);
 		// One gap before each node and one after the last, at matching offsets
 		const gaps = [
-			...container.querySelectorAll<HTMLElement>(
-				'[data-type="node_array"][data-path="page_1__body"] > .node-gap'
+			...element_at(container, BODY, 'node_array')!.querySelectorAll<HTMLElement>(
+				':scope > .node-gap'
 			)
 		];
-		expect(gaps.map((gap) => gap.dataset.gapOffset)).toEqual(['0', '1', '2', '3', '4']);
+		expect(gaps.map((gap) => gap_offset_of(gap))).toEqual([0, 1, 2, 3, 4]);
 	});
 });

@@ -13,7 +13,6 @@
 
 <script lang="ts">
 	import { getContext } from 'svelte';
-	import { PATH_SEPARATOR } from '@svedit/core';
 	import { EMPTY_KEY } from './node_visibility.svelte.js';
 	import type {
 		DocumentPath,
@@ -104,14 +103,31 @@
 	// Only gaps with a box need their anchor references. Leaving them out
 	// elsewhere spares off-screen gaps a style change when indexes shift.
 	let has_box = $derived(positioned || is_selection_endpoint || empty);
-	// The node this gap belongs to: the first node for the gap before it, else the previous node
-	let owner_anchor = $derived(
-		`${node_array.path_str}${PATH_SEPARATOR}${offset === 0 ? 0 : offset - 1}`
-	);
-	// The last gap also needs the node before the last one, which it must not cover.
-	let before_last = $derived(
-		is_last && count >= 2 ? `;--_bl:--${node_array.path_str}${PATH_SEPARATOR}${count - 2}` : ''
-	);
+	// The gap's anchors, by the names of the nodes beside it, never by their
+	// indexes: an insert elsewhere in the array rewrites no gap. Read only
+	// while the gap has a box.
+	let anchors = $derived.by(() => {
+		if (!has_box) return null;
+		const items = node_array.items;
+		const array_id = node_array.array_id;
+		// The node after the gap (none after the last node: a name no element
+		// carries, so anchor() takes its fallback) and the node before it
+		const next = empty ? node_array.placeholder_key : item?.key;
+		const previous = item
+			? (items.prev.get(item.key) ?? undefined)
+			: empty
+				? undefined
+				: items.keys.at(-1);
+		// The node the gap belongs to: the first node for the gap before it,
+		// else the previous node; the placeholder in an empty array
+		const owner = empty ? node_array.placeholder_key : (previous ?? next);
+		// The last gap also needs the node before the last one, which it must not cover
+		const before_last = is_last && count >= 2 ? `;--_bl:--n-${items.keys.at(-2)}` : '';
+		return {
+			vars: `--_ref:--n-${owner};--_next:--n-${next ?? '__no-anchor'};--_array:--a-${array_id};--_flow:--flow-${array_id}${before_last}`,
+			name: `--g-${owner}-${offset === 0 ? 'before' : 'after'}`
+		};
+	});
 </script>
 
 {#if svedit.editable}
@@ -125,18 +141,20 @@
 		class:full
 		class:selection-endpoint={is_selection_endpoint}
 		data-type={offset === 0 ? 'gap-before' : 'gap-after'}
-		data-gap-array-path={node_array.path_str}
-		data-gap-offset={offset}
-		style={has_box
-			? `--_ref:--${owner_anchor};--_next:--${node_array.path_str}${PATH_SEPARATOR}${offset};--_array:--${node_array.path_str};--_flow:--flow-${node_array.path_str}${before_last}`
-			: undefined}
+		style={anchors?.vars}
+		{@attach (el: HTMLElement) =>
+			svedit.dom_index.register_gap(
+				el,
+				node_array.array_id,
+				item?.key ?? '',
+				() => node_array.path,
+				() => offset
+			)}
 	>
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
 		<div
 			class="svedit-selectable"
-			style={has_box
-				? `anchor-name:--g-${owner_anchor}-${offset === 0 ? 'gap-before' : 'gap-after'}`
-				: undefined}
+			style={anchors ? `anchor-name:${anchors.name}` : undefined}
 			onpointerdown={cycle_z_index}
 		>
 			<br />
