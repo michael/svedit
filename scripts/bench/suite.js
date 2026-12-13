@@ -226,7 +226,8 @@
 		'scroll',
 		'paste',
 		'delete',
-		'undo'
+		'undo',
+		'enter_start'
 	];
 
 	async function run({ nodes: node_count, benches = BENCHES }) {
@@ -507,6 +508,28 @@
 			const undo_ms = await measure(harness, () => ops.undo(session));
 			expect(body_length() === length, 'the deleted nodes were not restored');
 			if (enabled.has('undo')) record('undo', undo_ms);
+			await quiesce();
+		});
+
+		// Enter at the end of the first text node: every node after it moves one
+		// index down. Runs last, so the benchmarks above keep their document.
+		await step(['enter_start'], async () => {
+			const ids = ops.get(session, body).nodes;
+			const index = ids.findIndex((id) => ops.is_text_node(session, ops.get(session, id)));
+			expect(index !== -1, 'no text node in the document body');
+			const path = [...body, index, 'content'];
+			const length = ops.get(session, path).content.length;
+			ops.set_selection(session, {
+				type: 'text',
+				path,
+				anchor_offset: length,
+				focus_offset: length
+			});
+			await harness.settle();
+			const before = body_length();
+			for (let i = 0; i < 20; i++)
+				record('enter_start', await measure(harness, () => ops.break_text_node(session)));
+			expect(body_length() === before + 20, 'not one new node per keystroke');
 			await quiesce();
 		});
 

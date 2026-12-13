@@ -29,6 +29,7 @@ lists and image grids, see `scripts/bench/suite.js`) in each binding's productio
 | `caret`               | Moving a text caret one character                                                  |
 | `type`                | Inserting one character, like typing                                               |
 | `enter`               | Splitting the last text node                                                       |
+| `enter_start`         | Splitting the first text node, so every block after it moves one index down        |
 | `select_all`          | Selecting every top-level block                                                    |
 | `resize`              | Relayout after changing the editor width                                           |
 | `scroll`              | Rendering work of the frames one scroll step causes (90th percentile)              |
