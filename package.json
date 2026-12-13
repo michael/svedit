@@ -1,7 +1,7 @@
 {
 	"name": "svedit-workspace",
 	"private": true,
-	"version": "0.16.3",
+	"version": "0.17.0",
 	"packageManager": "pnpm@12.8.1",
 	"license": "MIT",
 	"type": "module",

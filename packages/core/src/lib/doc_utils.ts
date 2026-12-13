@@ -162,7 +162,8 @@ const RANGE_TYPE_KEYS = [
 ] as const;
 
 /**
- * Validate a document schema: property names, enumerated string values,
+ * Validate a document schema: property names (path segments that do not
+ * start with an underscore), enumerated string values,
  * integer bounds, referenced node types (never range types in node_types),
  * and mark/annotation type kinds.
  *
@@ -175,6 +176,13 @@ export function validate_document_schema(document_schema: DocumentSchema): void 
 			const fail = (message: string) => {
 				throw new Error(`Node type "${node_type}" property "${prop_name}" ${message}`);
 			};
+			// A property is named `<node name>__<property>`, which splits back only
+			// while the `__` between the two parts is the first one in the name
+			if (prop_name.startsWith('_')) {
+				fail(
+					`must not start with an underscore: "<node id>__${prop_name}" would not split back into the id and the property name.`
+				);
+			}
 
 			if (prop_def.type === 'string' && prop_def.values !== undefined) {
 				const { values } = prop_def;
@@ -365,17 +373,25 @@ const PRIMITIVE_VALIDATORS: Record<PrimitiveType, (value: any) => boolean> = {
 	integer_array: (value) => Array.isArray(value) && value.every(Number.isInteger)
 };
 
+const ID_RULES =
+	'Node ids must be non-empty strings that start with a letter or underscore, contain only letters, numbers, underscores, or dashes, must not contain "__" and must not end with an underscore.';
+
+/**
+ * Whether a string can be a node id. An id must not end with an underscore:
+ * `<id>__<property>` splits back only while the `__` between the two parts is
+ * the first one in the name.
+ */
 export function is_id_valid(id: string): boolean {
-	return typeof id === 'string' && id.length > 0 && is_path_string_segment_valid(id);
+	return (
+		typeof id === 'string' && id.length > 0 && is_path_string_segment_valid(id) && !id.endsWith('_')
+	);
 }
 
 /** Generate a node id with config.generate_id (or a random UUID-based id). */
 export function generate_id(config: SessionConfig): string {
 	const id = config?.generate_id ? config.generate_id() : `node_${crypto.randomUUID()}`;
 	if (!is_id_valid(id)) {
-		throw new Error(
-			`Generated node id ${JSON.stringify(id)} is invalid. Node ids must be non-empty strings that start with a letter or underscore, contain only letters, numbers, underscores, or dashes, and must not contain "__".`
-		);
+		throw new Error(`Generated node id ${JSON.stringify(id)} is invalid. ${ID_RULES}`);
 	}
 	return id;
 }
@@ -396,7 +412,7 @@ export function validate_node(
 	{ require_references = true }: { require_references?: boolean } = {}
 ): void {
 	const id = node.id;
-	if (!is_id_valid(id)) throw new Error(`Node ${id} has an invalid id.`);
+	if (!is_id_valid(id)) throw new Error(`Node ${id} has an invalid id. ${ID_RULES}`);
 	if (!node.type || !schema[node.type])
 		throw new Error(`Node ${id} has an invalid type: ${node.type}`);
 
@@ -565,10 +581,10 @@ export function is_node_type_insertable(
  */
 export function validate_document(doc: Document, schema: DocumentSchema): void {
 	if (!is_id_valid(doc.document_id))
-		throw new Error(`Document ${doc.document_id} has an invalid id.`);
+		throw new Error(`Document ${doc.document_id} has an invalid id. ${ID_RULES}`);
 	for (const [node_id, node] of Object.entries(doc.nodes)) {
 		if (!is_id_valid(node_id))
-			throw new Error(`Document node map contains an invalid id: ${node_id}.`);
+			throw new Error(`Document node map contains an invalid id: ${node_id}. ${ID_RULES}`);
 		if (node.id !== node_id) {
 			throw new Error(`Document node map key ${node_id} does not match node id ${node.id}.`);
 		}

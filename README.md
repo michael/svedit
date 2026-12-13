@@ -526,6 +526,9 @@ Because Svedit also uses these IDs in HTML ids, document paths, and CSS selector
 - It must start with a letter (`A-Z`, `a-z`) or underscore (`_`).
 - After the first character, it may contain letters, numbers, underscores, or dashes.
 - It must not contain Svedit's path separator `__`.
+- It must not end with an underscore.
+
+Schema property names follow the same character rules, with two differences: a property name must start with a letter (not an underscore), and it may end with an underscore. `validate_document_schema` rejects a schema that breaks them. Together the rules keep the names Svedit builds from ids and property names distinct (see [Anchor names](#anchor-names)): node `a_` with property `x` and node `a` with property `_x` would otherwise both be named `a___x`.
 
 An id from another system that breaks these rules, such as a DID (`did:plc:ewvi7nxzyoun6zhxrhs64oiz`, where `:` is not allowed here and is no CSS identifier character), has to be mapped by your own code before it enters the document. Svedit does not escape ids.
 
@@ -546,6 +549,7 @@ Invalid examples:
 | `'1_page'`  | Starts with a number                                |
 | `'page.1'`  | `.` is not allowed                                  |
 | `'page__1'` | `__` is reserved as Svedit's path separator         |
+| `'page_'`   | Ends with an underscore                             |
 
 The `doc.nodes` map key must also match the node's own `id`:
 
@@ -720,7 +724,8 @@ Documents need a config object that tells Svedit how to render and manipulate yo
 
 ```js
 const session_config = {
-	// ID generator for creating new nodes
+	// ID generator for creating new nodes. The stock nanoid alphabet can
+	// produce ids Svedit rejects (see "Node IDs"); the demos use letters only.
 	generate_id: () => nanoid(),
 
 	// User-land overlays and optional system component overrides
@@ -1278,9 +1283,9 @@ function SaveButton({ session }) {
 	useVersion(session);
 	const has_unsaved_changes = last_saved_doc
 		? // Compare current doc reference against last saved
-		  last_saved_doc !== session.doc
+			last_saved_doc !== session.doc
 		: // No save yet — use undo history as indicator
-		  session.can_undo;
+			session.can_undo;
 
 	function save() {
 		// ... save to server ...
@@ -2838,7 +2843,7 @@ Every node has a name that is unique in the document: its id, or `<id>__<k>` for
 | Text or custom property | `anchor-name: --p-<name>__<property>`            | `property_anchor_name(session, path)` |
 | Node array              | `data-array-id="<name>__<property>"`, `--a-<id>` | `array_anchor_name(session, path)`    |
 
-Nodes and properties carry their anchor name only while they are near the viewport or hold the selection, since every anchor name costs each layout pass. Node ids must not contain `__`, which separates the parts of a name; a document with such an id is rejected when it is validated.
+Nodes and properties carry their anchor name only while they are near the viewport or hold the selection, since every anchor name costs each layout pass. Node ids must not contain `__`, which separates the parts of a name, or end with an underscore, and property names must start with a letter (see [Node IDs](#node-ids)); a document or schema that breaks these rules is rejected when it is validated. So a name splits at its first `__`, and since a property name cannot be a number, `<id>__<k>` is never the name of a property.
 
 > **Breaking change.** No element carries a path any more, and the path-based anchor names are gone. See "No paths in the DOM" under [Other changes](#other-changes).
 
@@ -3033,6 +3038,7 @@ Earlier versions of the demos put `position: relative` on a node array whose emp
 - **Splice ops.** History entries and change events can contain `splice` ops. Hosts that read the ops in `session.history` or `on_change` must handle them, or replay them with `apply_ops` (see [Splice ops](#splice-ops)).
 - **Inserters are optional.** `break_text_node` and `insert_default_node` used to throw `No inserter function available for node type '…'` when the target type had no inserter. They now build the node from schema defaults. `insert_default_node` in an array without a default type now returns `false` with a warning instead of throwing.
 - **Schema checks.** `validate_document_schema` rejects mark and annotation types in `node_types`, and `validate_document` rejects reference cycles. Documents that relied on either no longer load.
+- **Stricter ids and property names.** A node id must not end with an underscore, and a schema property name must not start with one (see [Node IDs](#node-ids)). `validate_document` and `validate_document_schema` reject documents and schemas that break these rules, and so does the `Session` constructor: rename such ids and properties before loading. A `generate_id` whose alphabet contains `_` must not return an id that ends with it.
 - **Anchor names in React and Vue.** Like Svelte, the React and Vue editors now name nodes, properties and node arrays only near the viewport or around the selection. Overlays that anchored to a far node by name find no anchor; anchor them to the selection (see the `overlays` entry under [Config](#config)).
 - **Dev reload hold.** In `vite dev` an editor with edits now holds hot updates until you reload (see [Edits survive code changes in development](#edits-survive-code-changes-in-development)); opt out with `hold_dev_reloads: false`.
 

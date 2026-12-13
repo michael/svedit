@@ -295,7 +295,9 @@ export function deserialize_path(serialized_path: string): DocumentPath {
 /**
  * The name of copy `copy` of the node `id`: the id itself for the first copy
  * in reading order, `<id>__<copy>` for the ones after it. An id never
- * contains `__`, so the name splits back without ambiguity.
+ * contains `__` or ends with an underscore, and a property name starts with
+ * a letter, so the name splits back without ambiguity and is no property's
+ * name (`<id>__<property>`).
  */
 export function copy_name(id: NodeId, copy: number): string {
 	return copy === 0 ? id : `${id}${PATH_SEPARATOR}${copy}`;

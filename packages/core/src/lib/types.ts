@@ -7,7 +7,7 @@ import type Session from './Session.js';
  *
  * Node ids must be valid Svedit path string segments: they must start with
  * a letter or underscore, contain only letters, numbers, underscores, or
- * dashes, and must not contain `__`.
+ * dashes, must not contain `__` and must not end with an underscore.
  */
 export type NodeId = string;
 
