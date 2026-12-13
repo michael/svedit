@@ -1,4 +1,4 @@
-import { useNode } from '@svedit/react';
+import { node_key_of, useNode, useSvedit } from '@svedit/react';
 import type { MarkComponentProps } from '@svedit/react';
 import type { Nodes } from '@svedit/demo-shared/src/demo_schema.js';
 import './Section.css';
@@ -9,8 +9,9 @@ import './Section.css';
  */
 export default function Section({ path, content, children }: MarkComponentProps) {
 	const node = useNode<Nodes['section']>(path);
+	const name = useSvedit((context) => node_key_of(context.session, path));
 	return (
-		<section id={node.id} className="section" data-node-id={node.id}>
+		<section id={name} className="section" data-node-id={node.id}>
 			{children ?? content}
 		</section>
 	);

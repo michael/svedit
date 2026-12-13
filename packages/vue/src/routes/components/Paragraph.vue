@@ -5,23 +5,30 @@ import type { DocumentPath } from '@svedit/vue';
 defineProps<{ path: DocumentPath }>();
 </script>
 
+<!-- No wrapper around the text property, to keep the number of DOM nodes to a
+     minimum. The node carries the padding and the paragraph the measure, so
+     the padding stays outside the text property's box, which the toolbar and
+     the popovers anchor to (the headings get the same box from their wrapper). -->
 <template>
-	<Node :path="path">
-		<div class="text max-w-screen-lg mx-auto w-full">
-			<TextProperty tag="p" class="body" :path="[...path, 'content']" placeholder="Paragraph" />
-		</div>
+	<Node :path="path" class="paragraph-block">
+		<TextProperty
+			tag="p"
+			class="paragraph-text body"
+			:path="[...path, 'content']"
+			placeholder="Paragraph"
+		/>
 	</Node>
 </template>
 
-<style scoped>
-/* Child combinator: Vue also applies this component's scoped styles to the
-   root element of child components, and TextProperty's root has the class
-   `text` too, so a plain `.text` would pad the text property as well. */
-.node-paragraph > .text {
-	padding-inline-start: max(var(--s-10), env(safe-area-inset-left, 0px));
-	padding-inline-end: max(var(--s-10), env(safe-area-inset-right, 0px));
-	padding-block-start: max(var(--s-10), env(safe-area-inset-top, 0px));
-	padding-block-end: max(var(--s-10), env(safe-area-inset-bottom, 0px));
+<style>
+.paragraph-block {
 	padding: var(--s-6);
+}
+/* The measure of the headings' `max-w-screen-lg` wrapper, less the
+   padding that wrapper holds inside it. */
+.paragraph-text {
+	width: 100%;
+	max-width: calc(1024px - 2 * var(--s-6));
+	margin-inline: auto;
 }
 </style>

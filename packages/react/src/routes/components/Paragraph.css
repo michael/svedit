@@ -1,0 +1,10 @@
+.paragraph-block {
+	padding: var(--s-6);
+}
+/* The measure of the headings' `max-w-screen-lg` wrapper, less the
+   padding that wrapper holds inside it. */
+.paragraph-text {
+	width: 100%;
+	max-width: calc(1024px - 2 * var(--s-6));
+	margin-inline: auto;
+}

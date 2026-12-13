@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import { node_key_of } from 'svedit';
 	import type { DocumentPath } from 'svedit';
 	import { get_svedit_context } from '../svedit_context.js';
 	import type { Nodes } from '@svedit/demo-shared/src/demo_schema.js';
@@ -10,7 +11,7 @@
 	let node: Nodes['section'] = $derived(svedit.session.get(path));
 </script>
 
-<section id={node.id} class="section" data-node-id={node.id}>
+<section id={node_key_of(svedit.session, path)} class="section" data-node-id={node.id}>
 	{#if children}
 		{@render children()}
 	{:else}

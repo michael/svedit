@@ -21,6 +21,13 @@ const demo_doc = create_demo_doc(
 
 export default function create_demo_session(): AppSession {
 	const document_with_defaults = fill_document_defaults(demo_doc, document_schema);
-	const session = new Session(document_schema, document_with_defaults, app_config);
+	// `?nocull` positions every gap on the page at once, for measuring the demo
+	// against another build.
+	const culling =
+		typeof window === 'undefined' || !new URLSearchParams(window.location.search).has('nocull');
+	const session = new Session(document_schema, document_with_defaults, {
+		...app_config,
+		visibility_culling: culling
+	});
 	return session;
 }

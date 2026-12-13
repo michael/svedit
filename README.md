@@ -2844,7 +2844,7 @@ Things to know:
 The CSS classes Svedit adds are the same in all bindings: `svedit`, `svedit-canvas`, `svedit-selectable` on the editor, `node-<type>` plus the mark/annotation range classes on every node wrapper, `node-gap`, and the `[data-type]`, `[data-node-id]` and `[data-array-id]` attributes. How you write your own component styles differs:
 
 - **Svelte:** `<style>` blocks are scoped per component; use `:global(...)` to reach into Svedit's markup.
-- **React:** there are no scoped styles. Each component imports a colocated `.css` file, and selectors are qualified with a component-specific class (for example `.node-paragraph > .text`). The `node-<type>` class that `<Node>` adds is the natural hook for this.
+- **React:** there are no scoped styles. Each component imports a colocated `.css` file, and selectors are qualified with a component-specific class (for example `.node-heading_1 > .text`). The `node-<type>` class that `<Node>` adds is the natural hook for this.
 - **Vue:** `<style scoped>` adds a `data-v-*` attribute to the last compound selector; use `:deep(...)` where Svelte would use a trailing `:global()`, and an unscoped `<style>` block for rules that must be global. The library's toolbar styles are global because the toolbar's reusable snippets are functional components, which don't carry the parent's scope id.
 
 ## Framework differences at a glance

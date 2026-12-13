@@ -259,6 +259,18 @@ branch's own geometry differences (the seam for overlapping nodes, the dashed li
   Link and Highlight, the playground table's needs, and whatever of `demo_config` survives stage 2.
 - Exit: the three demos match each other in the oracle; differences against `main` are explained.
 
+**Result (2026-12-13).** Done.
+
+- The branch changed 12 demo files outside the playground and labs. Already present on the combined
+  line: ids on Link and Highlight, Story's `buttons-wrap`, the anchor names in Toolbar and
+  LinkActionOverlay, `LevelStepCommand` in the keymap.
+- Ported to the three demos: Paragraph without its wrapper (the node carries the padding, the `<p>` the
+  measure), ids by `node_key_of` on Code, Emphasis, Strong and Section, `?nocull` in `demo_session.ts`.
+- Oracle: no difference before and after in the three bindings, none between the bindings. Against
+  the branch's demo capture the differences are the stage document's image (99px from story_5 down), a
+  shorter list item (24px more below the list) and marker widths that round to 16px.
+- Tests: core 467, Svelte 335, React 289, Vue 294.
+
 ### 5. Docs and remaining tests
 
 - README sections of the branch, rewritten for the monorepo; `docs/insertion-geometry.md`, the lab and

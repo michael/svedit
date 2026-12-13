@@ -70,7 +70,7 @@ the Session subclass with this framework's reactivity, node visibility and eleme
 
 **Component authoring:**
 
-- Components are function components in `.tsx` files with colocated `.css` files. There are no scoped styles: qualify selectors with a component-specific class (e.g. `.node-paragraph > .text`) instead.
+- Components are function components in `.tsx` files with colocated `.css` files. There are no scoped styles: qualify selectors with a component-specific class (e.g. `.node-heading_1 > .text`) instead.
 - Components whose DOM is read by the selection mapping (TextProperty, NodeArrayProperty, Node, CustomProperty, NodeGapMarkers) must render their children flat, without wrapper elements, so the DOM-to-model selection mapping can walk the child nodes.
 - Element lifecycle hooks use the `useAttach` hook (`src/lib/attach.ts`), the equivalent of Svelte's `{@attach}`; it returns a ref callback whose React 19 cleanup runs on unmount or when the key changes.
 - Reactive state lives in plain fields on `Session` and the editor context; every reassignment notifies a `Store` (`src/lib/reactive.ts`). Components read reactive state through `useSvedit(selector)` / `useNode(path)` / `useSnapshot`, never by relying on context identity or parent re-renders. Document and selection values are plain objects.
