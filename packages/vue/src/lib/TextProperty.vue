@@ -49,7 +49,7 @@ export default defineComponent({
 
 		// Rooted at the owning node, so index shifts of the owner don't re-read it
 		const rooted = rooted_path(() => props.path, owner);
-		// Its node's name and its own name its anchor and register its element
+		// Named after its node, so its anchor and registration hold when the path shifts
 		const owner_name = computed(() => owner_name_of(svedit.session, props.path, owner));
 		const property = computed(() => String(rooted.value[rooted.value.length - 1]));
 		const registration = use_register(

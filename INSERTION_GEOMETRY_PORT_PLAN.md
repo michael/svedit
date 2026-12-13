@@ -155,7 +155,7 @@ an enclosing array flows the same way (in CSS), frames are gone.
 - Exit: selection mapping, keyed rendering, anchor name and shared node tests green in all four suites;
   Enter at the start no slower than at the end in each binding, by the stage 0 bench.
 
-**Results (2026-12-13).** Tests: core 461, Svelte 256, React 277, Vue 261, all green; `pnpm lint`,
+**Results (2026-12-13).** Tests: core 463, Svelte 277, React 262, Vue 267, all green; `pnpm lint`,
 `pnpm check` and `pnpm build` green. Gap oracle: 0 differences over 8 states against the capture taken
 before the stage, and 0 between Svelte and React and between Svelte and Vue. Benchmark against the
 combined line (`25d8b0e`), 2,000 blocks, 3 cycles, median per keystroke:

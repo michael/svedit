@@ -113,7 +113,7 @@ let focus_returned_by_pointer = false;
 // let is_mobile = computed(() => is_mobile_browser());
 // let is_chrome_desktop = computed(() => is_chrome_desktop_browser());
 
-const context: SveditContext<S> & { dom_index: DomIndex } = {
+const context: SveditContext<S> = {
 	get session() {
 		return props.session;
 	},

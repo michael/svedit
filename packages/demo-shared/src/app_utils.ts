@@ -256,9 +256,7 @@ export function get_closest_switchable_type(
  * Get the current cycle node state, including compatible target types.
  *
  */
-export function get_cycle_node_state(
-	session: AppSession
-): {
+export function get_cycle_node_state(session: AppSession): {
 	node: DocumentNode;
 	node_array_path: DocumentPath;
 	node_index: number;
@@ -285,7 +283,7 @@ export function get_cycle_node_state(
 		? cycle_ordered_types
 		: cycle_ordered_types.filter((node_type: string) =>
 				have_same_property_schema(session.schema, node.type, node_type)
-		  );
+			);
 
 	return { ...closest_switchable_type, available_types };
 }
@@ -293,7 +291,7 @@ export function get_cycle_node_state(
 /** Return the ordered layout IDs declared by a node's layout property. */
 export function get_node_layouts(session: AppSession, node_type: string): readonly string[] {
 	const layout_property = session.schema[node_type]?.properties.layout;
-	return layout_property?.type === 'string' ? layout_property.values ?? [] : [];
+	return layout_property?.type === 'string' ? (layout_property.values ?? []) : [];
 }
 
 /**

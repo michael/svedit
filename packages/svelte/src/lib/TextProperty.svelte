@@ -33,7 +33,7 @@
 	// Rooted at the owning node, so index shifts of the owner don't re-read it
 	const root = new Stable(() => root_path(path, owner), paths_equal);
 	let rooted = $derived(root.current);
-	// Its node's name and its own name its anchor and register its element
+	// Named after its node, so its anchor and registration hold when the path shifts
 	const owner_name = new Stable(() => owner_name_of(svedit.session, path, owner));
 	let property = $derived(String(rooted[rooted.length - 1]));
 	let text: Text = $derived(svedit.session.get(rooted));

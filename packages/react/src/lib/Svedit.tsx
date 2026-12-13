@@ -538,7 +538,7 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 			state.canvas_el = el ?? undefined;
 			// Makes the index the one of this canvas, for the selection mapping
 			state.detach_index?.();
-			state.detach_index = el ? context.dom_index!.attach(el) : undefined;
+			state.detach_index = el ? context.dom_index.attach(el) : undefined;
 			// Descendants rendered before the ref attached; wake readers of
 			// `context.canvas_el`.
 			store.notify();

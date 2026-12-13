@@ -89,7 +89,7 @@ export default function TextProperty({
 	const owner = useContext(NodeAnchorContext);
 	// Carries its anchor name along with its node
 	const anchored = useOwnerAnchored(owner);
-	// Its node's name and its own name its anchor and register its element
+	// Named after its node, so its anchor and registration hold when the path shifts
 	const owner_name = useOwnerName(svedit, path, owner);
 	const property = String(path[path.length - 1]);
 	const anchor_name = `--p-${owner_name}__${property}`;

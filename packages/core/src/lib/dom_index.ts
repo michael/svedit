@@ -82,16 +82,6 @@ export function gap_of(element: Element | null | undefined): GapPosition | null 
 	return null;
 }
 
-/** The registered gap element an element is or lies inside. */
-export function gap_element_of(element: Element | null | undefined): HTMLElement | null {
-	for (let el = element; el; el = el.parentElement) {
-		const entry = entries.get(el);
-		if (!entry) continue;
-		return entry.kind === 'gap' ? (el as HTMLElement) : null;
-	}
-	return null;
-}
-
 export class DomIndex {
 	#source: () => NameSource;
 	#slots = new Map<string, HTMLElement>();

@@ -15,7 +15,7 @@
 	const svedit = getContext<SveditRenderContext>('svedit');
 	const owner = getContext<NodeRenderContext | undefined>('node_anchor');
 	let anchored = $derived(owner?.anchored ?? true);
-	// Its node's name and its own name its anchor and register its element
+	// Named after its node, so its anchor and registration hold when the path shifts
 	const owner_name = new Stable(() => owner_name_of(svedit.session, path, owner));
 	let property = $derived(String(path[path.length - 1]));
 </script>

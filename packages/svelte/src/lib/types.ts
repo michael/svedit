@@ -107,13 +107,16 @@ export type SveditProps<S extends DocumentSchema = DocumentSchema> = {
 export type SveditContext<S extends DocumentSchema = DocumentSchema> = EditorContext<S> & {
 	session: Session<S>;
 	visibility_registry?: VisibilityRegistryApi;
+	/**
+	 * Maps the editor's elements to paths and back. A custom gap or marker
+	 * registers its element here (`register_gap`, `register_marker`).
+	 */
+	dom_index: DomIndex;
 };
 
 /** Internal descendant context after Svedit's visibility registry is installed. */
 export type SveditRenderContext<S extends DocumentSchema = DocumentSchema> = SveditContext<S> & {
 	visibility_registry: VisibilityRegistryApi;
-	/** Maps the editor's elements to paths and back, see DomIndex */
-	dom_index: DomIndex;
 };
 
 /** Internal context shared by a node array and its rendered child nodes. */

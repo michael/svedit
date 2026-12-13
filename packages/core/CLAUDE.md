@@ -83,6 +83,11 @@ Every tracked read and every notification names a key. Besides one key per field
 - `focus:<id>`: the selection while it lies in the node (`selection_in`, `selection_at`). Moving the caret
   notifies only the nodes the selection enters, moves within or leaves.
 
+A node's name (`node_key_at`, `node_key_of`) is its id, or `<id>__<k>` for a later copy of a node the document
+references more than once. Copy numbers have no key of their own: a name is computed while reading the node
+that holds the reference, so when a copy number changes, `#rebuild_copies` notifies `node:<holder>` although
+that node object is unchanged. `shares_nodes` and `copy_number` track nothing by themselves.
+
 `#commit` swaps in a new document and notifies the keys of the nodes a transaction touched; `#update_focus`
 moves the `focus` key when the selection changes or its path resolves to another node. A new key must be
 notified wherever its value can change, or readers go stale without any error.

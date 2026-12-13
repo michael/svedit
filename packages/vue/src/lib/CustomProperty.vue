@@ -26,7 +26,7 @@ export default defineComponent({
 		// Carries its anchor name along with its node
 		const owner = inject<NodeAnchorContext | undefined>('node_anchor', undefined);
 		const anchored = computed(() => owner?.anchored ?? true);
-		// Its node's name and its own name its anchor and register its element
+		// Named after its node, so its anchor and registration hold when the path shifts
 		const owner_name = computed(() => owner_name_of(svedit.session, props.path, owner));
 		const property = computed(() => String(props.path[props.path.length - 1]));
 		const registration = use_register(

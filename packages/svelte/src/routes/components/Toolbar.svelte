@@ -184,7 +184,7 @@
 	// Anchor for the floating toolbar. Every selectable element exposes
 	// an anchor name (node_anchor_name, property_anchor_name), so the toolbar attaches to the element
 	// owning the current selection with pure CSS anchor positioning.
-	// last_node_anchor (multi-node only) is the last selected node's path,
+	// last_node_anchor (multi-node only) is the last selected node's anchor name,
 	// exposed as --last-selected-node-anchor for a position-try fallback.
 	let floating_anchor = $derived.by(
 		(): {

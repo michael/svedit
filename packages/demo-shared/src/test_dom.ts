@@ -16,7 +16,7 @@ const to_path = (path: DocumentPath | string): DocumentPath =>
 function index_of(scope: Element) {
 	const canvas_el = scope.matches('.svedit-canvas')
 		? scope
-		: scope.querySelector('.svedit-canvas') ?? scope.closest('.svedit-canvas');
+		: (scope.querySelector('.svedit-canvas') ?? scope.closest('.svedit-canvas'));
 	const index = dom_index_of(canvas_el);
 	if (!index) throw new Error('No editor is rendered in this element');
 	return index;

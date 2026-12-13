@@ -181,14 +181,16 @@ export type SveditContext<S extends DocumentSchema = DocumentSchema> = {
 	/** Change counter of the context's own state. */
 	version: number;
 	visibility_registry?: VisibilityRegistryApi;
-	/** Maps the editor's elements to paths and back, see DomIndex */
-	dom_index?: DomIndex;
+	/**
+	 * Maps the editor's elements to paths and back. A custom gap or marker
+	 * registers its element here (`register_gap`, `register_marker`).
+	 */
+	dom_index: DomIndex;
 };
 
 /** Internal descendant context after Svedit's visibility registry is installed. */
 export type SveditRenderContext<S extends DocumentSchema = DocumentSchema> = SveditContext<S> & {
 	visibility_registry: VisibilityRegistryApi;
-	dom_index: DomIndex;
 };
 
 /** A React component registered in `config.node_components` or `config.system_components`. */
