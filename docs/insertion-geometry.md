@@ -51,7 +51,7 @@ Across the flow axis a gap spans the reference node's edges, or the edges of the
 
 In a column (`--row: 0`) a gap between two nodes is centred on the whitespace between them and is at least `--node-caret-gap-min-size` high. An edge gap reaches `--node-caret-edge-gap` outward from its node, clamped by the containing block or by the element `--node-caret-boundary` names.
 
-The general rules handle both flows with a multiplier: `--_R` is 1 in a row and `--_C` is 1 in a column, and `+ var(--_R) * 9999999px` inside a `min()` switches a column branch off in a row. A column is the common case, so a second set of rules inside `@container style(--row: 0)` states the column insets without the row terms. They give the same boxes. The query matches a literal `--row: 0` only; anything else, and a browser without style queries on custom properties, keeps the general rules.
+The general rules handle both flows with a multiplier: `--_R` is 1 in a row and `--_C` is 1 in a column, and `+ var(--_R) * 9999999px` inside a `min()` switches a column branch off in a row. A column is the common case, so a second set of rules inside `@container style(--row: 0)` states the column insets without the row terms. They give the same boxes. The query matches a literal `--row: 0` only; anything else, and a browser without style queries on custom properties, keeps the general rules. Inside the same query a marker sets the quantities that only a row reads to `initial`, each file the ones it declares, because a marker declares them on the box it positions and each one is substituted again on every layout pass. `pnpm lint:row-resets` fails when a column rule reads a name that is reset, or when a row-only name has no reset.
 
 ### Row flow, in flow coordinates
 
@@ -95,7 +95,7 @@ The rule is framework-free: `packages/core/src/lib/nesting.ts`.
 - `active_arrays` picks the innermost one and the nearest enclosing one that flows the other way. In a table a caret in a cell activates the row's cells and the table's rows.
 - While no array is active, the document's top-level array is.
 
-Each binding's visibility registry holds the active arrays by array id (`is_active`, `activate_selection` in `node_visibility.svelte.ts`). It reads an array's axis from its computed `--row` and reads it again when the array resizes or the window does, so a layout that turns at a breakpoint re-activates.
+Each binding's visibility registry holds the active arrays by array id (`is_active`, `activate_selection` in `node_visibility.svelte.ts`). It reads an array's axis from its computed `--row` and reads it again when the array resizes or the window does, so a layout that turns at a breakpoint re-activates. Svelte and Vue choose the active arrays before they render, so a selection that a transaction places inside an array it creates finds no element to read; the registry chooses again when it first reads the axis of an array the selection is in. React chooses after the commit.
 
 ### The same-axis test is CSS
 
@@ -110,7 +110,7 @@ The file is one of three shared stylesheets (`svedit-animations.css`, `svedit-co
 
 ### Reaching a hidden gap
 
-- **A press on empty space.** `arrays_under_press` (core) finds the arrays a press may mean: the array itself for a press on its box, or a node's own arrays for a press on the node's box. The binding renders those arrays as active (`force_active`), asks the browser which gap is under the pointer (`gap_at_point`), and puts them back before anything paints. Nothing is measured in script; the gaps' own CSS decides. Svelte and React do this synchronously in `pointerdown`. Vue lands the press after `nextTick`, still before the `mousedown` of the same press, so a consumer sees no difference.
+- **A press on empty space.** `arrays_under_press` (core) finds the arrays a press may mean: the array itself for a press on its box, or a node's own arrays for a press on the node's box. A press on a control inside that node or array (a link, a button, a form field or its `<label>`, a `<summary>`, an element with the role of one, anything with a `tabindex` that takes the keyboard focus) is the control's; an island that is only `contenteditable="false"` is empty space. The binding renders those arrays as active (`force_active`), asks the browser which gap is under the pointer (`gap_at_point`), and puts them back before anything paints. Nothing is measured in script; the gaps' own CSS decides. Svelte and React do this synchronously. Vue lands the press after `nextTick`, still before the `mousedown` of a mouse press, so a consumer sees no difference. A mouse press lands on `pointerdown`, here and on a `data-select="node"` region. A finger or a pen may be starting a scroll, so its press lands only as a tap: once the browser has sent both the `pointerup` and the `mousedown` of the press, in either order. A scroll that starts on an array's padding or on a region moves no caret. Vue looks the gap of a lifted finger up on its `pointerup`, as the `mousedown` after it cannot wait for a render.
 - **Escape** selects the parent (`SelectParentCommand`).
 - **The arrow keys** step one level where levels meet (`LevelStepCommand` in core). The demos and the playground bind it in their keymaps; the editor does not bind it itself.
 
@@ -121,7 +121,7 @@ Nodes that overlap (a fanned deck) leave no whitespace, and the centre of the ov
 - By default, the leading edge of the next node, which paints over the previous one.
 - While the previous node is lifted, that node's trailing edge. A consumer lifts the node that holds the selection and selected nodes (`[data-holds-selection]`, `[data-selected]`) with a `z-index`, and raises the two z-index tokens above it (see "Overlapping nodes" in the README).
 
-`lifts_previous` in `NodeGap.svelte` decides it and sets `--_pf: 1` inline; `NodeGapMarkers.svelte` decides the same from the same two nodes. They must agree, or the marker is drawn on one seam and the click lands on the other. Selected nodes share one lift, so between two selected neighbours the later one is on top: the seam moves only when the previous node is lifted and the next one is not selected.
+The visibility registry decides it (`lifts_previous`), for the gap and for its marker alike, and each sets `--_pf: 1` inline: asked in one place, the marker is never drawn on one seam while the click lands on the other. Selected nodes share one lift, so between two selected neighbours the later one is on top: the seam moves only when the previous node is lifted and the next one is not selected.
 
 In the insets the seam is one term: half the overlap, negative while the nodes overlap and 0 in whitespace, added or subtracted by `--_pf`.
 
@@ -208,7 +208,7 @@ The view never carries an index. A path holds indexes, and an index changes for 
 
 Run these in order. The first that fails is the cheapest to read.
 
-1. **`pnpm lint`.** `lint:styles` proves the three bindings' gap CSS reads the same; `lint:css-values` checks declaration values. Change a style in all three bindings.
+1. **`pnpm lint`.** `lint:styles` proves the three bindings' gap CSS reads the same; `lint:css-values` checks declaration values. `lint:row-resets` checks the column resets of the markers' row quantities. Change a style in all three bindings.
 2. **Substituted size**, after any change to an inset: `node scripts/css_expand.mjs … --max 5000` (README, "Measuring how large gap CSS substitutes").
 3. **The gap oracle.** `scripts/gap_oracle.js` records the box and the paint properties of every marker, hit area, caret, selection overlay and placeholder, with their pseudo-element boxes. Capture before and after, then diff:
 

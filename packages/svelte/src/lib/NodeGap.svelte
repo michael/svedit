@@ -13,6 +13,7 @@
 
 <script lang="ts">
 	import { getContext } from 'svelte';
+	import { should_position_gap } from '@svedit/core';
 	import { EMPTY_KEY } from './node_visibility.svelte.js';
 	import type {
 		DocumentPath,
@@ -90,12 +91,15 @@
 	let near = $derived.by(() => {
 		if (!svedit.editable) return false;
 		const items = node_array.items;
-		if (empty) return items.near.has(EMPTY_KEY);
-		if (!item) return items.near.has(items.keys.at(-1)!) && items.edge?.last === true;
-		const previous = items.prev.get(item.key);
-		if (previous === undefined) return false;
-		if (previous === null) return items.near.has(item.key) && items.edge?.first === true;
-		return items.near.has(previous) && items.near.has(item.key);
+		// An empty array's gap has no node before it, and reads no keys
+		const previous = empty ? undefined : item ? items.prev.get(item.key) : items.keys.at(-1);
+		if (item && previous === undefined) return false;
+		const next = empty ? EMPTY_KEY : item?.key;
+		return should_position_gap(
+			empty ? 'empty' : !item ? 'last' : previous === null ? 'first' : 'mid',
+			(side) => items.near.has((side === 'before' ? previous : next)!),
+			() => items.edge
+		);
 	});
 	// Which gaps show.
 	//
@@ -136,23 +140,15 @@
 	// Only gaps with a box need their anchor references. Leaving them out
 	// elsewhere spares off-screen gaps a style change when indexes shift.
 	let has_box = $derived(positioned || is_selection_endpoint || empty);
-	// Between two overlapping nodes the seam is the leading edge of the one
-	// painted on top: the next node, or the previous node while a consumer
-	// lifts it, which one does for the node that holds the selection and for
-	// selected nodes. Selected nodes share one lift, so of two selected
-	// neighbours the later one is on top: only the last node of a selected
-	// range moves the seam after it. The marker decides the same from the
-	// same two nodes (NodeGapMarkers). A gap between two nodes only, and read
-	// only while positioned, so a gap off screen reads no selection state.
+	// Whether the seam between two overlapping nodes is the trailing edge of
+	// the node before the gap (the registry's `lifts_previous`, which the
+	// marker asks too). A gap between two nodes only, and read only while
+	// positioned, so a gap off screen reads no selection state.
 	let lifts_previous = $derived.by(() => {
 		if (!positioned || !item) return false;
 		const previous = node_array.items.prev.get(item.key);
 		if (!previous) return false;
-		const registry = svedit.visibility_registry;
-		return (
-			(registry.holds_selection(previous) || registry.is_selected(previous)) &&
-			!registry.is_selected(item.key)
-		);
+		return svedit.visibility_registry.lifts_previous(previous, item.key);
 	});
 	// The gap's anchors, by the names of the nodes beside it, never by their
 	// indexes: an insert elsewhere in the array rewrites no gap. Read only
@@ -581,6 +577,35 @@
 	 * rules above, which are correct in every flow.
 	 */
 	@container style(--row: 0) {
+		/* The quantities declared above that only a row reads. A marker declares
+		   them on the box it positions, where each one is substituted again on
+		   every layout pass. NodeGapMarkers resets its own. */
+		:global(:where(.gap-marker)) {
+			--_eg: initial;
+			--_x-t: initial;
+			--_x-b: initial;
+			--_d: initial;
+			--_cb-end: initial;
+			--_bc: initial;
+			--_bw: initial;
+			--_b-start: initial;
+			--_b-end: initial;
+			--_pc: initial;
+			--_nc: initial;
+			--_pw: initial;
+			--_nw: initial;
+			--_along: initial;
+			--_same: initial;
+			--_pe: initial;
+			--_ns: initial;
+			--_e1: initial;
+			--_e2: initial;
+			--_e: initial;
+			--_as: initial;
+			--_o2: initial;
+			--_ae: initial;
+			--_ovz: initial;
+		}
 		:global(
 			:where(.node-gap.positioned.gap-after:not(.last) .svedit-selectable, .gap-marker.gap-mid)
 		) {

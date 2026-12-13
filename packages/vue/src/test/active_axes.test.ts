@@ -8,7 +8,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { render } from 'vitest-browser-vue';
-import { nesting_axes_doc } from '@svedit/demo-shared/src/nesting_fixture.js';
+import { nesting_axes_doc, nf_array, nf_text } from '@svedit/demo-shared/src/nesting_fixture.js';
 import type { Selection } from '../lib/types.js';
 import NestingStage from './testing_components/NestingStage.vue';
 import { make_nesting_session } from './nesting_session.js';
@@ -83,6 +83,33 @@ describe('edge gaps', () => {
 			body: [true, false],
 			rows: [false, false],
 			cells_0: [true, true]
+		});
+	});
+
+	it('activates across the axis for a selection placed in an array its transaction creates', async () => {
+		const session = make_session();
+		const { container } = await render(NestingStage, { props: { session } });
+		await settle();
+		const tr = session.tr;
+		tr.create({ id: 'cell_2_0', type: 'nf_cell', content: nf_text('2.0') });
+		tr.create({ id: 'cell_2_1', type: 'nf_cell', content: nf_text('2.1') });
+		tr.create({ id: 'row_2', type: 'nf_row', cells: nf_array(['cell_2_0', 'cell_2_1']) });
+		tr.set(['table_1', 'rows'], nf_array(['row_0', 'row_1', 'row_2']));
+		tr.set_selection({
+			type: 'node',
+			path: ['page_1', 'body', 0, 'rows', 2, 'cells'],
+			anchor_offset: 1,
+			focus_offset: 1
+		});
+		session.apply(tr);
+		await settle();
+		expect({
+			cells_2: edge_gaps(container, 'row_2__cells'),
+			rows: edge_gaps(container, 'table_1__rows')
+		}).toEqual({
+			cells_2: [true, true],
+			// The rows flow across the new cells, so they are active with them.
+			rows: [true, true]
 		});
 	});
 

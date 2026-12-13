@@ -11,9 +11,9 @@
  */
 
 import { gap_of } from './dom_index.js';
-import { is_form_field_event } from './utils.js';
+import { caret_side, is_form_field_event, node_key_at, node_keys_of } from './utils.js';
 import type { GapPosition } from './dom_index.js';
-import type { DocumentPath, Selection } from './types.js';
+import type { DocumentPath, NameSource, Selection } from './types.js';
 
 export type FlowAxis = 'row' | 'column';
 
@@ -38,6 +38,85 @@ export function selection_array_paths(selection: Selection | null): DocumentPath
 }
 
 /**
+ * Why an item is pinned: it holds the selection (`holds`, see
+ * selection_holds), lies inside a node selection (`selected`, or
+ * `selected_end` for its first and last item), lies next to a node caret
+ * (`caret_before` / `caret_after`, see caret_side), or borders an expanded
+ * node selection (`pinned`). All but `selected` keep the item's anchor
+ * name wherever it is; the items inside a node selection are named only
+ * while near the viewport, so selecting thousands of nodes costs what the
+ * visible ones cost.
+ */
+export type SelectionPin =
+	'pinned' | 'selected' | 'selected_end' | 'holds' | 'caret_before' | 'caret_after';
+
+/**
+ * The items holding or containing a selection, by item key, which keep
+ * their anchor names wherever they are: the items along the selection path
+ * (which hold it), and the items around a node selection, of which the ones
+ * inside are selected and the two around a node caret mark its sides.
+ */
+export function get_selection_pins(
+	selection: Selection | null,
+	source: NameSource
+): Map<string, SelectionPin> {
+	const pins = new Map<string, SelectionPin>();
+	if (!selection) return pins;
+	const path = selection.path;
+	try {
+		for (let index = 1; index < path.length; index++) {
+			const segment = path[index];
+			if (typeof segment !== 'number') continue;
+			const key = node_key_at(source, path.slice(0, index), segment);
+			if (key !== undefined) pins.set(key, 'holds');
+		}
+		if (selection.type === 'node') {
+			const start = Math.min(selection.anchor_offset, selection.focus_offset);
+			const end = Math.max(selection.anchor_offset, selection.focus_offset);
+			const keys = node_keys_of(source, path);
+			for (let index = Math.max(0, start - 1); index <= end && index < keys.length; index++) {
+				const side = start === end ? caret_side(selection, [...path, index]) : null;
+				const pin: SelectionPin =
+					index >= start && index < end
+						? index === start || index === end - 1
+							? 'selected_end'
+							: 'selected'
+						: side
+							? `caret_${side}`
+							: 'pinned';
+				pins.set(keys[index], pin);
+			}
+		}
+	} catch {
+		// A selection that no longer resolves (e.g. after `session.doc = ...`) pins nothing more
+	}
+	return pins;
+}
+
+/** Where a gap is in its array: its only one, before the first node, after the last, or between two. */
+export type GapKind = 'empty' | 'first' | 'last' | 'mid';
+
+/**
+ * Whether a gap is near enough to the viewport to get a box. A gap between
+ * two nodes needs both near. An edge gap needs its node near and at the
+ * array's edge: a scrolled row hides the edge gap of a node that has not
+ * reached the edge, which no intersection with the viewport tells. `is_near`
+ * answers for the node before or after the gap (the placeholder is after
+ * an empty array's gap); it and `edge` are asked only for what the kind
+ * needs, so a reactive caller depends on nothing else.
+ */
+export function should_position_gap(
+	kind: GapKind,
+	is_near: (side: 'before' | 'after') => boolean,
+	edge: () => { first: boolean; last: boolean } | undefined
+): boolean {
+	if (kind === 'empty') return is_near('after');
+	if (kind === 'first') return is_near('after') && edge()?.first === true;
+	if (kind === 'last') return is_near('before') && edge()?.last === true;
+	return is_near('before') && is_near('after');
+}
+
+/**
  * The active arrays among the arrays a selection is in (outermost first):
  * the innermost one, and the nearest enclosing one that flows the other
  * way, like a table's rows around a row's cells. An axis not known yet
@@ -56,11 +135,37 @@ export function active_arrays<T>(arrays: T[], axis_of: (array: T) => FlowAxis | 
 }
 
 /**
+ * What a press operates instead of the space it covers: links, buttons,
+ * form fields and their labels, elements with the role of one, and whatever
+ * else takes the keyboard focus. A label around no field and an island that
+ * is only not editable (a decoration, an image wrapper) operate nothing.
+ */
+const INTERACTIVE = [
+	'a[href]',
+	'button',
+	'input',
+	'select',
+	'textarea',
+	'summary',
+	'label[for]',
+	'label:has(input, select, textarea, button)',
+	'[role="button"]',
+	'[role="link"]',
+	'[role="checkbox"]',
+	'[role="switch"]',
+	'[role="tab"]',
+	'[role="menuitem"]',
+	'[role="option"]',
+	'[tabindex]:not([tabindex="-1"])'
+].join(', ');
+
+/**
  * The node arrays whose hidden gaps a press may be meant for. The press is
  * on empty space of the nearest node or node array around its target: the
  * array itself, or the node's own arrays. Empty for a press on text, a
- * custom property, a gap or a form field, a press outside the canvas,
- * another button and a press with a modifier key (shift-click extends the
+ * custom property, a gap or a form field, a press on a control inside that
+ * node or array (see INTERACTIVE), a press outside the canvas, another
+ * button and a press with a modifier key (shift-click extends the
  * selection).
  */
 export function arrays_under_press(
@@ -77,6 +182,8 @@ export function arrays_under_press(
 	}
 	const holder = target.closest<HTMLElement>('[data-type="node"], [data-type="node_array"]');
 	if (!holder || !canvas_el.contains(holder)) return [];
+	const control = target.closest(INTERACTIVE);
+	if (control && control !== holder && holder.contains(control)) return [];
 	if (holder.dataset.type === 'node_array') return [holder];
 	return [...holder.querySelectorAll<HTMLElement>('[data-type="node_array"]')].filter(
 		(el) => el.parentElement?.closest('[data-type="node"]') === holder

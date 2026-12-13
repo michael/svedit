@@ -261,7 +261,9 @@ describe('canvas events', () => {
 		// caret and focuses the canvas
 		const title_el = element_at(container, TITLE, 'text') as HTMLElement;
 		const text_node = first_text_node(title_el);
-		title_el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+		title_el.dispatchEvent(
+			new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' })
+		);
 		window.getSelection()!.collapse(text_node, 3);
 		if (document.activeElement !== canvas) canvas.focus();
 		await settle();

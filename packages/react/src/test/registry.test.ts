@@ -9,6 +9,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { render } from 'vitest-browser-react';
 import { createElement } from 'react';
+import { flushSync } from 'react-dom';
 import { Session } from '@svedit/core';
 import { document_schema } from '@svedit/demo-shared/src/demo_schema.js';
 import { app_config } from '../routes/demo_config.js';
@@ -121,6 +122,20 @@ describe('Visibility registry', () => {
 		expect(gap_at(container, 'page_1__body', 1)?.classList.contains('positioned')).toBe(true);
 	});
 
+	it('starts a new node near beside a near one, before it is measured', async () => {
+		const session = make_paragraph_session(COUNT);
+		const { container } = await render(createElement(SveditTest, { session }));
+		await settle();
+
+		flushSync(() => insert_paragraph_at(session, 1, 'p_new'));
+		// No microtask has run yet, so the new node is not measured: the gaps
+		// around it have their boxes from the near node beside it
+		expect(gap_at(container, 'page_1__body', 1)?.classList.contains('positioned')).toBe(true);
+		expect(gap_at(container, 'page_1__body', 2)?.classList.contains('positioned')).toBe(true);
+		await settle();
+		expect(gap_at(container, 'page_1__body', 2)?.classList.contains('positioned')).toBe(true);
+	});
+
 	it('measures new nodes in one batch after the update', async () => {
 		const session = make_paragraph_session(COUNT);
 		await render(createElement(SveditTest, { session }));
@@ -146,5 +161,37 @@ describe('Visibility registry', () => {
 
 		expect(observes, 'observer registrations').toBeLessThanOrEqual(2 * ids.length);
 		expect(rects, 'rect reads of nodes').toBeLessThanOrEqual(ids.length);
+	});
+});
+
+describe('the registry of an editor that is gone', () => {
+	it('leaves no window listener behind when an element still attaches', async () => {
+		const listeners = new Set<unknown>();
+		const add = window.addEventListener;
+		const remove = window.removeEventListener;
+		window.addEventListener = function (this: Window, ...args: Parameters<typeof add>) {
+			if (args[0] === 'resize') listeners.add(args[1]);
+			return add.apply(this, args);
+		} as typeof add;
+		window.removeEventListener = function (this: Window, ...args: Parameters<typeof remove>) {
+			if (args[0] === 'resize') listeners.delete(args[1]);
+			return remove.apply(this, args);
+		} as typeof remove;
+		try {
+			const session = make_paragraph_session(3);
+			const { unmount } = await render(createElement(SveditTest, { session }));
+			await settle();
+			const registry = (globalThis as any).__svedit_ctx_for_test.visibility_registry;
+			expect(listeners.size, 'while mounted').toBeGreaterThan(0);
+			await unmount();
+			await settle();
+			expect(listeners.size, 'after the unmount').toBe(0);
+			const detach = registry.track_node(null, 'late')(document.createElement('div'));
+			detach();
+			expect(listeners.size, 'after a late attachment').toBe(0);
+		} finally {
+			window.addEventListener = add;
+			window.removeEventListener = remove;
+		}
 	});
 });

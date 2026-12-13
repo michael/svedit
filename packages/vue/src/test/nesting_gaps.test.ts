@@ -144,6 +144,7 @@ describe('gaps of nested arrays', () => {
 		const list = element_at(container, LIST, 'node_array')!.parentElement!;
 		const press = async (init: PointerEventInit) => {
 			const down = new PointerEvent('pointerdown', {
+				pointerType: 'mouse',
 				bubbles: true,
 				cancelable: true,
 				button: 0,
@@ -202,7 +203,9 @@ describe('gaps of nested arrays', () => {
 			clientX: list.getBoundingClientRect().left + dx,
 			clientY: list.getBoundingClientRect().top + dy
 		};
-		list.parentElement!.dispatchEvent(new PointerEvent('pointerdown', init));
+		list.parentElement!.dispatchEvent(
+			new PointerEvent('pointerdown', { ...init, pointerType: 'mouse' })
+		);
 		await settle();
 		const mouse = new MouseEvent('mousedown', init);
 		list.parentElement!.dispatchEvent(mouse);

@@ -303,6 +303,47 @@ branch's own geometry differences (the seam for overlapping nodes, the dashed li
   rendered result: correctness, cross-binding consistency, and a reader's pass over docs and comments.
   They review again after the fixes.
 
+**Result (2026-12-13).** Done, except other browsers.
+
+- Benchmark against `origin/main` (`c714c484`), branch / main:
+
+  |                | Svelte 2k | Svelte 6k | React 2k | React 6k | Vue 2k |
+  | -------------- | --------- | --------- | -------- | -------- | ------ |
+  | mount          | 1.08      | 1.05      | 0.94     | 0.96     | 0.88   |
+  | layout         | 1.03      | 1.04      | 0.37     | 0.20     | 0.37   |
+  | caret          | 0.45      | 0.51      | 0.23     | 0.63     | 0.06   |
+  | type           | 0.71      | 0.91      | 0.22     | 0.38     | 0.02   |
+  | enter          | 0.89      | 0.96      | 0.69     | 0.60     | 0.10   |
+  | select all     | 0.57      | 0.56      | 0.70     | 0.67     | 0.66   |
+  | resize         | 0.85      | 1.06      | 0.60     | 0.41     | 0.52   |
+  | scroll         | 1.00      | 0.85      | 0.81     | 0.67     | 0.78   |
+  | paste          | 0.96      | 1.09      | 0.77     | 0.67     | 0.18   |
+  | delete         | 0.83      | 1.08      | 0.69     | 0.47     | 0.86   |
+  | undo           | 1.01      | 0.96      | 0.83     | 0.54     | 0.88   |
+  | enter at start | 0.88      | 0.90      | 0.64     | 0.43     | 0.81   |
+  | heap           | 1.16      | 1.16      | 1.46     | 1.48     | 1.31   |
+
+  Vue at 6,000 blocks has no comparison: `main` does not finish the suite within five minutes there.
+
+- Performance round. Column markers re-substituted the row-only custom properties on every layout
+  pass; each style file now resets its own in column arrays, and `pnpm lint:row-resets` guards the
+  lists (Svelte layout 1.16 to 1.03 times `main`). In Vue an equal path handed down by a parent
+  re-render queued a job per item of the array; the array keeps its path until it changes (delete,
+  undo and Enter at the start 1.2 to 0.85 times `main`).
+- Open against `main`: Svelte mount 1.05 to 1.08 times (registration by name, a second attachment per
+  node); heap 1.16 to 1.48 times (per-node and per-gap state of the names and the active arrays); JS
+  1.14 to 1.24 times.
+- Reviews: correctness, cross-binding consistency, standards and spec, each in a fresh session, then
+  a second round on the fixes. Acted on: forced arrays restored in a `finally`; touch and pen presses
+  land only on a tap; a press on a control in node chrome is left alone; a freshly inserted nested
+  array finds its cross-axis partner; the resize listener is not re-added after unmount; shared
+  logic moved to core (`get_selection_pins`, `should_position_gap`, the stray-caret dev warning).
+- React and Vue gained the Svelte-only tests and server-render tests. The oracle on the shared
+  fixture (6 documents, 19 states, 343 boxes) shows no difference between the bindings.
+- The exercise sweep (`VITE_EXERCISE=1`) passes.
+- Not done: Firefox, Safari and real touch or pen devices. Nothing here drives them.
+- Tests: core 477, Svelte 360, React 328, Vue 337.
+
 ### 7. Ready for the pull request
 
 - Rebase onto current `origin/main`; resolve; rerun everything.

@@ -145,5 +145,5 @@ gap oracle capture (`oracle_capture.svelte.test.ts`) are skipped unless `VITE_EX
   every gap), `/lab/nesting` (`src/routes/lab/nesting`) and `/perftest/lab` (`src/routes/perftest/lab`).
 - The geometry tests render the playground's components (`testing_components/LabNestingTest.svelte`). Find elements
   by path with `@svedit/demo-shared/src/test_dom.js`; no element carries `data-path`.
-- An oracle run labelled `<run>` writes `.vitest/oracle/svelte/<run>/` (the demo), `<run>-playground/` and
-  `<run>-lab/`. Diff each pair of directories on its own.
+- An oracle run labelled `<run>` writes `.vitest/oracle/svelte/<run>/` (the demo), `<run>-playground/`,
+  `<run>-lab/` and `<run>-fixture/`. Diff each pair of directories on its own.

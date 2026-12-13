@@ -21,7 +21,8 @@ the Session subclass with this framework's reactivity, node visibility and eleme
 **Testing:**
 
 - `pnpm test:unit` - Run browser tests with Vitest in watch mode
-- `pnpm test` - Run the browser tests once
+- `pnpm test` - Run the tests once: the browser tests in headless Chromium (vitest project `browser`) and a
+  server-render test in Node (project `ssr`, `src/test/ssr.test.ts`)
 - `pnpm check` - Type-check with vue-tsc
 
 **Testing Guidelines:**
@@ -147,4 +148,4 @@ Content is defined through schemas that specify:
   fixture `packages/demo-shared/src/nesting_fixture.ts` (styles in `nesting_fixture.css`), rendered by
   `src/test/testing_components/NestingFixture.vue`. `src/test/nesting_session.ts` builds its session.
 - An oracle run labelled `<run>` (`VITE_ORACLE=<run>`, `src/test/oracle_capture.test.ts`) writes `.vitest/oracle/vue/<run>/`, over
-  the demo document. Compare it with Svelte's with `node scripts/oracle_diff.mjs … --ignore class`.
+  the demo document, and `<run>-fixture/`, over the documents of the nesting fixture. Compare each with Svelte's with `node scripts/oracle_diff.mjs … --ignore class`.

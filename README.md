@@ -761,12 +761,14 @@ const session_config = {
 - **`generate_id`** - Function that generates unique IDs for new nodes (defaults to `node_${crypto.randomUUID()}`)
 - **`node_components`** - Maps each node type from your schema to a component (a Svelte component, a React component or a Vue component, depending on the binding)
 - **`system_components`** - Optional overrides for internal editor components and a slot for your own overlays:
+
   - `overlays` — A component rendered inside `<Svedit>` but outside the content canvas. Use it to add floating UI like link editors, image toolbars, or annotation popovers that appear near the current selection. Nodes and their properties carry an anchor name while they hold or contain the selection, or are near the viewport, so overlays can attach to the selection with CSS anchor positioning: `node_anchor_name(session, path)` and `property_anchor_name(session, path)` return the names (see [Anchor names](#anchor-names)) (a node component can move its node's name to a descendant, see [Moving a node's anchor](#moving-a-nodes-anchor)). See `Overlays` in the demos ([Svelte](packages/svelte/src/routes/components/Overlays.svelte), [React](packages/react/src/routes/components/Overlays.tsx), [Vue](packages/vue/src/routes/components/Overlays.vue)).
 
     `.svedit` is `position: relative`, so it is the containing block of everything rendered inside it, your overlays included. Absolutely positioned overlays resolve percentage insets and `position-try` / `position-area` fallbacks against the editor's box, not the viewport, and in a scrolling pane they scroll with the content. `.svedit` does not create a stacking context, so an overlay's `z-index` still competes with the rest of your page. Use `position: fixed` for an overlay that should be placed relative to the viewport.
 
   - `node_gap`, `node_gap_markers`, `node_selection_markers` — Override the default system components if you need custom visuals for node gaps or selection indicators. See also [Mastering contenteditable](#mastering-contenteditable). Both gap components receive a `full` prop while the array is full (see [Cardinality in the view](#cardinality-in-the-view)). A gap that holds an endpoint of a node selection carries the class `selection-endpoint` and keeps a 0×0 box even while culled, because the browser moves a selection endpoint out of a `display: none` element on the next drag or shift+click. A custom `node_gap` that culls must keep such a gap rendered (a 0×0 box is enough). In Svelte and Vue a custom gap finds the array's node selection in the `node_array_meta` context (`node_selection`); React passes `is_selection_endpoint` as a prop. A custom gap or marker also registers its element with the editor, the way the default components do (`register_gap` and `register_marker` on the editor context's `dom_index`): the selection mapping finds a gap through that registration, and by the classes `node-gap` and `gap-marker`.
   - `node_gap_tools` — A component rendered inside the active node gap marker, next to the caret. Use it for gap-scoped tools like an insert button: it inherits the `--row` orientation variable from the node array, and it appears and disappears together with the caret. Receives `{ path, offset, is_first, is_last }` (see the `NodeGapToolsProps` type). The marker has `pointer-events: none`, so interactive tools must set `pointer-events: auto`. See `GapInsertTool` in the demos.
+
 - **`inserters`** - Optional functions that create blank nodes of a type and set up the selection. A type without an inserter is built from its schema defaults (`insert_node_of_type`): a text node gets the caret at its start, any other node is left selected. Write an inserter only when defaults are not enough, for example to seed a container with a first child or to put the caret somewhere else. An inserter is called with `(tr, content?)` at a node selection; it may return `false` to refuse, and should then leave the transaction unchanged (check `can_insert_nodes(tr)` before creating nodes, and the result of `tr.insert_nodes`). `insert_default_node`, `break_text_node` and `insert_node_of_type` all go through it. Without an inserter, `break_text_node` splits only into a text node: if the array's default type is not a text node, the break returns `false`, because the text after the caret would have nowhere to go. A type that schema defaults can't build (for example a `node` property or a `datetime` without a `default`) needs an inserter; inserting it without one throws an error naming `config.inserters['<type>']`, before anything changes. Use `is_node_type_insertable(schema, config, type)` to show insert UI only for types that can be inserted, and [`check_config_completeness`](#checking-a-config-for-completeness) to find types that need one.
 - **`create_commands_and_keymap`** - Factory function that creates commands and keybindings for an editor instance
 - **`handle_media_paste(session, pasted_media)`** - Optional handler for pasted files. You can upload/process files, replace an existing media property, or return a node payload to insert new content. (`handle_image_paste` is still accepted as a legacy alias.)
@@ -1276,9 +1278,9 @@ function SaveButton({ session }) {
 	useVersion(session);
 	const has_unsaved_changes = last_saved_doc
 		? // Compare current doc reference against last saved
-			last_saved_doc !== session.doc
+		  last_saved_doc !== session.doc
 		: // No save yet — use undo history as indicator
-			session.can_undo;
+		  session.can_undo;
 
 	function save() {
 		// ... save to server ...
@@ -2231,7 +2233,7 @@ Object-like nodes (cards, notes, pins, media) are easier to handle when a click 
 </Node>
 ```
 
-A primary-button press on the marked region selects its node (the nearest `data-type="node"` element at or above the region) as a node selection in its parent node array. The selection is set before the canvas takes focus, so on iOS the virtual keyboard stays closed.
+A primary-button press on the marked region selects its node (the nearest `data-type="node"` element at or above the region) as a node selection in its parent node array. The selection is set before the canvas takes focus, so on iOS the virtual keyboard stays closed. A mouse selects on the press. A finger or a pen may be starting a scroll, so it selects once the press is a tap.
 
 The press keeps its native behaviour, and selects nothing, when:
 
@@ -3073,9 +3075,10 @@ pnpm dev:svelte     # http://localhost:5173/
 pnpm dev:react      # http://localhost:5173/react/
 pnpm dev:vue        # http://localhost:5173/vue/
 pnpm check          # type-check all packages
-pnpm lint           # prettier + eslint, all packages, plus pnpm lint:styles and pnpm lint:css-values
+pnpm lint           # prettier + eslint, all packages, plus pnpm lint:styles, lint:css-values and lint:row-resets
 pnpm lint:styles    # fails if a component's styles drifted apart between the bindings
 pnpm lint:css-values # fails on a comment inside a CSS declaration value in a library style
+pnpm lint:row-resets # fails when the column resets of the gap markers' row quantities are wrong
 pnpm test           # the core and the three binding suites in headless Chromium (plus a Svelte server-render test in Node), one package at a time
 pnpm test:headed    # the same with the browser window visible
 pnpm build:lib      # publishable builds into each package's dist/
@@ -3101,7 +3104,7 @@ the editor under test. Both commands also work inside a single package.
 When changing core behaviour, run all four test suites: a change that is fine for one framework's reactivity
 can break another's.
 
-The Svelte package also runs a server-rendering test in a second vitest project (`ssr`, a node environment without a DOM, see `packages/svelte/vitest.config.js`). It renders the editor with `svelte/server` and checks that the document comes out complete, so code that only works in a browser fails in `pnpm test` instead of only in the prerendered build. Both `pnpm test` and `pnpm --filter svedit test` run it along with the browser suites; `pnpm exec vitest --run --project ssr` inside `packages/svelte` runs it alone.
+Each binding also runs a server-rendering test in a second vitest project (`ssr`, a node environment without a DOM, see the package's vitest config). It renders the editor with `svelte/server`, `react-dom/server` or `vue/server-renderer` and checks that the document comes out complete, so code that only works in a browser fails in `pnpm test` instead of only in the prerendered build. `pnpm test`, at the root or in a package, runs it along with the browser suites; `pnpm exec vitest --run --project ssr` inside a binding's package runs it alone.
 
 #### Exercise sweep (opt-in)
 
@@ -3137,7 +3140,7 @@ node scripts/oracle_diff.mjs .vitest/oracle/svelte/before .vitest/oracle/svelte/
 
 The Svelte capture also records the playground and the nesting lab, to `.vitest/oracle/svelte/<run>-playground/` and `.vitest/oracle/svelte/<run>-lab/`. They hold the layouts the demo has none of: decks, stacks, wrapping rows, a table, arrays nested five deep. Diff each pair of directories on its own.
 
-React and Vue have the same capture over the demo document (`pnpm --filter @svedit/react exec vitest run src/test/oracle_capture.test.ts`, likewise `@svedit/vue`). All three use the same document, a 1280x900 viewport, the bundled JetBrains Mono, culling off, transitions and animations off and the brand colours pinned, so captures also compare across bindings: `node scripts/oracle_diff.mjs .vitest/oracle/svelte/main .vitest/oracle/react/main --ignore class`. Pass `--ignore class` there, because the node caret's class differs by design (`caret` in Svelte and Vue, `svedit-caret` in React).
+React and Vue have the same capture over the demo document (`pnpm --filter @svedit/react exec vitest run src/test/oracle_capture.test.ts`, likewise `@svedit/vue`). All three also record the documents of the shared nesting fixture (`packages/demo-shared/src/nesting_fixture.ts`), to `.vitest/oracle/<binding>/<run>-fixture/`. All three use the same document, a 1280x900 viewport, the bundled JetBrains Mono, culling off, transitions and animations off and the brand colours pinned, so captures also compare across bindings: `node scripts/oracle_diff.mjs .vitest/oracle/svelte/main .vitest/oracle/react/main --ignore class`. Pass `--ignore class` there, because the node caret's class differs by design (`caret` in Svelte and Vue, `svedit-caret` in React).
 
 `oracle_diff.mjs` counts the differences by box kind and property (`--detail N` prints examples, `--ignore prop,prop` skips properties) and exits 1 when the captures differ, so it can gate a script. A box is keyed by its array's id (`<owner node id>__<property>`) and its slot among the array's nodes, and a capture records what an anchor points at instead of the anchor's name, so two builds that name their elements differently still compare. Captures depend on the browser's layout engine; compare runs from the same machine and browser. `scripts/gap_oracle.js` also works pasted into a browser console (`__oracle_capture()`, `__oracle_save_base()`, `__oracle_check()`).
 
@@ -3160,7 +3163,7 @@ node scripts/css_expand.mjs packages/svelte/src/lib/NodeGap.svelte \
   packages/svelte/src/lib/NodeGapMarkers.svelte gap-marker gap-mid -- left right --max 5000
 ```
 
-Pass every file whose rules apply to the element: they are read in the order given, as one style sheet. A marker's insets are declared in `NodeGap.svelte` and its `--_near` and `--_far` in `NodeGapMarkers.svelte`, so either file alone fails or under-reports. The classes name the element; every rule that applies to them contributes its declarations (by importance, specificity and order). Pass `START END` after a single file to read only a line range, which you need when a file states a property once per `@container` or `@media` condition, because conditions are ignored. Names the rules do not define (inline style variables, inherited properties) are listed as unresolved and expand to their fallback or `0`; give them values with `--define --name=value`. Selector lists inside `:is()`, `:where()`, `:global()` and `:deep()` count as alternatives, as in a top-level list. `--max N` exits 1 when an expansion is longer than N characters or when no matching rule declares a property, so a selector the script cannot match never passes, `--json` prints one object per property, and `--wrap` puts each substitution in parentheses. The script is a development aid and not part of `pnpm lint`.
+Pass every file whose rules apply to the element: they are read in the order given, as one style sheet. A marker's insets are declared in `NodeGap.svelte` and its `--_near` and `--_far` in `NodeGapMarkers.svelte`, so either file alone fails or under-reports. The classes name the element; every rule that applies to them contributes its declarations (by importance, specificity and order). A rule inside `@container style(--name: value)` counts only when `--define` gives that name that value, so a column's insets are read with `--define --row=0` and a row's without it. Pass `START END` after a single file to read only a line range, which you need when a file states a property once per `@media` or size `@container` condition, because those conditions are ignored. Names the rules do not define (inline style variables, inherited properties) are listed as unresolved and expand to their fallback or `0`; give them values with `--define --name=value`. Selector lists inside `:is()`, `:where()`, `:global()` and `:deep()` count as alternatives, as in a top-level list. `--max N` exits 1 when an expansion is longer than N characters or when no matching rule declares a property, so a selector the script cannot match never passes, `--json` prints one object per property, and `--wrap` puts each substitution in parentheses. The script is a development aid and not part of `pnpm lint`.
 
 ### Publishing
 

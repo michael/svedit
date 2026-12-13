@@ -87,6 +87,8 @@ type Locals = {
 	// Set by a press that landed in a hidden gap (see hidden_gap_selection),
 	// consumed by the mousedown of that press.
 	landed_in_hidden_gap: boolean;
+	// The press of a finger or a pen that has not landed yet (see land_press)
+	press: { pointer_id: number; lifted: boolean; mouse_down: boolean } | null;
 	// Set when a click returns focus to the canvas from an element inside it
 	// (an input, a <summary>). The browser places the clicked caret, so the
 	// render on refocus must not put the old selection back over it. The
@@ -142,6 +144,7 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 		local_move_pending: false,
 		pointer_down_inside: false,
 		landed_in_hidden_gap: false,
+		press: null,
 		focus_returned_by_pointer: false
 	}).current;
 
@@ -574,14 +577,18 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 		handle_canvas_blur();
 	};
 
-	// A press on a region marked data-select="node" selects its node. The
-	// selection is committed before the canvas takes focus, so the focus
+	// A press on a region marked data-select="node" selects its node, and a
+	// press in empty space lands in the gap there (see hidden_gap_selection).
+	// The selection is committed before the canvas takes focus, so the focus
 	// already sees the node selection (inputmode "none": no virtual keyboard
 	// on iOS).
-	const on_pointer_down = (event: PointerEvent<HTMLDivElement>) => {
-		locals.pointer_down_inside = true;
-		locals.landed_in_hidden_gap = false;
-		if (!state.editable) return;
+	//
+	// A mouse press lands on pointerdown. A finger or a pen that goes down may
+	// be starting a scroll, so its press lands only as a tap: once the browser
+	// has sent both the pointerup and the mousedown of the press. A scroll
+	// cancels the first or never sends the second. The mousedown of a finger
+	// follows its pointerup, that of a hovering pen its pointerdown.
+	function land_press(event: MouseEvent<HTMLDivElement>) {
 		const selection =
 			node_region_selection(session, event.nativeEvent, state.canvas_el) ??
 			hidden_gap_selection(event);
@@ -590,10 +597,34 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 			session.selection = selection;
 		});
 		focus_canvas();
+	}
+	const on_pointer_down = (event: PointerEvent<HTMLDivElement>) => {
+		locals.pointer_down_inside = true;
+		locals.landed_in_hidden_gap = false;
+		locals.press =
+			event.pointerType === 'mouse'
+				? null
+				: { pointer_id: event.pointerId, lifted: false, mouse_down: false };
+		if (state.editable && !locals.press) land_press(event);
+	};
+	const on_pointer_up = (event: PointerEvent<HTMLDivElement>) => {
+		const press = locals.press;
+		if (press?.pointer_id !== event.pointerId) return;
+		press.lifted = true;
+		if (!press.mouse_down) return;
+		locals.press = null;
+		if (state.editable) land_press(event);
+	};
+	const on_pointer_cancel = (event: PointerEvent<HTMLDivElement>) => {
+		if (locals.press?.pointer_id === event.pointerId) locals.press = null;
 	};
 	// Cancels the native caret placement and focus change of that press
 	const on_mouse_down = (event: MouseEvent<HTMLDivElement>) => {
+		const tap = locals.press;
+		if (tap?.lifted) locals.press = null;
+		else if (tap) tap.mouse_down = true;
 		if (!state.editable) return;
+		if (tap?.lifted) land_press(event);
 		if (
 			locals.landed_in_hidden_gap ||
 			node_region_selection(session, event.nativeEvent, state.canvas_el)
@@ -612,15 +643,22 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 	// decides, nothing is measured here. The arrays go back before anything
 	// paints; a gap that was hit gets the node caret, which makes its array
 	// active again.
-	function hidden_gap_selection(event: PointerEvent<HTMLDivElement>): NodeSelection | null {
+	function hidden_gap_selection(event: MouseEvent<HTMLDivElement>): NodeSelection | null {
 		const arrays = arrays_under_press(event.nativeEvent, state.canvas_el);
-		// Rendered at once, so the hit test below meets the gaps of the forced arrays
-		const restore = flushSync(() =>
-			visibility_registry.force_active(arrays.map((el) => el.dataset.arrayId ?? ''))
-		);
-		if (!restore) return null;
-		const gap = gap_at_point(arrays, event.clientX, event.clientY);
-		restore();
+		const forced: { restore: (() => void) | null } = { restore: null };
+		let gap;
+		try {
+			// Rendered at once, so the hit test below meets the gaps of the forced arrays
+			flushSync(() => {
+				forced.restore = visibility_registry.force_active(
+					arrays.map((el) => el.dataset.arrayId ?? '')
+				);
+			});
+			if (!forced.restore) return null;
+			gap = gap_at_point(arrays, event.clientX, event.clientY);
+		} finally {
+			forced.restore?.();
+		}
 		if (!gap) return null;
 		event.preventDefault();
 		locals.landed_in_hidden_gap = true;
@@ -661,6 +699,8 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 					onFocus={on_focus}
 					onBlur={on_blur}
 					onPointerDown={on_pointer_down}
+					onPointerUp={on_pointer_up}
+					onPointerCancel={on_pointer_cancel}
 					onMouseDown={on_mouse_down}
 				>
 					{root_element}

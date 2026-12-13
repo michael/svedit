@@ -9,7 +9,7 @@ import { describe, it, expect } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import Session from '../lib/Session.svelte.js';
 import { fill_document_defaults } from '../lib/index.js';
-import type { Document, DocumentNode } from '../lib/types.js';
+import type { Document, DocumentNode, Selection } from '../lib/types.js';
 import { playground_config } from '../routes/playground/playground_config.js';
 import { playground_schema } from '../routes/playground/playground_schema.js';
 import LabNestingTest from './testing_components/LabNestingTest.svelte';
@@ -64,6 +64,7 @@ describe('a click in the empty space of an array whose edge gaps are hidden', ()
 		expect(target, 'the space belongs to the section array').toBe(section);
 
 		const event = new PointerEvent('pointerdown', {
+			pointerType: 'mouse',
 			bubbles: true,
 			cancelable: true,
 			clientX: x,
@@ -105,6 +106,7 @@ describe('a click in the empty space of an array whose edge gaps are hidden', ()
 		const y = first.top + first.height / 2;
 		const target = document.elementFromPoint(x, y)!;
 		const event = new PointerEvent('pointerdown', {
+			pointerType: 'mouse',
 			bubbles: true,
 			cancelable: true,
 			clientX: x,
@@ -115,5 +117,135 @@ describe('a click in the empty space of an array whose edge gaps are hidden', ()
 		await settle();
 		expect(event.defaultPrevented).toBe(false);
 		expect(session.selection?.type).toBe('text');
+	});
+});
+
+/** The caret in the body, and a point in the room above the section's first node. */
+async function hidden_gap_scene() {
+	const session = make_session();
+	const { container } = await render(LabNestingTest, { session });
+	await settle();
+	const before: Selection = {
+		type: 'text',
+		path: ['page_1', 'body', 0, 'content'],
+		anchor_offset: 0,
+		focus_offset: 0
+	};
+	session.selection = before;
+	const section = container.querySelector<HTMLElement>('[data-array-id="sec_1__children"]')!;
+	section.style.paddingTop = '40px';
+	await settle();
+	const leading = section.querySelector(':scope > .node-gap.gap-before .svedit-selectable')!;
+	const first = find_nodes(section)[0].getBoundingClientRect();
+	const x = first.left + first.width / 2;
+	const y = first.top - 3;
+	const target = document.elementFromPoint(x, y)!;
+	const event = (type: string, pointer_type?: string) => {
+		const init = { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0 };
+		return pointer_type
+			? new PointerEvent(type, { ...init, pointerType: pointer_type })
+			: new MouseEvent(type, init);
+	};
+	const landed: Selection = {
+		type: 'node',
+		path: ['page_1', 'body', 2, 'children'],
+		anchor_offset: 0,
+		focus_offset: 0
+	};
+	return { session, leading, target, event, before, landed };
+}
+
+describe('a touch in the empty space of an array whose edge gaps are hidden', () => {
+	it('moves nothing when the finger goes down and the touch turns into a scroll', async () => {
+		const { session, leading, target, event, before } = await hidden_gap_scene();
+		const down = event('pointerdown', 'touch');
+		target.dispatchEvent(down);
+		await settle();
+		target.dispatchEvent(event('pointercancel', 'touch'));
+		await settle();
+		expect(down.defaultPrevented).toBe(false);
+		expect(session.selection).toEqual(before);
+		expect(leading.getBoundingClientRect().height).toBe(0);
+	});
+
+	it('lands in the gap once the touch is a tap', async () => {
+		const { session, leading, target, event, before, landed } = await hidden_gap_scene();
+		target.dispatchEvent(event('pointerdown', 'touch'));
+		await settle();
+		target.dispatchEvent(event('pointerup', 'touch'));
+		await settle();
+		expect(session.selection, 'not before the mousedown of the tap').toEqual(before);
+		const mouse = event('mousedown');
+		target.dispatchEvent(mouse);
+		await settle();
+		expect(mouse.defaultPrevented).toBe(true);
+		expect(session.selection).toEqual(landed);
+		expect(leading.getBoundingClientRect().height).toBeGreaterThan(0);
+	});
+});
+
+describe('a pen in the empty space of an array whose edge gaps are hidden', () => {
+	it('moves nothing when the pen goes down and the press turns into a scroll', async () => {
+		const { session, leading, target, event, before } = await hidden_gap_scene();
+		target.dispatchEvent(event('pointerdown', 'pen'));
+		target.dispatchEvent(event('mousedown'));
+		await settle();
+		expect(session.selection, 'on pointerdown').toEqual(before);
+		target.dispatchEvent(event('pointercancel', 'pen'));
+		await settle();
+		expect(session.selection).toEqual(before);
+		expect(leading.getBoundingClientRect().height).toBe(0);
+	});
+
+	it('lands in the gap once the pen lifts, its mousedown having come first', async () => {
+		const { session, leading, target, event, before, landed } = await hidden_gap_scene();
+		target.dispatchEvent(event('pointerdown', 'pen'));
+		target.dispatchEvent(event('mousedown'));
+		await settle();
+		expect(session.selection, 'not before the pointerup').toEqual(before);
+		target.dispatchEvent(event('pointerup', 'pen'));
+		await settle();
+		expect(session.selection).toEqual(landed);
+		expect(leading.getBoundingClientRect().height).toBeGreaterThan(0);
+	});
+
+	it('lands in the gap on the mousedown that follows the pointerup', async () => {
+		const { session, target, event, before, landed } = await hidden_gap_scene();
+		target.dispatchEvent(event('pointerdown', 'pen'));
+		target.dispatchEvent(event('pointerup', 'pen'));
+		await settle();
+		expect(session.selection, 'not before the mousedown').toEqual(before);
+		const mouse = event('mousedown');
+		target.dispatchEvent(mouse);
+		await settle();
+		expect(mouse.defaultPrevented).toBe(true);
+		expect(session.selection).toEqual(landed);
+	});
+});
+
+describe('a hit test that throws', () => {
+	it('puts the arrays it made active back', async () => {
+		const { session, leading, target, event, before } = await hidden_gap_scene();
+		// The error reaches the window, where the test runner would count it
+		const swallow = (error: Event) => {
+			error.preventDefault();
+			error.stopImmediatePropagation();
+		};
+		window.addEventListener('error', swallow, true);
+		window.addEventListener('unhandledrejection', swallow, true);
+		const element_from_point = document.elementFromPoint;
+		document.elementFromPoint = () => {
+			throw new Error('hit test failed');
+		};
+		try {
+			target.dispatchEvent(event('pointerdown', 'mouse'));
+			await settle();
+		} finally {
+			document.elementFromPoint = element_from_point;
+			window.removeEventListener('error', swallow, true);
+			window.removeEventListener('unhandledrejection', swallow, true);
+		}
+		expect(session.selection).toEqual(before);
+		expect(leading.getBoundingClientRect().height).toBe(0);
 	});
 });

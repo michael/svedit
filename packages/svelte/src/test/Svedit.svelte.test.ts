@@ -5,6 +5,7 @@ import SveditTest from './testing_components/SveditTest.svelte';
 import SveditTestWithInput from './testing_components/SveditTestWithInput.svelte';
 import create_test_session from './create_test_session.js';
 import { join_text_node } from '@svedit/core/src/lib/transforms.js';
+import { read_selection } from '@svedit/core';
 import nanoid from '@svedit/demo-shared/src/nanoid.js';
 import { element_at } from '@svedit/demo-shared/src/test_dom.js';
 
@@ -1065,5 +1066,51 @@ describe('Svedit.svelte', () => {
 		expect(session.kind(session.get(body.nodes[2]))).toBe('text');
 		expect(session.get(body.nodes[1]).content.content).toBe('inserted one');
 		expect(session.get(body.nodes[2]).content.content).toBe('inserted two');
+	});
+});
+
+describe('a caret outside every text property and node gap', () => {
+	it('selects the node and says so in development', async () => {
+		const session = create_test_session();
+		const { container } = await render(SveditTest, { session });
+		await tick();
+		const canvas = container.querySelector('.svedit-canvas') as HTMLElement;
+		const node = element_at(container, 'page_1__body__0', 'node')!;
+		const decoration = document.createElement('span');
+		decoration.textContent = 'decoration';
+		node.append(decoration);
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		try {
+			window.getSelection()!.collapse(decoration.firstChild, 2);
+			expect(read_selection(session, canvas)).toEqual({
+				type: 'node',
+				path: ['page_1', 'body'],
+				anchor_offset: 0,
+				focus_offset: 1
+			});
+			expect(warn).toHaveBeenCalledTimes(1);
+			expect(warn.mock.calls[0][0]).toContain('neither a text property nor a node gap');
+			expect(warn.mock.calls[0][1]).toBe(decoration);
+
+			// A caret in a gap is where a node caret belongs
+			const gap = container.querySelector('.node-gap .svedit-selectable')!;
+			window.getSelection()!.collapse(gap, 0);
+			expect(read_selection(session, canvas)?.type).toBe('node');
+			expect(warn).toHaveBeenCalledTimes(1);
+
+			// An island that is not editable is what the warning asks for
+			decoration.contentEditable = 'false';
+			window.getSelection()!.collapse(decoration.firstChild, 2);
+			expect(read_selection(session, canvas)?.type).toBe('node');
+			expect(warn).toHaveBeenCalledTimes(1);
+
+			// On the node itself the caret is in no element inside it
+			window.getSelection()!.collapse(node, 0);
+			expect(read_selection(session, canvas)?.type).toBe('node');
+			expect(warn).toHaveBeenCalledTimes(1);
+		} finally {
+			warn.mockRestore();
+			decoration.remove();
+		}
 	});
 });

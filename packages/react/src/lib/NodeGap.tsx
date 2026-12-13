@@ -2,8 +2,8 @@ import { useContext, useMemo } from 'react';
 import { useAttach, useLatest } from './attach.js';
 import { NodeArrayMetaContext, useSveditContext } from './context.js';
 import { useSnapshot, shallow_equal } from './reactive.js';
-import { serialize_path } from '@svedit/core';
-import { keys_source, should_position_gap } from './node_visibility.js';
+import { serialize_path, should_position_gap } from '@svedit/core';
+import { keys_source } from './node_visibility.js';
 import { class_names } from './react_utils.js';
 import type { CSSProperties, PointerEvent } from 'react';
 import type { DocumentPath, Subscribable, SveditRenderContext } from './types.js';
@@ -131,11 +131,9 @@ export default function NodeGap({
 				const near =
 					is_editable &&
 					should_position_gap(
-						near_indices,
-						registry.edge_map.get(path_str),
-						offset,
-						is_last,
-						empty
+						empty ? 'empty' : is_first ? 'first' : is_last ? 'last' : 'mid',
+						(side) => near_indices.has(side === 'before' ? offset - 1 : offset),
+						() => registry.edge_map.get(path_str)
 					);
 				const keys = node_array.keys;
 				// The node after the gap, none after the last node and in an empty array
@@ -192,14 +190,10 @@ export default function NodeGap({
 		return [active_source, keys_source(registry.pins, beside)];
 	}, [registry, active_source, reads_holders, next_key, previous_key]);
 
-	// Between two overlapping nodes the seam is the leading edge of the one
-	// painted on top: the next node, or the previous node while a consumer
-	// lifts it, which one does for the node that holds the selection and for
-	// selected nodes. Selected nodes share one lift, so of two selected
-	// neighbours the later one is on top: only the last node of a selected
-	// range moves the seam after it. The marker decides the same from the
-	// same two nodes (NodeGapMarkers). A gap between two nodes only, and read
-	// only while positioned, from the pins of its own two neighbours.
+	// Whether the seam between two overlapping nodes is the trailing edge of
+	// the node before the gap (the registry's `lifts_previous`, which the
+	// marker asks too). A gap between two nodes only, and read only while
+	// positioned, from the pins of its own two neighbours.
 	const { idle, positioned, lifts_previous } = useSnapshot(
 		sources,
 		() => {
@@ -218,8 +212,7 @@ export default function NodeGap({
 					reads_holders &&
 					next_key !== '' &&
 					previous_key !== '' &&
-					(registry.holds_selection(previous_key) || registry.is_selected(previous_key)) &&
-					!registry.is_selected(next_key)
+					registry.lifts_previous(previous_key, next_key)
 			};
 		},
 		shallow_equal

@@ -72,13 +72,11 @@ import {
 import {
 	active_arrays,
 	array_id_of,
-	caret_side,
 	flow_axis_of,
-	node_key_at,
-	node_keys_of,
+	get_selection_pins,
 	selection_array_paths
 } from '@svedit/core';
-import type { DocumentPath, FlowAxis, NameSource, Selection } from '@svedit/core';
+import type { DocumentPath, FlowAxis, NameSource, Selection, SelectionPin } from '@svedit/core';
 
 /** Nodes within this distance (px) of the viewport count as near. */
 const OVERSCAN_PX = 500;
@@ -153,58 +151,6 @@ export class NodeArrayState {
 	}
 }
 
-/**
- * Why a node is pinned: it holds the selection (`holds`, see
- * selection_holds), lies inside a node selection (`selected`, or
- * `selected_end` for its first and last node), lies next to a node caret
- * (`caret_before` / `caret_after`, see caret_side), or borders an expanded
- * node selection (`pinned`). All but `selected` keep the node's anchor
- * name wherever it is; the nodes inside a node selection are named only
- * while near the viewport, so selecting thousands of nodes costs what the
- * visible ones cost.
- */
-type Pin = 'pinned' | 'selected' | 'selected_end' | 'holds' | 'caret_before' | 'caret_after';
-
-/**
- * The items holding or containing a selection, by item key, which keep
- * their anchor names wherever they are: the items along the selection path
- * (which hold it), and the items around a node selection, of which the ones
- * inside are selected and the two around a node caret mark its sides.
- */
-function get_selection_pins(selection: Selection | null, source: NameSource): Map<string, Pin> {
-	const pins = new Map<string, Pin>();
-	if (!selection) return pins;
-	const path = selection.path;
-	try {
-		for (let index = 1; index < path.length; index++) {
-			const segment = path[index];
-			if (typeof segment !== 'number') continue;
-			const key = node_key_at(source, path.slice(0, index), segment);
-			if (key !== undefined) pins.set(key, 'holds');
-		}
-		if (selection.type === 'node') {
-			const start = Math.min(selection.anchor_offset, selection.focus_offset);
-			const end = Math.max(selection.anchor_offset, selection.focus_offset);
-			const keys = node_keys_of(source, path);
-			for (let index = Math.max(0, start - 1); index <= end && index < keys.length; index++) {
-				const side = start === end ? caret_side(selection, [...path, index]) : null;
-				const pin: Pin =
-					index >= start && index < end
-						? index === start || index === end - 1
-							? 'selected_end'
-							: 'selected'
-						: side
-							? `caret_${side}`
-							: 'pinned';
-				pins.set(keys[index], pin);
-			}
-		}
-	} catch {
-		// A selection that no longer resolves (e.g. after `session.doc = ...`) pins nothing more
-	}
-	return pins;
-}
-
 type NodeRegistration = { array: NodeArrayState | null; key: string; near: boolean };
 
 /**
@@ -227,7 +173,7 @@ class VisibilityRegistry {
 	edge_map: Map<string, EdgeState> = shallowReactive(new Map());
 
 	/** The items holding or containing the selection, by item key */
-	#pins: Map<string, Pin> = shallowReactive(new Map());
+	#pins: Map<string, SelectionPin> = shallowReactive(new Map());
 
 	/**
 	 * Toggle view classes on nodes. Opt out via
@@ -253,6 +199,8 @@ class VisibilityRegistry {
 	// Each array element's flow axis, read on first use and again with its edge state
 	#axes: WeakMap<Element, FlowAxis> = new WeakMap();
 	#reactivate: (() => void) | null = null;
+	// The ids of the arrays the selection is in, outermost first
+	#selection_arrays: string[] = [];
 	// A breakpoint can turn an array without resizing it, so the axes of the
 	// selection's arrays are read again whenever the window resizes
 	#on_window_resize = () => this.#reactivate?.();
@@ -272,9 +220,20 @@ class VisibilityRegistry {
 		markRaw(this);
 	}
 
+	/** Called by the editor when it mounts; `stop` when it unmounts. */
 	start() {
 		if (typeof window === 'undefined') return;
 		window.addEventListener('resize', this.#on_window_resize);
+		this.#observe();
+	}
+
+	/**
+	 * Creates the observers. Elements attach before the editor's `start`,
+	 * so each attachment asks for them. Nothing here outlives the elements
+	 * it observes: what does (the window listener) is the editor's.
+	 */
+	#observe() {
+		if (typeof window === 'undefined') return;
 		this.#io ??= this.visibility_culling
 			? new IntersectionObserver((entries) => this.#process_near(entries), {
 					rootMargin: `${OVERSCAN_PX}px`,
@@ -395,7 +354,7 @@ class VisibilityRegistry {
 
 	/**
 	 * Whether the item (by its key) keeps its anchor name wherever it is: it
-	 * holds or borders the selection, or ends a node selection (see Pin).
+	 * holds or borders the selection, or ends a node selection (see SelectionPin).
 	 */
 	is_pinned(key: string): boolean {
 		const pin = this.#pins.get(key);
@@ -429,6 +388,21 @@ class VisibilityRegistry {
 		return pin === 'caret_before' ? 'before' : pin === 'caret_after' ? 'after' : null;
 	}
 
+	/**
+	 * Whether the node before a gap is lifted over the node after it, so the
+	 * seam between two overlapping nodes is the trailing edge of the first.
+	 * A consumer lifts the node that holds the selection and selected
+	 * nodes. Selected nodes share one lift, so of two selected neighbours
+	 * the later one is on top: only the last node of a selected range moves
+	 * the seam after it. A gap and its marker both ask here, so they stand
+	 * on the same seam.
+	 */
+	lifts_previous(previous: string, next: string): boolean {
+		return (
+			(this.holds_selection(previous) || this.is_selected(previous)) && !this.is_selected(next)
+		);
+	}
+
 	/** Pins the items holding or containing the selection, see is_pinned. */
 	pin_selection(selection: Selection | null, source: NameSource): void {
 		const pins = get_selection_pins(selection, source);
@@ -457,8 +431,8 @@ class VisibilityRegistry {
 	/**
 	 * Makes the arrays of the selection active. `array_el_at` finds a rendered
 	 * array by its path; an array not rendered yet has no known axis, and the
-	 * next selection change picks it up. `fresh` reads the axes again
-	 * instead of taking them from the cache.
+	 * arrays are chosen again once it is first read (#read_edge). `fresh`
+	 * reads the axes again instead of taking them from the cache.
 	 */
 	activate_selection(
 		selection: Selection | null,
@@ -468,8 +442,11 @@ class VisibilityRegistry {
 	): void {
 		this.#reactivate = () => this.activate_selection(selection, source, array_el_at, true);
 		let next: string[] = [];
+		this.#selection_arrays = [];
 		try {
-			const paths = active_arrays(selection_array_paths(selection), (path) => {
+			const arrays = selection_array_paths(selection);
+			this.#selection_arrays = arrays.map((path) => array_id_of(source, path));
+			const paths = active_arrays(arrays, (path) => {
 				const el = array_el_at(path);
 				if (el && fresh) this.#axes.delete(el);
 				return el ? this.#axis_of(el) : undefined;
@@ -486,7 +463,7 @@ class VisibilityRegistry {
 
 	/**
 	 * Makes arrays active for the length of a hit test (see
-	 * land_in_hidden_gap in Svedit.vue). Returns a function that puts
+	 * hidden_gap_selection in Svedit.vue). Returns a function that puts
 	 * them back, or null when all of them are active already.
 	 */
 	force_active(array_ids: string[]): (() => void) | null {
@@ -511,7 +488,7 @@ class VisibilityRegistry {
 	 */
 	track_node(array: NodeArrayState | null, key: string) {
 		return (el: HTMLElement) => {
-			this.start();
+			this.#observe();
 			const near = !this.#io || (!!array && this.#seed_near(array, key));
 			this.#nodes.set(el, { array, key, near });
 			this.#io?.observe(el);
@@ -555,7 +532,7 @@ class VisibilityRegistry {
 	/** Attachment for node array containers. */
 	track_array(array: NodeArrayState) {
 		return (el: Element) => {
-			this.start();
+			this.#observe();
 			array.el = el;
 			this.#arrays.set(el, array);
 			this.#resize_observer?.observe(el);
@@ -643,8 +620,13 @@ class VisibilityRegistry {
 		const axis = flow_axis_of(style);
 		const known = this.#axes.get(array_el);
 		this.#axes.set(array_el, axis);
-		// An array that turned at a breakpoint changes which arrays are active
-		if (known && known !== axis) this.#reactivate?.();
+		// An array that turned at a breakpoint changes which arrays are active.
+		// So does the first reading of an array the selection is in: a
+		// transaction can create an array and place the selection in it, and
+		// the arrays were chosen before that array had an element to read.
+		const array_id = array_el.getAttribute('data-array-id');
+		const awaited = !known && array_id !== null && this.#selection_arrays.includes(array_id);
+		if (awaited || (known && known !== axis)) this.#reactivate?.();
 		let first = true;
 		let last = true;
 		if (style.overflowX !== 'visible') {
@@ -827,52 +809,10 @@ export type VisibilityRegistryApi = {
 	readonly selection_frames: Set<string>;
 	holds_selection(key: string): boolean;
 	caret_side(key: string): 'before' | 'after' | null;
+	lifts_previous(previous: string, next: string): boolean;
 	is_active(array_id: string): boolean;
 	readonly has_active_array: boolean;
 	force_active(array_ids: string[]): (() => void) | null;
 	track_node(array: NodeArrayState | null, key: string): (el: HTMLElement) => () => void;
 	track_array(array: NodeArrayState): (el: Element) => () => void;
 };
-
-/**
- * Pure visibility check for a gap's `.positioned` class. NodeGap calls
- * this from a computed, so the `near.has()` reads are tracked at
- * per-key granularity — a gap re-evaluates only when its own
- * dependencies change. Applying the class declaratively means it
- * survives DOM recreation without a document change (e.g. dev-mode
- * HMR component swaps).
- *
- * @param near - near child indices of the array
- */
-export function should_position_gap(
-	near: Set<number>,
-	edge_state: { first: boolean; last: boolean } | undefined,
-	offset: number,
-	is_last: boolean,
-	empty: boolean
-): boolean {
-	if (!near) return false;
-
-	if (empty) {
-		return near.has(0);
-	}
-
-	// Edge gaps gate on nearness AND edge state. edge_state is the
-	// scroll-aware check that the adjacent edge node has actually
-	// reached the matching end of its array container (within
-	// EDGE_TOLERANCE_PX). We can't rely on the IO here because it only
-	// fires on intersection-ratio threshold crossings and misses scroll
-	// changes within a horizontal-overflow container that don't change
-	// the visibility ratio.
-	if (offset === 0) {
-		if (!near.has(0)) return false;
-		return edge_state?.first === true;
-	}
-
-	if (is_last) {
-		if (!near.has(offset - 1)) return false;
-		return edge_state?.last === true;
-	}
-
-	return near.has(offset - 1) && near.has(offset);
-}

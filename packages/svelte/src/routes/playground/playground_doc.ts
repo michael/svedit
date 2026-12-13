@@ -246,7 +246,8 @@ add({
 add({ id: 'ev_3', type: 'event', date: t('2026'), content: t('Insertion geometry.') });
 add({ id: 'timeline_1', type: 'timeline', events: arr(['ev_1', 'ev_2', 'ev_3']) }, true);
 
-// Control: wrapping grid, then the wrapping rows that break the old detector
+// Control: a wrapping grid, then wrapping rows aligned in ways that strain
+// the same-row test of a gap (NodeGap, `--_same`)
 heading('h_grid', 'Control: a wrapping grid');
 for (let i = 1; i <= 5; i++) add({ id: `cell_${i}`, type: 'cell', content: t(`Cell ${i}`) });
 add(

@@ -14,6 +14,7 @@ import {
 	is_selection_collapsed,
 	is_form_field_event
 } from './utils.js';
+import { is_vite_dev } from './dev_hold_reloads.js';
 import { dom_index_of, gap_of, own_path_of } from './dom_index.js';
 import type {
 	DocumentSchema,
@@ -217,6 +218,20 @@ function read_node_selection(session: AnySession, canvas_el: HTMLElement): NodeS
 		) {
 			focus_offset += 1;
 		}
+	}
+	// A caret that is neither in a text property nor in a gap sits in some
+	// other element with a box inside the node, usually a decoration, and
+	// the arrow keys stop there. On the node itself, or in an island that is
+	// not editable, there is nothing for the node's component to change.
+	const stray =
+		dom_selection.isCollapsed &&
+		!focus_el.matches(NODE) &&
+		focus_el.closest('[contenteditable]') === canvas_el;
+	if (stray && is_vite_dev()) {
+		console.warn(
+			'Svedit: the caret landed in an element inside a node that is neither a text property nor a node gap, so the node was selected instead. Draw decorations as pseudo-elements, or make them contenteditable="false" islands with content.',
+			focus_el
+		);
 	}
 	return { type: 'node', path: array_path, anchor_offset, focus_offset };
 }

@@ -1,0 +1,112 @@
+.rv-body {
+	--row: 0;
+	display: grid;
+	grid-template-columns: 1fr;
+	row-gap: 24px;
+}
+
+/* Each tab paints its head in row 1 of the strip's grid and its panel in
+   row 2, through subgrid */
+.rv-tabs {
+	--row: 1;
+	display: grid;
+	grid-template-columns: repeat(var(--tab-count), max-content) minmax(0, 1fr);
+	grid-template-rows: auto auto;
+}
+.rv-tab {
+	grid-column: 1 / -1;
+	grid-row: 1 / 3;
+	display: grid;
+	grid-template-columns: subgrid;
+	grid-template-rows: subgrid;
+	pointer-events: none;
+}
+/* In a strip the head is the part of the tab that sits in the flow, so it
+   carries the node's anchor */
+@media (width > 48rem) {
+	.rv-tab {
+		anchor-name: var(--node-box);
+	}
+	.rv-tab > .rv-tab-head {
+		anchor-name: var(--node-anchor);
+	}
+}
+.rv-tab-head {
+	grid-column: var(--tab-col);
+	grid-row: 1;
+	display: grid;
+	pointer-events: auto;
+	padding: 8px 16px;
+}
+.rv-tab-head::-webkit-details-marker {
+	display: none;
+}
+.rv-tab::details-content {
+	grid-column: 1 / -1;
+	grid-row: 2;
+}
+.rv-tab-panel {
+	pointer-events: auto;
+	padding-block: 16px 24px;
+	--row: 0;
+}
+
+/* Which tab is open. While the strip holds the selection, the selection
+   decides: every tab closes, open or not, and the tab that claims the
+   selection opens. Zero specificity, so every rule that opens a tab wins. */
+:where(.svedit.editable .rv-tabs:is(.focused, :has(> [data-holds-selection])))
+	> .rv-tab::details-content {
+	content-visibility: hidden;
+}
+/* A tab claims the selection when it holds it, or when it is the last
+   selected tab of a node selection */
+.svedit.editable
+	.rv-tab:is([data-holds-selection], [data-selected]:not(:has(~ .rv-tab[data-selected])))::details-content {
+	content-visibility: visible;
+}
+/* In a strip the panels sit below every head, so opening one moves no gap:
+   the tab before a node caret stays open, and the first tab for a caret
+   before it */
+@media (width > 48rem) {
+	.svedit.editable .rv-tab:is([data-caret-after], .first[data-caret-before])::details-content {
+		content-visibility: visible;
+	}
+}
+/* Narrow: a stack. Each panel sits under its own head, so the tab after a
+   node caret opens, below the caret's gap. A caret after the last tab opens
+   none. */
+@media (max-width: 48rem) {
+	.rv-tabs {
+		--row: 0;
+		display: block;
+	}
+	.rv-tab {
+		display: block;
+	}
+	.svedit.editable .rv-tab[data-caret-before]::details-content {
+		content-visibility: visible;
+	}
+}
+
+.rv-accordion {
+	--row: 0;
+	display: flex;
+	flex-direction: column;
+}
+.rv-item-question {
+	display: flex;
+	padding: 12px 8px;
+}
+.rv-item-question::-webkit-details-marker {
+	display: none;
+}
+.rv-item-answer {
+	padding: 0 8px 16px;
+	--row: 0;
+}
+/* While editing, an item is also open while the selection is in it, it is
+   selected, or the node caret is in the gap before it */
+.svedit.editable
+	.rv-item:is([data-holds-selection], [data-selected], [data-caret-before])::details-content {
+	content-visibility: visible;
+}

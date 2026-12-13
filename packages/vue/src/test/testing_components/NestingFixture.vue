@@ -54,7 +54,7 @@ const type = computed(() => node.value.type);
 	<Node v-else-if="type === 'nf_list'" :path="path">
 		<NodeArrayProperty class="nf-list" :path="[...path, 'items']" />
 	</Node>
-	<Node v-else-if="type === 'nf_item'" :path="path" class="nf-item">
+	<Node v-else :path="path" class="nf-item">
 		<TextProperty class="nf-item-question" :path="[...path, 'question']" />
 		<NodeArrayProperty class="nf-item-answer" :path="[...path, 'answer']" />
 	</Node>

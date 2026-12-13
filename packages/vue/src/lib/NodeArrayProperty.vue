@@ -7,6 +7,7 @@ import {
 	onUnmounted,
 	provide,
 	shallowReactive,
+	shallowRef,
 	toRaw,
 	watch,
 	withDirectives
@@ -103,18 +104,33 @@ export default defineComponent({
 			() => svedit.session.config.system_components?.node_gap_markers ?? DefaultNodeGapMarkers
 		);
 
+		// A re-render of the parent hands over a new array for the same path.
+		// Read from the prop, that would notify every item of the array, and
+		// each notified item waits in the scheduler's queue, which every update
+		// inside the array then walks. A computed that returns its previous
+		// value does not spare them: its readers are queued when its source
+		// changes, before it is asked for a value to compare.
+		const path = shallowRef(props.path);
+		watch(
+			() => props.path,
+			(next) => {
+				if (!paths_equal(path.value, next)) path.value = next;
+			},
+			{ flush: 'sync' }
+		);
+
 		// The path the registry publishes the array's state under
-		const path_str = computed(() => serialize_path(props.path));
+		const path_str = computed(() => serialize_path(path.value));
 
 		// The anchor context of the owning node, if any
 		const owner = inject<NodeAnchorContext | undefined>('node_anchor', undefined);
 		// Rooted at the owning node, so index shifts of the owner don't re-read it
-		const rooted = rooted_path(() => props.path, owner);
+		const rooted = rooted_path(() => path.value, owner);
 		const raw_value = computed(() => svedit.session.get(rooted.value));
 		// The array is known by its id, `<name of its node>__<property>`, never
 		// by its path: the id names its anchors and registers its element
 		// (DomIndex), and no insert above the array changes it.
-		const owner_name = computed(() => owner_name_of(svedit.session, props.path, owner));
+		const owner_name = computed(() => owner_name_of(svedit.session, path.value, owner));
 		const property = computed(() => String(rooted.value[rooted.value.length - 1]));
 		const array_id = computed(() => `${owner_name.value}__${property.value}`);
 		const placeholder_key = computed(() => `__ph-${array_id.value}`);
@@ -217,7 +233,7 @@ export default defineComponent({
 			annotations: NodeArrayAttachmentContext[]
 		): ChildProps {
 			const cached = child_props.get(key);
-			const parent_path = props.path;
+			const parent_path = path.value;
 			const same_path =
 				!!cached &&
 				cached.index === index &&
@@ -331,13 +347,13 @@ export default defineComponent({
 		// enters, leaves or moves in, not every array on every caret move.
 		const node_selection = computed<NodeSelection | null>(() => {
 			const selection = svedit.session.selection_in(rooted.value.slice(0, -1));
-			return selection?.type === 'node' && paths_equal(selection.path, props.path)
+			return selection?.type === 'node' && paths_equal(selection.path, path.value)
 				? selection
 				: null;
 		});
 		// One active array per axis (see core's nesting.ts). The document's
 		// top-level arrays stand in while the selection is in no array.
-		const is_top_level = props.path.every((segment) => typeof segment !== 'number');
+		const is_top_level = path.value.every((segment) => typeof segment !== 'number');
 		const active = computed(
 			() => registry.is_active(array_id.value) || (is_top_level && !registry.has_active_array)
 		);
@@ -394,7 +410,7 @@ export default defineComponent({
 				return keys.value;
 			},
 			get path() {
-				return props.path;
+				return path.value;
 			},
 			get array_id() {
 				return array_id.value;
@@ -441,7 +457,7 @@ export default defineComponent({
 				children.push(
 					h(NodeGap.value, {
 						key: `${gap_key}${key}`,
-						array_path: props.path,
+						array_path: path.value,
 						offset: index,
 						count,
 						full: full.value
@@ -460,11 +476,11 @@ export default defineComponent({
 		// The index computes the paths when asked
 		const array_registration = use_register(
 			() => array_id.value,
-			(el) => svedit.dom_index.register_array(el, array_id.value, () => props.path)
+			(el) => svedit.dom_index.register_array(el, array_id.value, () => path.value)
 		);
 		const placeholder_registration = use_register(
 			() => array_id.value,
-			(el) => svedit.dom_index.register_placeholder(el, array_id.value, () => [...props.path, 0])
+			(el) => svedit.dom_index.register_placeholder(el, array_id.value, () => [...path.value, 0])
 		);
 
 		// We use the anchor of node_array in Overlays.vue to position the last insertion point in a horizontal layout based on the right edge of the container
@@ -516,7 +532,7 @@ export default defineComponent({
 							[
 								h(NodeGap.value, {
 									key: `gap:${array_id.value}`,
-									array_path: props.path,
+									array_path: path.value,
 									offset: 0,
 									count: 0,
 									empty: true,
@@ -548,7 +564,7 @@ export default defineComponent({
 								MarkComponent,
 								{
 									key: `fragment:${fragment_index}`,
-									path: [...props.path, 'marks', fragment.mark_index, 'node_id']
+									path: [...path.value, 'marks', fragment.mark_index, 'node_id']
 								},
 								{ default: () => render_nodes(fragment.nodes, fragment.start_index) }
 							)
@@ -563,7 +579,7 @@ export default defineComponent({
 				children.push(
 					h(NodeGap.value, {
 						key: `gap:${array_id.value}:`,
-						array_path: props.path,
+						array_path: path.value,
 						offset: count,
 						count,
 						full: full.value
@@ -574,7 +590,7 @@ export default defineComponent({
 				children.push(
 					h(NodeGapMarkers.value, {
 						key: 'gap-markers',
-						path: props.path,
+						path: path.value,
 						count,
 						full: full.value
 					})

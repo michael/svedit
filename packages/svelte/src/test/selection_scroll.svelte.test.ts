@@ -37,6 +37,7 @@ import { render } from 'vitest-browser-svelte';
 import SveditTest from './testing_components/SveditTest.svelte';
 import SveditTestInScroller from './testing_components/SveditTestInScroller.svelte';
 import {
+	context,
 	settle,
 	settle_grid,
 	make_story_session,
@@ -1104,5 +1105,27 @@ describe('node caret reveal in an embedding scroller', () => {
 
 		const after = node_after.getBoundingClientRect();
 		expect(after.bottom > s.top && after.top < s.bottom, JSON.stringify(after)).toBe(true);
+	});
+});
+
+describe('focus_canvas', () => {
+	it('does not scroll to the canvas, which the selection render does where needed', async () => {
+		// Below the fold, so focusing the canvas would bring it into view
+		const spacer = document.createElement('div');
+		spacer.style.height = '3000px';
+		document.body.prepend(spacer);
+		try {
+			const session = make_story_session(2);
+			await render(SveditTest, { session });
+			await settle();
+			window.scrollTo(0, 0);
+			await settle();
+			context().focus_canvas();
+			await settle();
+			expect(document.activeElement?.classList.contains('svedit-canvas')).toBe(true);
+			expect(window.scrollY).toBe(0);
+		} finally {
+			spacer.remove();
+		}
 	});
 });

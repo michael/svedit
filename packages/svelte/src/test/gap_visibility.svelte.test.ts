@@ -29,6 +29,7 @@ import {
 } from './test_utils.js';
 import {
 	element_at,
+	gap_array_of,
 	gap_at,
 	gap_offset_of,
 	markers_of,
@@ -521,6 +522,39 @@ describe('NodeGap visibility & placement', () => {
 			await settle();
 			expect(getComputedStyle(gap_sel).display).toBe('none');
 		});
+
+		it('marks only the gaps of the array holding the node selection', async () => {
+			const session = make_story_session(3);
+			const { container } = await render(SveditTest, { session });
+			await settle();
+
+			// A node selection in the body: its gaps at 0 and 1 are endpoints,
+			// the buttons array's gaps at the same offsets are not
+			session.selection = {
+				type: 'node',
+				path: ['page_1', 'body'],
+				anchor_offset: 0,
+				focus_offset: 1
+			};
+			await settle();
+			const endpoints = [
+				...container.querySelectorAll<HTMLElement>('.node-gap.selection-endpoint')
+			];
+			expect(endpoints.map((gap) => `${gap_array_of(gap)}:${gap_offset_of(gap)}`).sort()).toEqual([
+				'page_1__body:0',
+				'page_1__body:1'
+			]);
+
+			// A text selection marks no gap
+			session.selection = {
+				type: 'text',
+				path: ['page_1', 'body', 0, 'title'],
+				anchor_offset: 0,
+				focus_offset: 0
+			};
+			await settle();
+			expect(container.querySelectorAll('.node-gap.selection-endpoint').length).toBe(0);
+		});
 	});
 
 	describe('node array of a node component without a Node', () => {
@@ -611,5 +645,37 @@ describe('NodeGap visibility & placement', () => {
 				expect(node_el.classList.contains('seen')).toBe(true);
 			}
 		});
+	});
+});
+
+describe('the registry of an editor that is gone', () => {
+	it('leaves no window listener behind when an element still attaches', async () => {
+		const listeners = new Set<unknown>();
+		const add = window.addEventListener;
+		const remove = window.removeEventListener;
+		window.addEventListener = function (this: Window, ...args: Parameters<typeof add>) {
+			if (args[0] === 'resize') listeners.add(args[1]);
+			return add.apply(this, args);
+		} as typeof add;
+		window.removeEventListener = function (this: Window, ...args: Parameters<typeof remove>) {
+			if (args[0] === 'resize') listeners.delete(args[1]);
+			return remove.apply(this, args);
+		} as typeof remove;
+		try {
+			const session = make_story_session(2);
+			const { unmount } = await render(SveditTest, { session });
+			await settle();
+			const registry = (globalThis as any).__svedit_ctx_for_test.visibility_registry;
+			expect(listeners.size, 'while mounted').toBeGreaterThan(0);
+			await unmount();
+			await settle();
+			expect(listeners.size, 'after the unmount').toBe(0);
+			const detach = registry.track_node(null, 'late')(document.createElement('div'));
+			detach();
+			expect(listeners.size, 'after a late attachment').toBe(0);
+		} finally {
+			window.addEventListener = add;
+			window.removeEventListener = remove;
+		}
 	});
 });

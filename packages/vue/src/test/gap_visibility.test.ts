@@ -14,6 +14,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { render } from 'vitest-browser-vue';
 import SveditTest from './testing_components/SveditTest.vue';
 import StoryHmrProxy from './testing_components/StoryHmrProxy.vue';
+import NodelessStory from './testing_components/NodelessStory.vue';
 import SveditContextProbe from './testing_components/SveditContextProbe.vue';
 import Session from '../lib/Session.js';
 import { app_config } from '../routes/demo_config.js';
@@ -31,6 +32,7 @@ import {
 } from './test_utils.js';
 import {
 	element_at,
+	gap_array_of,
 	gap_at,
 	gap_offset_of,
 	markers_of,
@@ -496,6 +498,34 @@ describe('NodeGap visibility & placement', () => {
 		});
 	});
 
+	describe('node array of a node component without a Node', () => {
+		// The array sits right inside the item, whose gap context must not
+		// reach the array's own trailing and empty-array gaps
+		const config = { node_components: { ...app_config.node_components, story: NodelessStory } };
+		const find_array = (container: HTMLElement) =>
+			container.querySelector<HTMLElement>('[data-type="node_array"][data-array-id$="__buttons"]')!;
+
+		it('positions its trailing gap', async () => {
+			const session = make_story_session(2, config);
+			const { container } = await render(SveditTest, { props: { session } });
+			await settle();
+
+			const last_gap = find_last_gap(find_array(container));
+			expect(last_gap).not.toBeNull();
+			expect(gap_offset_of(last_gap)).toBe(2);
+			expect(last_gap!.classList.contains('positioned')).toBe(true);
+		});
+
+		it('marks its empty-array gap as the last one', async () => {
+			const session = make_story_session(0, config);
+			const { container } = await render(SveditTest, { props: { session } });
+			await settle();
+
+			const gap = find_array(container).querySelector('.node-gap.empty');
+			expect(gap?.classList.contains('last')).toBe(true);
+		});
+	});
+
 	describe('DOM recreation without document change (dev-mode HMR)', () => {
 		// Reproduces the "node gap no longer clickable after a code change in
 		// dev mode" bug. When Vite/Vue HMR replaces a node component, the
@@ -633,6 +663,39 @@ describe('NodeGap visibility & placement', () => {
 			};
 			await settle();
 			expect(getComputedStyle(gap_sel).display).toBe('none');
+		});
+
+		it('marks only the gaps of the array holding the node selection', async () => {
+			const session = make_story_session(3);
+			const { container } = await render(SveditTest, { props: { session } });
+			await settle();
+
+			// A node selection in the body: its gaps at 0 and 1 are endpoints,
+			// the buttons array's gaps at the same offsets are not
+			session.selection = {
+				type: 'node',
+				path: ['page_1', 'body'],
+				anchor_offset: 0,
+				focus_offset: 1
+			};
+			await settle();
+			const endpoints = [
+				...container.querySelectorAll<HTMLElement>('.node-gap.selection-endpoint')
+			];
+			expect(endpoints.map((gap) => `${gap_array_of(gap)}:${gap_offset_of(gap)}`).sort()).toEqual([
+				'page_1__body:0',
+				'page_1__body:1'
+			]);
+
+			// A text selection marks no gap
+			session.selection = {
+				type: 'text',
+				path: ['page_1', 'body', 0, 'title'],
+				anchor_offset: 0,
+				focus_offset: 0
+			};
+			await settle();
+			expect(container.querySelectorAll('.node-gap.selection-endpoint').length).toBe(0);
 		});
 	});
 });

@@ -20,6 +20,7 @@ import SveditContextProbe from './testing_components/SveditContextProbe.js';
 import type { Document } from '../lib/types.js';
 import SveditTest from './testing_components/SveditTest.js';
 import StoryHmrProxy from './testing_components/StoryHmrProxy.js';
+import NodelessStory from './testing_components/NodelessStory.js';
 import {
 	settle,
 	settle_grid,
@@ -495,6 +496,34 @@ describe('NodeGap visibility & placement', () => {
 			array_el.style.maxWidth = '';
 			await settle();
 			expect(find_last_gap(array_el).classList.contains('positioned')).toBe(true);
+		});
+	});
+
+	describe('node array of a node component without a Node', () => {
+		// The array sits right inside the item, whose gap context must not
+		// reach the array's own trailing and empty-array gaps
+		const config = { node_components: { ...app_config.node_components, story: NodelessStory } };
+		const find_array = (container: HTMLElement) =>
+			container.querySelector<HTMLElement>('[data-type="node_array"][data-array-id$="__buttons"]')!;
+
+		it('positions its trailing gap', async () => {
+			const session = make_story_session(2, config);
+			const { container } = await render(createElement(SveditTest, { session }));
+			await settle();
+
+			const last_gap = find_last_gap(find_array(container));
+			expect(last_gap).not.toBeNull();
+			expect(gap_offset_of(last_gap)).toBe(2);
+			expect(last_gap!.classList.contains('positioned')).toBe(true);
+		});
+
+		it('marks its empty-array gap as the last one', async () => {
+			const session = make_story_session(0, config);
+			const { container } = await render(createElement(SveditTest, { session }));
+			await settle();
+
+			const gap = find_array(container).querySelector('.node-gap.empty');
+			expect(gap?.classList.contains('last')).toBe(true);
 		});
 	});
 

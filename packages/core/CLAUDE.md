@@ -95,8 +95,9 @@ notified wherever its value can change, or readers go stale without any error.
 ## Nested node arrays
 
 `src/lib/nesting.ts` holds the rule for which node arrays offer their gaps when arrays nest: `selection_array_paths`
-and `active_arrays` (one active array per flow axis), and `arrays_under_press` and `gap_at_point` for a press that
-lands in a hidden gap. `LevelStepCommand` (`Command.ts`) steps a node caret between levels. The bindings call these and
+and `active_arrays` (one active array per flow axis), `get_selection_pins` (the nodes that hold or border the
+selection), `should_position_gap` (whether a gap is near enough to get a box), and `arrays_under_press` and
+`gap_at_point` for a press that lands in a hidden gap. `LevelStepCommand` (`Command.ts`) steps a node caret between levels. The bindings call these and
 keep the active arrays in their visibility registry; none of it reads a framework. The DOM carries no paths: `DomIndex`
 (`src/lib/dom_index.ts`) maps elements and paths by node name. `docs/insertion-geometry.md` at the repository root
 describes the whole model. Tests: `src/test/level_steps.test.ts`, `node_names.test.ts`, `dom_index.test.ts`.

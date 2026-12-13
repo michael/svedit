@@ -3,6 +3,9 @@
  * with every gap positioned, in a fixed viewport, at rest and in a few
  * selection states. Each state is written to
  * `.vitest/oracle/react/<VITE_ORACLE>/<state>.json` at the repository root.
+ * The documents of the nesting fixture (demo-shared, nesting_fixture.ts) go
+ * to `.vitest/oracle/react/<VITE_ORACLE>-fixture/`, one file per document and
+ * state.
  * Skipped unless VITE_ORACLE is set. A run overwrites its own state files but
  * leaves others in place, so reuse a label only for the same states:
  *
@@ -25,8 +28,10 @@ import type { Selection } from '../lib/index.js';
 import { create_demo_doc } from '@svedit/demo-shared/src/demo_doc.js';
 import { document_schema } from '@svedit/demo-shared/src/demo_schema.js';
 import { app_config } from '../routes/demo_config.js';
+import { nesting_fixture_captures } from '@svedit/demo-shared/src/nesting_fixture_states.js';
 import SveditTestWithKeymap from './testing_components/SveditTestWithKeymap.js';
-import { settle } from './test_utils.js';
+import { NestingStage } from './testing_components/NestingFixture.js';
+import { settle, make_nesting_session } from './test_utils.js';
 
 const binding = 'react';
 const run = import.meta.env.VITE_ORACLE as string | undefined;
@@ -82,61 +87,96 @@ async function images_settled() {
 	);
 }
 
-describe.runIf(run)('oracle capture', () => {
-	it('captures the demo document in every state', async () => {
-		expect(run).toMatch(/^[\w.-]+$/);
-		const previous_viewport = [window.innerWidth, window.innerHeight] as const;
-		const stage_style = document.createElement('style');
-		stage_style.textContent = stage_css;
-		document.head.append(stage_style);
-		try {
-			await page.viewport(1280, 900);
-			(0, eval)(oracle_src);
-			const oracle = window as unknown as OracleWindow;
-			const session = new Session(
-				document_schema,
-				fill_document_defaults(stage_doc, document_schema),
-				{ ...app_config, visibility_culling: false }
-			);
-			const { container } = await render(createElement(SveditTestWithKeymap, { session }));
-			// The stage font is the bundled JetBrains Mono, never an OS fallback.
-			const faces = await document.fonts.load('16px "JetBrains Mono"');
-			expect(faces.length).toBeGreaterThan(0);
-			await document.fonts.ready;
-			await images_settled();
-			const broken = Array.from(document.images)
-				.filter((img) => img.naturalWidth === 0 && img.getAttribute('src'))
-				.map((img) => img.getAttribute('src'));
-			expect(broken).toEqual([]);
-			const canvas = container.querySelector('.svedit-canvas') as HTMLElement;
-			canvas.focus();
-			await settle({ rafs: 6, ms: 50 });
+type Capture = {
+	name: string;
+	/** The directory under `.vitest/oracle/react/`. The demo's is the bare run label, which other tools diff. */
+	directory: string;
+	make_session: () => Session<any>;
+	states: (session: Session<any>, oracle: OracleWindow) => [string, Selection][];
+	/** The component the session is rendered in */
+	stage: typeof SveditTestWithKeymap;
+	/** Starts every state file's name, for captures that share a directory. */
+	prefix: string;
+};
 
-			const states: [string, Selection | null][] = [
-				['rest', null],
-				...oracle.__oracle_states(session)
-			];
-			expect(states.length).toBeGreaterThan(2);
-			const written = new Set<string>();
-			for (const [label, selection] of states) {
-				session.selection = selection;
+const captures: Capture[] = [
+	{
+		name: 'demo',
+		directory: `${run}`,
+		make_session: () =>
+			new Session(document_schema, fill_document_defaults(stage_doc, document_schema), {
+				...app_config,
+				visibility_culling: false
+			}),
+		states: (session, oracle) => oracle.__oracle_states(session),
+		stage: SveditTestWithKeymap,
+		prefix: ''
+	},
+	...nesting_fixture_captures.map((fixture): Capture => ({
+		name: `fixture ${fixture.name}`,
+		directory: `${run}-fixture`,
+		make_session: () => make_nesting_session(fixture.doc()),
+		states: () => fixture.states,
+		stage: NestingStage,
+		prefix: `${fixture.name}_`
+	}))
+];
+
+describe.runIf(run)('oracle capture', () => {
+	it.each(captures)(
+		'captures the $name document in every state',
+		async (capture_of) => {
+			expect(run).toMatch(/^[\w.-]+$/);
+			const previous_viewport = [window.innerWidth, window.innerHeight] as const;
+			const stage_style = document.createElement('style');
+			stage_style.textContent = stage_css;
+			document.head.append(stage_style);
+			try {
+				await page.viewport(1280, 900);
+				(0, eval)(oracle_src);
+				const oracle = window as unknown as OracleWindow;
+				const session = capture_of.make_session();
+				const { container } = await render(createElement(capture_of.stage, { session }));
+				// The stage font is the bundled JetBrains Mono, never an OS fallback.
+				const faces = await document.fonts.load('16px "JetBrains Mono"');
+				expect(faces.length).toBeGreaterThan(0);
+				await document.fonts.ready;
+				await images_settled();
+				const broken = Array.from(document.images)
+					.filter((img) => img.naturalWidth === 0 && img.getAttribute('src'))
+					.map((img) => img.getAttribute('src'));
+				expect(broken).toEqual([]);
+				const canvas = container.querySelector('.svedit-canvas') as HTMLElement;
+				canvas.focus();
 				await settle({ rafs: 6, ms: 50 });
-				window.scrollTo(0, 0);
-				await settle({ rafs: 6, ms: 50 });
-				const capture = oracle.__oracle_capture();
-				expect(capture.collisions, label).toEqual([]);
-				const file = label.replace(/[^\w.-]+/g, '_');
-				expect(written.has(file), label).toBe(false);
-				written.add(file);
-				await commands.writeFile(
-					`../../.vitest/oracle/${binding}/${run}/${file}.json`,
-					JSON.stringify(capture.boxes, null, 1)
-				);
+
+				const states: [string, Selection | null][] = [
+					['rest', null],
+					...capture_of.states(session, oracle)
+				];
+				expect(states.length).toBeGreaterThan(2);
+				const written = new Set<string>();
+				for (const [label, selection] of states) {
+					session.selection = selection;
+					await settle({ rafs: 6, ms: 50 });
+					window.scrollTo(0, 0);
+					await settle({ rafs: 6, ms: 50 });
+					const capture = oracle.__oracle_capture();
+					expect(capture.collisions, label).toEqual([]);
+					const file = capture_of.prefix + label.replace(/[^\w.-]+/g, '_');
+					expect(written.has(file), label).toBe(false);
+					written.add(file);
+					await commands.writeFile(
+						`../../.vitest/oracle/${binding}/${capture_of.directory}/${file}.json`,
+						JSON.stringify(capture.boxes, null, 1)
+					);
+				}
+				session.selection = null;
+			} finally {
+				stage_style.remove();
+				await page.viewport(...previous_viewport);
 			}
-			session.selection = null;
-		} finally {
-			stage_style.remove();
-			await page.viewport(...previous_viewport);
-		}
-	}, 120_000);
+		},
+		120_000
+	);
 });

@@ -281,13 +281,18 @@
 	// not leave the session keymap on the app's KeyMapper stack
 	onDestroy(remove_keymap);
 
-	// A press on a region marked data-select="node" selects its node. The
-	// selection is set before the canvas takes focus, so the focus already
+	// A press on a region marked data-select="node" selects its node, and a
+	// press in empty space lands in the gap there (see hidden_gap_selection).
+	// The selection is set before the canvas takes focus, so the focus already
 	// sees the node selection (inputmode "none": no virtual keyboard on iOS).
-	function onpointerdown(event: PointerEvent) {
-		pointer_down_inside = true;
-		landed_in_hidden_gap = false;
-		if (!editable) return;
+	//
+	// A mouse press lands on pointerdown. A finger or a pen that goes down may
+	// be starting a scroll, so its press lands only as a tap: once the browser
+	// has sent both the pointerup and the mousedown of the press. A scroll
+	// cancels the first or never sends the second. The mousedown of a finger
+	// follows its pointerup, that of a hovering pen its pointerdown.
+	let press: { pointer_id: number; lifted: boolean; mouse_down: boolean } | null = null;
+	function land_press(event: MouseEvent) {
 		const selection =
 			node_region_selection(session, event, canvas_el) ?? hidden_gap_selection(event);
 		if (!selection) return;
@@ -295,9 +300,35 @@
 		focus_canvas();
 	}
 
+	function onpointerdown(event: PointerEvent) {
+		pointer_down_inside = true;
+		landed_in_hidden_gap = false;
+		press =
+			event.pointerType === 'mouse'
+				? null
+				: { pointer_id: event.pointerId, lifted: false, mouse_down: false };
+		if (editable && !press) land_press(event);
+	}
+
+	function onpointerup(event: PointerEvent) {
+		if (press?.pointer_id !== event.pointerId) return;
+		press.lifted = true;
+		if (!press.mouse_down) return;
+		press = null;
+		if (editable) land_press(event);
+	}
+
+	function onpointercancel(event: PointerEvent) {
+		if (press?.pointer_id === event.pointerId) press = null;
+	}
+
 	// Cancels the native caret placement and focus change of that press
 	function onmousedown(event: MouseEvent) {
+		const tap = press;
+		if (tap?.lifted) press = null;
+		else if (tap) tap.mouse_down = true;
 		if (!editable) return;
+		if (tap?.lifted) land_press(event);
 		if (landed_in_hidden_gap || node_region_selection(session, event, canvas_el)) {
 			event.preventDefault();
 		}
@@ -314,13 +345,17 @@
 	// paints; a gap that was hit gets the node caret, which makes its array
 	// active again.
 	let landed_in_hidden_gap = false;
-	function hidden_gap_selection(event: PointerEvent): NodeSelection | null {
+	function hidden_gap_selection(event: MouseEvent): NodeSelection | null {
 		const arrays = arrays_under_press(event, canvas_el);
 		const restore = visibility_registry.force_active(arrays.map((el) => el.dataset.arrayId ?? ''));
 		if (!restore) return null;
-		flushSync();
-		const gap = gap_at_point(arrays, event.clientX, event.clientY);
-		restore();
+		let gap;
+		try {
+			flushSync();
+			gap = gap_at_point(arrays, event.clientX, event.clientY);
+		} finally {
+			restore();
+		}
 		if (!gap) return null;
 		event.preventDefault();
 		landed_in_hidden_gap = true;
@@ -329,7 +364,10 @@
 
 	function focus_canvas() {
 		flushSync(() => (canvas_focused = true));
-		canvas_el?.focus();
+		// The selection is rendered after the focus change. Until then the
+		// browser would scroll to the canvas's start, so the render reveals
+		// the caret instead.
+		canvas_el?.focus({ preventScroll: true });
 	}
 
 	// Parks the native selection while the document rerenders, see park_dom_selection.
@@ -401,6 +439,8 @@
 		onfocus={handle_canvas_focus}
 		onblur={handle_canvas_blur}
 		{onpointerdown}
+		{onpointerup}
+		{onpointercancel}
 		{onmousedown}
 		inputmode={session.selection && session.selection.type !== 'text' ? 'none' : 'text'}
 		contenteditable={editable ? 'true' : 'false'}

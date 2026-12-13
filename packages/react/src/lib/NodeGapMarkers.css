@@ -218,6 +218,36 @@
 	--_ww: var(--_rw);
 }
 
+/* Column: the quantities declared above that only a row reads, for the
+   reason given at the column rules in NodeGap. Each selector repeats the
+   one that declares the names, so it wins by its place in the file. */
+@container style(--row: 0) {
+	.gap-marker {
+		--_rg: initial;
+		--_rw: initial;
+		--_hg: initial;
+	}
+	.gap-marker.gap-empty {
+		--_es: initial;
+		--_ee: initial;
+	}
+	.gap-marker.gap-mid {
+		--_near0: initial;
+		--_far: initial;
+		--_near: initial;
+	}
+	.gap-edge.last {
+		--_near0: initial;
+		--_ww: initial;
+		--_far: initial;
+		--_near: initial;
+	}
+	.gap-marker.gap-edge.last.pair {
+		--_near0: initial;
+		--_ww: initial;
+	}
+}
+
 /* --------------------------------------------------------------------- */
 /* Marker visuals (line + symbol). Hidden when active (caret shows).     */
 /* --------------------------------------------------------------------- */

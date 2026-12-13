@@ -12,7 +12,8 @@ import { createElement } from 'react';
 import { Session, define_document_schema } from '@svedit/core';
 import Svedit from '../lib/Svedit.js';
 import ExtentTable from './testing_components/ExtentTable.js';
-import { settle } from './test_utils.js';
+import SveditTest from './testing_components/SveditTest.js';
+import { settle, make_story_session, find_buttons_array, find_nodes } from './test_utils.js';
 import type { DocumentNode, DocumentSchema, Selection } from '@svedit/core';
 import { element_at, gap_at, marker_at } from '@svedit/demo-shared/src/test_dom.js';
 
@@ -389,6 +390,57 @@ describe('row gap geometry', () => {
 			const leading = gap(container, CONTENT, 0);
 			expect_edge(leading.top, array_box.top, 'leading gap top');
 			expect(leading.bottom, 'leading gap reaches into the node').toBeGreaterThan(first.top + 10);
+		});
+	});
+});
+
+describe('gap geometry', () => {
+	describe('a row array scrolled far along (carousel)', () => {
+		// The array's flow box measures the row's direction and reference gap
+		// from its first two nodes. Scrolled far along, node 0 is past the
+		// overscan; if it lost its anchor name, every on-screen seam of the
+		// array would lose its centre. So while anything of an array is near,
+		// its first two nodes stay named.
+		it('keeps the first two nodes named while any of the array is near', async () => {
+			// Capture the overscan observer's callback, to cull nodes the way it
+			// does, without scrolling or window focus
+			const RealObserver = window.IntersectionObserver;
+			let overscan: IntersectionObserverCallback | undefined;
+			window.IntersectionObserver = class extends RealObserver {
+				constructor(callback: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+					super(callback, options);
+					if (options?.rootMargin === '500px') overscan = callback;
+				}
+			};
+			const session = make_story_session(4);
+			const { container } = await render(createElement(SveditTest, { session })).finally(() => {
+				window.IntersectionObserver = RealObserver;
+			});
+			await settle();
+			expect(overscan).toBeDefined();
+
+			const buttons = find_buttons_array(container as HTMLElement)!;
+			const nodes = find_nodes(buttons);
+			expect(nodes.length).toBe(4);
+			const anchor_name = (el: Element) => getComputedStyle(el).getPropertyValue('anchor-name');
+			for (const n of nodes) expect(anchor_name(n), 'named at rest').not.toBe('none');
+
+			// Cull nodes 0 and 2 the way the overscan observer does for a row
+			// scrolled far along
+			const far = (target: Element) =>
+				({
+					target,
+					isIntersecting: false,
+					boundingClientRect: target.getBoundingClientRect()
+				}) as never;
+			overscan!([far(nodes[0]), far(nodes[2])], {} as IntersectionObserver);
+			await settle();
+
+			// Node 0 leads the array, and the array still has near nodes, so it
+			// keeps its names: the flow box reads them
+			expect(anchor_name(nodes[0]), 'node 0 anchor name').not.toBe('none');
+			// Node 2 does not lead, so culling releases its names
+			expect(anchor_name(nodes[2]), 'node 2 anchor name').toBe('none');
 		});
 	});
 });

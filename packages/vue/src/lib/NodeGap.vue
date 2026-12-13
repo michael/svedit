@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import { computed, inject } from 'vue';
-import { serialize_path } from '@svedit/core';
+import { serialize_path, should_position_gap } from '@svedit/core';
 import { use_register } from './attach.js';
-import { should_position_gap } from './node_visibility.js';
 import type { DocumentPath, NodeArrayRenderContext, SveditRenderContext } from './types.js';
 
 /**
@@ -92,11 +91,9 @@ const near = computed(
 	() =>
 		is_editable.value &&
 		should_position_gap(
-			near_indices.value,
-			svedit.visibility_registry.edge_map.get(path_str.value),
-			props.offset,
-			is_last.value,
-			props.empty
+			props.empty ? 'empty' : props.offset === 0 ? 'first' : is_last.value ? 'last' : 'mid',
+			(side) => near_indices.value.has(side === 'before' ? props.offset - 1 : props.offset),
+			() => svedit.visibility_registry.edge_map.get(path_str.value)
 		)
 );
 // Which gaps show.
@@ -143,25 +140,17 @@ const is_selection_endpoint = computed(() => !!node_array?.is_endpoint(props.off
 // out elsewhere spares off-screen gaps an anchor name, and a style change
 // when indexes shift.
 const has_box = computed(() => positioned.value || is_selection_endpoint.value || props.empty);
-// Between two overlapping nodes the seam is the leading edge of the one
-// painted on top: the next node, or the previous node while a consumer
-// lifts it, which one does for the node that holds the selection and for
-// selected nodes. Selected nodes share one lift, so of two selected
-// neighbours the later one is on top: only the last node of a selected
-// range moves the seam after it. The marker decides the same from the
-// same two nodes (NodeGapMarkers). A gap between two nodes only, and read
-// only while positioned, so a gap off screen reads no selection state.
+// Whether the seam between two overlapping nodes is the trailing edge of
+// the node before the gap (the registry's `lifts_previous`, which the
+// marker asks too). A gap between two nodes only, and read only while
+// positioned, so a gap off screen reads no selection state.
 const lifts_previous = computed(() => {
 	if (!positioned.value || !node_array || props.empty) return false;
 	const keys = node_array.keys;
 	const next: string | undefined = keys[props.offset];
 	const previous: string | undefined = keys[props.offset - 1];
 	if (next === undefined || previous === undefined) return false;
-	const registry = svedit.visibility_registry;
-	return (
-		(registry.holds_selection(previous) || registry.is_selected(previous)) &&
-		!registry.is_selected(next)
-	);
+	return svedit.visibility_registry.lifts_previous(previous, next);
 });
 
 // The gap's anchors, by the names of the nodes beside it, never by their
@@ -589,6 +578,35 @@ function cycle_z_index(e: MouseEvent) {
  * rules above, which are correct in every flow.
  */
 @container style(--row: 0) {
+	/* The quantities declared above that only a row reads. A marker declares
+	   them on the box it positions, where each one is substituted again on
+	   every layout pass. NodeGapMarkers resets its own. */
+	:where(.gap-marker) {
+		--_eg: initial;
+		--_x-t: initial;
+		--_x-b: initial;
+		--_d: initial;
+		--_cb-end: initial;
+		--_bc: initial;
+		--_bw: initial;
+		--_b-start: initial;
+		--_b-end: initial;
+		--_pc: initial;
+		--_nc: initial;
+		--_pw: initial;
+		--_nw: initial;
+		--_along: initial;
+		--_same: initial;
+		--_pe: initial;
+		--_ns: initial;
+		--_e1: initial;
+		--_e2: initial;
+		--_e: initial;
+		--_as: initial;
+		--_o2: initial;
+		--_ae: initial;
+		--_ovz: initial;
+	}
 	:where(.node-gap.positioned.gap-after:not(.last) .svedit-selectable, .gap-marker.gap-mid) {
 		top: min(var(--_s-b), var(--_mid-t));
 		bottom: min(var(--_n-t), var(--_mid-b));

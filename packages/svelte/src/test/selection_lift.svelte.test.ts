@@ -165,7 +165,9 @@ describe('data-select="node"', () => {
 			container.querySelector<HTMLElement>('[data-array-id="deck_1__cards"]')!
 		);
 		const pointer_down = (el: Element) =>
-			el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true }));
+			el.dispatchEvent(
+				new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerType: 'mouse' })
+			);
 
 		pointer_down(cards[1]);
 		await settle();

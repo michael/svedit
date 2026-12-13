@@ -7,6 +7,9 @@
  * `.vitest/oracle/svelte/<VITE_ORACLE>-playground/` and
  * `.vitest/oracle/svelte/<VITE_ORACLE>-lab/`: they hold the layouts the demo
  * has none of (decks, stacks, wrapping rows, grids, arrays nested five deep).
+ * The documents of the nesting fixture (demo-shared, nesting_fixture.ts) go
+ * to `.vitest/oracle/svelte/<VITE_ORACLE>-fixture/`, one file per document
+ * and state; the React and Vue suites write the same files.
  * Skipped unless VITE_ORACLE is set. A run overwrites its own state files but
  * leaves others in place, so reuse a label only for the same states:
  *
@@ -32,7 +35,15 @@ import { playground_config } from '../routes/playground/playground_config.js';
 import { playground_schema } from '../routes/playground/playground_schema.js';
 import { playground_doc } from '../routes/playground/playground_doc.js';
 import { lab_doc } from '../routes/lab/nesting/lab_doc.js';
+import {
+	make_nesting_config,
+	nesting_node_types,
+	nesting_schema
+} from '@svedit/demo-shared/src/nesting_fixture.js';
+import { nesting_fixture_captures } from '@svedit/demo-shared/src/nesting_fixture_states.js';
 import SveditTestWithKeymap from './testing_components/SveditTestWithKeymap.svelte';
+import NestingFixture from './testing_components/NestingFixture.svelte';
+import NestingStage from './testing_components/NestingStage.svelte';
 import { settle } from './test_utils.js';
 
 const binding = 'svelte';
@@ -176,7 +187,15 @@ type Capture = {
 	directory: string;
 	make_session: () => AnySession;
 	states: (session: AnySession, oracle: OracleWindow) => [string, Selection][];
+	/** The component the session is rendered in, the demo's page unless given. */
+	stage?: typeof SveditTestWithKeymap;
+	/** Starts every state file's name, for captures that share a directory. */
+	prefix?: string;
 };
+
+const nesting_node_components = Object.fromEntries(
+	nesting_node_types.map((type) => [type, NestingFixture])
+);
 
 const captures: Capture[] = [
 	{
@@ -211,7 +230,16 @@ const captures: Capture[] = [
 				unculled(playground_config)
 			),
 		states: layout_states
-	}
+	},
+	...nesting_fixture_captures.map((fixture): Capture => ({
+		name: `fixture ${fixture.name}`,
+		directory: `${run}-fixture`,
+		make_session: () =>
+			new Session(nesting_schema, fixture.doc(), make_nesting_config(nesting_node_components)),
+		states: () => fixture.states,
+		stage: NestingStage,
+		prefix: `${fixture.name}_`
+	}))
 ];
 
 describe.runIf(run)('oracle capture', () => {
@@ -228,7 +256,7 @@ describe.runIf(run)('oracle capture', () => {
 				(0, eval)(oracle_src);
 				const oracle = window as unknown as OracleWindow;
 				const session = capture_of.make_session();
-				const { container } = await render(SveditTestWithKeymap, { session });
+				const { container } = await render(capture_of.stage ?? SveditTestWithKeymap, { session });
 				// The stage font is the bundled JetBrains Mono, never an OS fallback.
 				const faces = await document.fonts.load('16px "JetBrains Mono"');
 				expect(faces.length).toBeGreaterThan(0);
@@ -255,7 +283,7 @@ describe.runIf(run)('oracle capture', () => {
 					await settle({ rafs: 6, ms: 50 });
 					const capture = oracle.__oracle_capture();
 					expect(capture.collisions, label).toEqual([]);
-					const file = label.replace(/[^\w.-]+/g, '_');
+					const file = (capture_of.prefix ?? '') + label.replace(/[^\w.-]+/g, '_');
 					expect(written.has(file), label).toBe(false);
 					written.add(file);
 					await commands.writeFile(

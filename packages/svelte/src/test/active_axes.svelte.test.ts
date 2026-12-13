@@ -121,6 +121,33 @@ describe('edge gaps', () => {
 		});
 	});
 
+	it('activates across the axis for a selection placed in an array its transaction creates', async () => {
+		const session = make_session();
+		const { container } = await render(LabNestingTest, { session });
+		await settle();
+		const tr = session.tr;
+		tr.create({ id: 'cell_2_0', type: 'table_cell', content: t('2.0') });
+		tr.create({ id: 'cell_2_1', type: 'table_cell', content: t('2.1') });
+		tr.create({ id: 'row_2', type: 'row', cells: arr(['cell_2_0', 'cell_2_1']) });
+		tr.set(['table_1', 'rows'], arr(['row_0', 'row_1', 'row_2']));
+		tr.set_selection({
+			type: 'node',
+			path: ['page_1', 'body', 0, 'rows', 2, 'cells'],
+			anchor_offset: 1,
+			focus_offset: 1
+		});
+		session.apply(tr);
+		await settle();
+		expect({
+			cells_2: edge_gaps(container, 'row_2__cells'),
+			rows: edge_gaps(container, 'table_1__rows')
+		}).toEqual({
+			cells_2: [true, true],
+			// The rows flow across the new cells, so they are active with them.
+			rows: [true, true]
+		});
+	});
+
 	it('follow a layout that changes direction while the selection stays put', async () => {
 		const session = make_session();
 		const { container } = await render(LabNestingTest, { session });

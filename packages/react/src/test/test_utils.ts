@@ -9,7 +9,7 @@
 import { Session } from '@svedit/core';
 import { app_config } from '../routes/demo_config.js';
 import { document_schema } from '@svedit/demo-shared/src/demo_schema.js';
-import type { Document } from '../lib/types.js';
+import type { Document, SveditContext } from '../lib/types.js';
 import SveditContextProbe from './testing_components/SveditContextProbe.js';
 import NestingFixture from './testing_components/NestingFixture.js';
 import {
@@ -73,8 +73,11 @@ export async function settle({ rafs = 3, ms = 60 }: { rafs?: number; ms?: number
 /** Generous settle for image-grid / wrap-flow scenarios. */
 export const settle_grid = () => settle({ rafs: 8, ms: 150 });
 
-/** Build a session with a single story whose `buttons` array holds `n` buttons. */
-export function make_story_session(n_buttons: number) {
+/**
+ * Build a session with a single story whose `buttons` array holds `n` buttons.
+ * Config overrides (e.g. `node_components`) are merged in.
+ */
+export function make_story_session(n_buttons: number, config: Record<string, unknown> = {}) {
 	const button_ids: string[] = [];
 	const nodes: Document['nodes'] = {};
 	for (let i = 0; i < n_buttons; i++) {
@@ -104,7 +107,85 @@ export function make_story_session(n_buttons: number) {
 		daily_visitors: [],
 		created_at: '2025-05-30T10:39:59.987Z'
 	};
+	return new Session(
+		document_schema,
+		{ document_id: 'page_1', nodes },
+		{ ...create_test_config(), ...config }
+	);
+}
+
+/**
+ * Build a session whose page body holds `n` nodes: paragraphs `p_<i>`, and
+ * as every third node a story `s_<i>` with the buttons `b_<i>_0` and
+ * `b_<i>_1`, so the body has nested node arrays.
+ */
+export function make_mixed_session(n: number) {
+	const ids: string[] = [];
+	const nodes: Document['nodes'] = {};
+	const text = (content: string) => ({ content, marks: [], annotations: [] });
+	for (let i = 0; i < n; i++) {
+		if (i % 3 === 2) {
+			const button_ids = [`b_${i}_0`, `b_${i}_1`];
+			for (const id of button_ids) nodes[id] = { id, type: 'button', content: text(id), href: '#' };
+			nodes[`s_${i}`] = {
+				id: `s_${i}`,
+				type: 'story',
+				layout: 'image-left',
+				image: '',
+				title: text(`Story ${i}`),
+				description: text(`Description ${i}`),
+				buttons: { nodes: button_ids, marks: [], annotations: [] }
+			};
+			ids.push(`s_${i}`);
+		} else {
+			nodes[`p_${i}`] = { id: `p_${i}`, type: 'paragraph', content: text(`Paragraph ${i}`) };
+			ids.push(`p_${i}`);
+		}
+	}
+	nodes.page_1 = {
+		id: 'page_1',
+		type: 'page',
+		body: { nodes: ids, marks: [], annotations: [] },
+		keywords: [],
+		daily_visitors: [],
+		created_at: '2025-05-30T10:39:59.987Z'
+	};
 	return new Session(document_schema, { document_id: 'page_1', nodes }, create_test_config());
+}
+
+/**
+ * Build a session whose page body holds `n` paragraphs `p_0` … `p_{n-1}`.
+ * Config overrides (e.g. `visibility_culling: false`) are merged in.
+ */
+export function make_paragraph_session(n: number, config: Record<string, unknown> = {}) {
+	const ids: string[] = [];
+	const nodes: Document['nodes'] = {};
+	for (let i = 0; i < n; i++) {
+		const id = `p_${i}`;
+		nodes[id] = {
+			id,
+			type: 'paragraph',
+			content: {
+				content: `Paragraph ${i}. Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore.`,
+				marks: [],
+				annotations: []
+			}
+		};
+		ids.push(id);
+	}
+	nodes.page_1 = {
+		id: 'page_1',
+		type: 'page',
+		body: { nodes: ids, marks: [], annotations: [] },
+		keywords: [],
+		daily_visitors: [],
+		created_at: '2025-05-30T10:39:59.987Z'
+	};
+	return new Session(
+		document_schema,
+		{ document_id: 'page_1', nodes },
+		{ ...create_test_config(), ...config }
+	);
 }
 
 /** Build a session with a single image_grid containing `n` items. */
@@ -210,3 +291,13 @@ export function find_mid_gap(array_el: Element, offset: number) {
 		null
 	);
 }
+
+/** The Svedit context, published by the context probe (a config's `overlays`). */
+export function context(): SveditContext {
+	return (globalThis as { __svedit_ctx_for_test?: SveditContext }).__svedit_ctx_for_test!;
+}
+
+/** A text property value without marks or annotations. */
+export const t = (content: string) => ({ content, marks: [], annotations: [] });
+/** A node array value without marks or annotations. */
+export const arr = (nodes: string[]) => ({ nodes, marks: [], annotations: [] });

@@ -134,6 +134,11 @@ export function create_reload_hold(hot: HotContext | undefined) {
 	return { register, holds };
 }
 
+/** Whether this runs in `vite dev`, where the editors warn about markup they can only work around. */
+export function is_vite_dev(): boolean {
+	return !!import.meta.hot;
+}
+
 let default_hold: ReturnType<typeof create_reload_hold> | undefined;
 
 /**

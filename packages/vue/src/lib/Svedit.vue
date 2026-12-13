@@ -366,26 +366,107 @@ function handle_canvas_blur() {
 	}
 }
 
-// A press on a region marked data-select="node" selects its node. The
-// canvas takes focus after the DOM update, so the focus already sees the
+// A press on a region marked data-select="node" selects its node, and a
+// press in empty space lands in the gap there (see hidden_gap_selection).
+// The canvas takes focus after the DOM update, so the focus already sees the
 // node selection (inputmode "none": no virtual keyboard on iOS).
+//
+// A mouse press lands on pointerdown. A finger or a pen that goes down may
+// be starting a scroll, so its press lands only as a tap: once the browser
+// has sent both the pointerup and the mousedown of the press. A scroll
+// cancels the first or never sends the second. The mousedown of a finger
+// follows its pointerup, that of a hovering pen its pointerdown.
+//
+// A mousedown cannot wait for the render a hidden gap is found by. The gap
+// of a press that lifted first is looked up on its pointerup, which the
+// browser follows with a microtask checkpoint: the answer is there by the
+// mousedown. A mousedown that still comes sooner is cancelled, and the press
+// lands once the answer is.
+type GapLookup = {
+	session: typeof props.session;
+	done: boolean;
+	selection: NodeSelection | null;
+	awaited: boolean;
+};
+let press: {
+	pointer_id: number;
+	lifted: boolean;
+	mouse_down: boolean;
+	lookup: GapLookup | null;
+} | null = null;
+function land(selection: NodeSelection) {
+	props.session.selection = selection;
+	void nextTick(focus_canvas);
+}
+function land_press(event: MouseEvent) {
+	const selection = node_region_selection(props.session, event, canvas_el.value);
+	if (selection) land(selection);
+	else void land_in_hidden_gap(event);
+}
+
 function onpointerdown(event: PointerEvent) {
 	pointer_down_inside = true;
 	landed_in_hidden_gap = false;
+	press =
+		event.pointerType === 'mouse'
+			? null
+			: { pointer_id: event.pointerId, lifted: false, mouse_down: false, lookup: null };
 	cancel_hidden_gap_press?.();
+	if (editable.value && !press) land_press(event);
+}
+
+function onpointerup(event: PointerEvent) {
+	const tap = press;
+	if (tap?.pointer_id !== event.pointerId) return;
+	tap.lifted = true;
 	if (!editable.value) return;
-	const selection = node_region_selection(props.session, event, canvas_el.value);
-	if (!selection) {
-		void land_in_hidden_gap(event);
+	if (tap.mouse_down) {
+		press = null;
+		land_press(event);
 		return;
 	}
-	props.session.selection = selection;
-	void nextTick(focus_canvas);
+	if (node_region_selection(props.session, event, canvas_el.value)) return;
+	const lookup: GapLookup = {
+		session: props.session,
+		done: false,
+		selection: null,
+		awaited: false
+	};
+	tap.lookup = lookup;
+	void hidden_gap_selection(event).then((selection) => {
+		lookup.done = true;
+		lookup.selection = selection;
+		if (lookup.awaited) land_lookup(lookup);
+	});
+}
+
+function onpointercancel(event: PointerEvent) {
+	if (press?.pointer_id === event.pointerId) press = null;
+}
+
+// The gap a lookup found, unless the editor turned read-only, took another
+// session or left the page since
+function land_lookup(lookup: GapLookup): boolean {
+	const selection = lookup.selection;
+	if (!selection || !editable.value || props.session !== lookup.session) return false;
+	if (!canvas_el.value?.isConnected) return false;
+	land(selection);
+	return true;
 }
 
 // Cancels the native caret placement and focus change of that press
 function onmousedown(event: MouseEvent) {
+	const tap = press;
+	if (tap?.lifted) press = null;
+	else if (tap) tap.mouse_down = true;
 	if (!editable.value) return;
+	if (tap?.lifted) {
+		const region = node_region_selection(props.session, event, canvas_el.value);
+		const lookup = tap.lookup;
+		if (region) land(region);
+		else if (lookup?.done) landed_in_hidden_gap = land_lookup(lookup);
+		else if (lookup) landed_in_hidden_gap = lookup.awaited = true;
+	}
 	if (landed_in_hidden_gap || node_region_selection(props.session, event, canvas_el.value)) {
 		event.preventDefault();
 	}
@@ -407,10 +488,11 @@ let landed_in_hidden_gap = false;
 // Puts the arrays of a press still waiting for its render back and drops
 // the press: a newer press or the unmount came first
 let cancel_hidden_gap_press: (() => void) | null = null;
-async function land_in_hidden_gap(event: PointerEvent) {
+async function hidden_gap_selection(event: MouseEvent): Promise<NodeSelection | null> {
+	const session = props.session;
 	const arrays = arrays_under_press(event, canvas_el.value);
 	const restore = visibility_registry.force_active(arrays.map((el) => el.dataset.arrayId ?? ''));
-	if (!restore) return;
+	if (!restore) return null;
 	const { clientX, clientY } = event;
 	let cancelled = false;
 	cancel_hidden_gap_press = () => {
@@ -419,20 +501,24 @@ async function land_in_hidden_gap(event: PointerEvent) {
 		restore();
 	};
 	await nextTick();
-	if (cancelled) return;
+	if (cancelled) return null;
 	cancel_hidden_gap_press = null;
-	const gap = gap_at_point(arrays, clientX, clientY);
-	restore();
-	if (!gap) return;
+	let gap;
+	try {
+		// The editor may have turned read-only or taken another session meanwhile
+		if (!editable.value || props.session !== session) return null;
+		gap = gap_at_point(arrays, clientX, clientY);
+	} finally {
+		restore();
+	}
+	if (!gap) return null;
+	return { type: 'node', path: gap.path, anchor_offset: gap.offset, focus_offset: gap.offset };
+}
+async function land_in_hidden_gap(event: MouseEvent) {
+	const selection = await hidden_gap_selection(event);
+	if (!selection) return;
 	landed_in_hidden_gap = true;
-	const selection: NodeSelection = {
-		type: 'node',
-		path: gap.path,
-		anchor_offset: gap.offset,
-		focus_offset: gap.offset
-	};
-	props.session.selection = selection;
-	void nextTick(focus_canvas);
+	land(selection);
 }
 onBeforeUnmount(() => cancel_hidden_gap_press?.());
 
@@ -541,6 +627,8 @@ onBeforeUnmount(() => {
 			@focus="handle_canvas_focus"
 			@blur="handle_canvas_blur"
 			@pointerdown="onpointerdown"
+			@pointerup="onpointerup"
+			@pointercancel="onpointercancel"
 			@mousedown="onmousedown"
 		>
 			<component :is="RootComponent" :path="root_path" />

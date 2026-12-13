@@ -2,6 +2,8 @@
 import { computed, defineComponent, h, inject } from 'vue';
 import type { PropType, VNode } from 'vue';
 import NodeCaret from './NodeCaret.vue';
+import { use_register } from './attach.js';
+import type { RegistrationProps } from './attach.js';
 import { array_id_of, node_keys_of, serialize_path } from '@svedit/core';
 import type { DocumentPath, NodeArrayRenderContext, SveditRenderContext } from './types.js';
 
@@ -216,7 +218,7 @@ export default defineComponent({
 		});
 
 		// The seam after a lifted node is that node's trailing edge, see
-		// `lifts_previous` in NodeGap, which decides the same for the gap. The
+		// the registry's `lifts_previous`, which the gap asks too. The
 		// slots of the lifted markers, joined: the markers render again when
 		// that set changes, not whenever the selection moves.
 		const lifted = computed(() => {
@@ -224,29 +226,38 @@ export default defineComponent({
 			let slots = '';
 			for (const gap of my_gaps.value) {
 				if (gap.previous === undefined || gap.next === undefined) continue;
-				if (
-					(registry.holds_selection(gap.previous) || registry.is_selected(gap.previous)) &&
-					!registry.is_selected(gap.next)
-				) {
-					slots += `${gap.key} `;
-				}
+				if (registry.lifts_previous(gap.previous, gap.next)) slots += `${gap.key} `;
 			}
 			return slots;
 		});
 
-		// A position inside a marker reads as its gap's (DomIndex). Registered
-		// while the marker is patched, with the offset of its latest render.
+		// A position inside a marker reads as its gap's (DomIndex). Each marker
+		// on screen keeps one registration, with the offset of its latest render.
 		const offsets = new Map<string, number>();
-		const registered = new WeakMap<HTMLElement, () => void>();
-		const register = (el: HTMLElement, key: string) => {
-			registered.set(
-				el,
-				svedit.dom_index.register_marker(
-					el,
-					() => props.path,
-					() => offsets.get(key) ?? -1
-				)
-			);
+		const registrations = new Map<string, RegistrationProps>();
+		const registration_of = (key: string): RegistrationProps => {
+			let registration = registrations.get(key);
+			if (!registration) {
+				const hooks = use_register(
+					() => key,
+					(el) =>
+						svedit.dom_index.register_marker(
+							el,
+							() => props.path,
+							() => offsets.get(key) ?? -1
+						)
+				);
+				registration = {
+					...hooks,
+					onVnodeBeforeUnmount() {
+						hooks.onVnodeBeforeUnmount();
+						registrations.delete(key);
+						offsets.delete(key);
+					}
+				};
+				registrations.set(key, registration);
+			}
+			return registration;
 		};
 
 		return () => {
@@ -274,11 +285,7 @@ export default defineComponent({
 					'div',
 					{
 						key: gap.key,
-						onVnodeBeforeMount: (vnode: VNode) => register(vnode.el as HTMLElement, gap.key),
-						onVnodeBeforeUnmount: (vnode: VNode) => {
-							registered.get(vnode.el as HTMLElement)?.();
-							offsets.delete(gap.key);
-						},
+						...registration_of(gap.key),
 						class: [
 							'gap-marker',
 							gap.type,
@@ -522,6 +529,36 @@ export default defineComponent({
 .gap-marker.gap-edge.last.pair {
 	--_near0: calc(var(--_ae) + var(--_hg));
 	--_ww: var(--_rw);
+}
+
+/* Column: the quantities declared above that only a row reads, for the
+   reason given at the column rules in NodeGap. Each selector repeats the
+   one that declares the names, so it wins by its place in the file. */
+@container style(--row: 0) {
+	.gap-marker {
+		--_rg: initial;
+		--_rw: initial;
+		--_hg: initial;
+	}
+	.gap-marker.gap-empty {
+		--_es: initial;
+		--_ee: initial;
+	}
+	.gap-marker.gap-mid {
+		--_near0: initial;
+		--_far: initial;
+		--_near: initial;
+	}
+	.gap-edge.last {
+		--_near0: initial;
+		--_ww: initial;
+		--_far: initial;
+		--_near: initial;
+	}
+	.gap-marker.gap-edge.last.pair {
+		--_near0: initial;
+		--_ww: initial;
+	}
 }
 
 /* --------------------------------------------------------------------- */

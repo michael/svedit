@@ -157,16 +157,12 @@
 	});
 
 	// The seam after a lifted node is that node's trailing edge, see
-	// `lifts_previous` in NodeGap, which decides the same for the gap. Read
+	// the registry's `lifts_previous`, which the gap asks too. Read
 	// per marker where it is rendered, so a selection that moves re-renders
 	// the markers beside the nodes it touched and no others.
 	function lifts_previous(gap: GapMarker): boolean {
 		if (gap.previous === undefined || gap.next === undefined) return false;
-		const registry = svedit.visibility_registry;
-		return (
-			(registry.holds_selection(gap.previous) || registry.is_selected(gap.previous)) &&
-			!registry.is_selected(gap.next)
-		);
+		return svedit.visibility_registry.lifts_previous(gap.previous, gap.next);
 	}
 </script>
 
@@ -422,6 +418,36 @@
 	.gap-marker.gap-edge.last.pair {
 		--_near0: calc(var(--_ae) + var(--_hg));
 		--_ww: var(--_rw);
+	}
+
+	/* Column: the quantities declared above that only a row reads, for the
+	   reason given at the column rules in NodeGap. Each selector repeats the
+	   one that declares the names, so it wins by its place in the file. */
+	@container style(--row: 0) {
+		.gap-marker {
+			--_rg: initial;
+			--_rw: initial;
+			--_hg: initial;
+		}
+		.gap-marker.gap-empty {
+			--_es: initial;
+			--_ee: initial;
+		}
+		.gap-marker.gap-mid {
+			--_near0: initial;
+			--_far: initial;
+			--_near: initial;
+		}
+		.gap-edge.last {
+			--_near0: initial;
+			--_ww: initial;
+			--_far: initial;
+			--_near: initial;
+		}
+		.gap-marker.gap-edge.last.pair {
+			--_near0: initial;
+			--_ww: initial;
+		}
 	}
 
 	/* --------------------------------------------------------------------- */

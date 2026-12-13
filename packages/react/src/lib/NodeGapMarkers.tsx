@@ -220,10 +220,14 @@ export default function NodeGapMarkers({ path, count, full = false }: NodeGapMar
 			if (is_first || is_last) {
 				type = 'gap-edge';
 				const adjacent = is_first ? 0 : count - 1;
-				vars = `--_ct:--g-${keys[adjacent]}-${is_first ? 'before' : 'after'};--_ref:${anchor(adjacent)}${array_vars}`;
+				vars = `--_ct:--g-${keys[adjacent]}-${is_first ? 'before' : 'after'};--_ref:${anchor(
+					adjacent
+				)}${array_vars}`;
 			} else {
 				type = 'gap-mid';
-				vars = `--_ct:--g-${keys[offset - 1]}-after;--_ref:${anchor(offset - 1)};--_next:${anchor(offset)}${array_vars}`;
+				vars = `--_ct:--g-${keys[offset - 1]}-after;--_ref:${anchor(offset - 1)};--_next:${anchor(
+					offset
+				)}${array_vars}`;
 			}
 
 			const key = slot_of(offset);
@@ -255,7 +259,7 @@ export default function NodeGapMarkers({ path, count, full = false }: NodeGapMar
 	]);
 
 	// The seam after a lifted node is that node's trailing edge, see
-	// `lifts_previous` in NodeGap, which decides the same for the gap.
+	// the registry's `lifts_previous`, which the gap asks too.
 	// Subscribed to the pins of the nodes beside the markers on screen, and
 	// read as the slots of the lifted markers, joined: the markers render
 	// again when that set changes, not whenever the selection moves.
@@ -272,12 +276,7 @@ export default function NodeGapMarkers({ path, count, full = false }: NodeGapMar
 		let slots = '';
 		for (const gap of my_gaps) {
 			if (gap.previous === undefined || gap.next === undefined) continue;
-			if (
-				(registry.holds_selection(gap.previous) || registry.is_selected(gap.previous)) &&
-				!registry.is_selected(gap.next)
-			) {
-				slots += `${gap.key} `;
-			}
+			if (registry.lifts_previous(gap.previous, gap.next)) slots += `${gap.key} `;
 		}
 		return slots;
 	});

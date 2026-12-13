@@ -33,7 +33,8 @@ with the conventions for that framework; read the one for the package you are ed
 - Component styles are duplicated too (Svelte/Vue inline, React in `.css` files), so a copied component stays self-contained.
   `pnpm lint:styles` (part of `pnpm lint`) fails when they drift apart, including a dropped selector qualifier: change a
   component's styles in all three bindings. `pnpm lint:css-values` (also part of `pnpm lint`) fails on a comment inside
-  a CSS declaration value; put such comments above the declaration.
+  a CSS declaration value; put such comments above the declaration. `pnpm lint:row-resets` (also part of `pnpm lint`) fails when
+  the column resets of the gap markers' row-only custom properties are incomplete or reset a name a column reads.
 - Binding `types.ts` files hold only component props and the editor context; everything else is `export type * from '@svedit/core'`.
 - Gap chrome (node gaps, markers, the node caret): how it works, its constraints and how to verify a change are in
   `docs/insertion-geometry.md`. The rule for which nested arrays show their gaps is framework-free
@@ -49,11 +50,11 @@ with the conventions for that framework; read the one for the package you are ed
 - `pnpm dev` (alias of `pnpm dev:site`) runs the whole site in dev mode on one origin: the SvelteKit dev server proxies `/react`
   and `/vue` to the other two Vite servers (ports passed through `SVEDIT_REACT_PORT` / `SVEDIT_VUE_PORT`), websockets included.
 - `pnpm check`, `pnpm lint`, `pnpm build`, `pnpm build:lib` run across all packages.
-- `pnpm test` runs the core and binding test suites in headless Chromium, one package at a time, plus a Svelte
-  server-render test in Node (vitest project `ssr`); `pnpm test:headed` shows the browser window.
+- `pnpm test` runs the core and binding test suites in headless Chromium, one package at a time, plus each
+  binding's server-render test in Node (vitest project `ssr`); `pnpm test:headed` shows the browser window.
 - Opt-in checks, not part of `pnpm test` or `pnpm lint`: the exercise sweep (`VITE_EXERCISE`), the gap oracle capture
-  (`VITE_ORACLE`, diffed with `scripts/oracle_diff.mjs`; a run labelled `<run>` writes `.vitest/oracle/<binding>/<run>/`,
-  and in Svelte also `<run>-playground/` and `<run>-lab/`) and `scripts/css_expand.mjs`; the root README ("Developing
+  (`VITE_ORACLE`, diffed with `scripts/oracle_diff.mjs`; a run labelled `<run>` writes `.vitest/oracle/<binding>/<run>/`
+  and `<run>-fixture/`, and in Svelte also `<run>-playground/` and `<run>-lab/`) and `scripts/css_expand.mjs`; the root README ("Developing
   Svedit") says how to run them. `packages/demo-shared/src/perftest/MEASURING.md` describes how to measure layout cost.
 - `pnpm build:site` builds the three demos into `site/` (`/`, `/react/`, `/vue/`); `pnpm preview` serves it like Vercel.
 - `pnpm perftest` builds the site and runs the Svelte/React/Vue benchmark headless (the `/perftest` page). The suite is

@@ -341,6 +341,35 @@
  * rules above, which are correct in every flow.
  */
 @container style(--row: 0) {
+	/* The quantities declared above that only a row reads. A marker declares
+	   them on the box it positions, where each one is substituted again on
+	   every layout pass. NodeGapMarkers resets its own. */
+	:where(.gap-marker) {
+		--_eg: initial;
+		--_x-t: initial;
+		--_x-b: initial;
+		--_d: initial;
+		--_cb-end: initial;
+		--_bc: initial;
+		--_bw: initial;
+		--_b-start: initial;
+		--_b-end: initial;
+		--_pc: initial;
+		--_nc: initial;
+		--_pw: initial;
+		--_nw: initial;
+		--_along: initial;
+		--_same: initial;
+		--_pe: initial;
+		--_ns: initial;
+		--_e1: initial;
+		--_e2: initial;
+		--_e: initial;
+		--_as: initial;
+		--_o2: initial;
+		--_ae: initial;
+		--_ovz: initial;
+	}
 	:where(.node-gap.positioned.gap-after:not(.last) .svedit-selectable, .gap-marker.gap-mid) {
 		top: min(var(--_s-b), var(--_mid-t));
 		bottom: min(var(--_n-t), var(--_mid-b));

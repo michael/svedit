@@ -134,3 +134,56 @@ describe('data-select="node"', () => {
 		expect(session.selection).toEqual(before);
 	});
 });
+
+function fire(target: Element, type: string, pointer_type?: string) {
+	const init = { bubbles: true, cancelable: true, composed: true, button: 0 };
+	const event = pointer_type
+		? new PointerEvent(type, { ...init, pointerType: pointer_type, pointerId: 7 })
+		: new MouseEvent(type, init);
+	target.dispatchEvent(event);
+	return event;
+}
+
+// A finger or a pen that goes down may be starting a scroll, which the
+// browser tells by a pointercancel. It sends the mousedown of a finger after
+// the pointerup, and that of a hovering pen right after the pointerdown.
+describe.each(['touch', 'pen'])('data-select="node" under a %s', (pointer_type) => {
+	it('selects nothing when the press turns into a scroll', async () => {
+		const { session, story } = await mount();
+		const before = session.selection;
+		fire(story, 'pointerdown', pointer_type);
+		await settle();
+		expect(session.selection, 'on pointerdown').toEqual(before);
+		fire(story, 'pointercancel', pointer_type);
+		await settle();
+		expect(session.selection).toEqual(before);
+	});
+
+	it('selects the node of a tap whose mousedown follows the pointerup', async () => {
+		const { session, canvas, story } = await mount();
+		const before = session.selection;
+		fire(story, 'pointerdown', pointer_type);
+		fire(story, 'pointerup', pointer_type);
+		await settle();
+		expect(session.selection, 'before the mousedown').toEqual(before);
+		const mouse = fire(story, 'mousedown');
+		await settle();
+		expect(mouse.defaultPrevented).toBe(true);
+		expect(session.selection).toEqual(STORY_SELECTION);
+		expect(document.activeElement).toBe(canvas);
+	});
+
+	it('selects the node of a tap whose mousedown comes before the pointerup', async () => {
+		const { session, canvas, story } = await mount();
+		const before = session.selection;
+		fire(story, 'pointerdown', pointer_type);
+		const mouse = fire(story, 'mousedown');
+		await settle();
+		expect(mouse.defaultPrevented).toBe(true);
+		expect(session.selection, 'before the pointerup').toEqual(before);
+		fire(story, 'pointerup', pointer_type);
+		await settle();
+		expect(session.selection).toEqual(STORY_SELECTION);
+		expect(document.activeElement).toBe(canvas);
+	});
+});

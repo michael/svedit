@@ -62,16 +62,14 @@ import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'reac
 import {
 	active_arrays,
 	array_id_of,
-	caret_side,
 	flow_axis_of,
-	node_key_at,
-	node_keys_of,
+	get_selection_pins,
 	owner_name_of,
 	selection_array_paths
 } from '@svedit/core';
 import { Store } from './reactive.js';
 import type { NodeRenderContext } from './types.js';
-import type { DocumentPath, FlowAxis, NameSource, Selection } from '@svedit/core';
+import type { DocumentPath, FlowAxis, NameSource, Selection, SelectionPin } from '@svedit/core';
 import type { Listener, Subscribable } from '@svedit/core';
 
 /** Nodes within this distance (px) of the viewport count as near. */
@@ -215,58 +213,6 @@ export class NodeArrayState {
 	}
 }
 
-/**
- * Why an item is pinned: it holds the selection (`holds`, see
- * selection_holds), lies inside a node selection (`selected`, or
- * `selected_end` for its first and last item), lies next to a node caret
- * (`caret_before` / `caret_after`, see caret_side), or borders an expanded
- * node selection (`pinned`). All but `selected` keep the item's anchor
- * name wherever it is; the items inside a node selection are named only
- * while near the viewport, so selecting thousands of nodes costs what the
- * visible ones cost.
- */
-type Pin = 'pinned' | 'selected' | 'selected_end' | 'holds' | 'caret_before' | 'caret_after';
-
-/**
- * The items holding or containing a selection, by item key, which keep
- * their anchor names wherever they are: the items along the selection path
- * (which hold it), and the items around a node selection, of which the ones
- * inside are selected and the two around a node caret mark its sides.
- */
-function get_selection_pins(selection: Selection | null, source: NameSource): Map<string, Pin> {
-	const pins = new Map<string, Pin>();
-	if (!selection) return pins;
-	const path = selection.path;
-	try {
-		for (let index = 1; index < path.length; index++) {
-			const segment = path[index];
-			if (typeof segment !== 'number') continue;
-			const key = node_key_at(source, path.slice(0, index), segment);
-			if (key !== undefined) pins.set(key, 'holds');
-		}
-		if (selection.type === 'node') {
-			const start = Math.min(selection.anchor_offset, selection.focus_offset);
-			const end = Math.max(selection.anchor_offset, selection.focus_offset);
-			const keys = node_keys_of(source, path);
-			for (let index = Math.max(0, start - 1); index <= end && index < keys.length; index++) {
-				const side = start === end ? caret_side(selection, [...path, index]) : null;
-				const pin: Pin =
-					index >= start && index < end
-						? index === start || index === end - 1
-							? 'selected_end'
-							: 'selected'
-						: side
-							? `caret_${side}`
-							: 'pinned';
-				pins.set(keys[index], pin);
-			}
-		}
-	} catch {
-		// A selection that no longer resolves (e.g. after `session.doc = ...`) pins nothing more
-	}
-	return pins;
-}
-
 type NodeRegistration = { array: NodeArrayState | null; key: string; near: boolean };
 
 /**
@@ -302,7 +248,7 @@ class VisibilityRegistry {
 	#array_stores: Map<string, Store> = new Map();
 	// The array state publishing each path
 	#path_owners: Map<string, NodeArrayState> = new Map();
-	#pinned: Map<string, Pin> = new Map();
+	#pinned: Map<string, SelectionPin> = new Map();
 	#nodes: Map<HTMLElement, NodeRegistration> = new Map();
 	#arrays: Map<Element, NodeArrayState> = new Map();
 	// The active arrays, by array id (see activate_selection). The store
@@ -324,14 +270,27 @@ class VisibilityRegistry {
 	#unsynced: Set<Element> = new Set();
 	// Items whose element went away, cleared after the commit unless another element took them over
 	#released: Map<NodeArrayState, Set<string>> = new Map();
+	// The registrations of elements attached for keys their array does not hold yet, until it publishes them
+	#attached: Map<NodeArrayState, NodeRegistration[]> = new Map();
 	#measure_pending = false;
 	// Arrays resized since the last frame, synced together in the next one
 	#resized_arrays: Set<Element> = new Set();
 	#resize_frame = 0;
 
+	/** Called by the editor when it mounts; `stop` when it unmounts. */
 	start() {
 		if (typeof window === 'undefined') return;
 		window.addEventListener('resize', this.#on_window_resize);
+		this.#observe();
+	}
+
+	/**
+	 * Creates the observers. Elements attach before the editor's `start`,
+	 * so each attachment asks for them. Nothing here outlives the elements
+	 * it observes: what does (the window listener) is the editor's.
+	 */
+	#observe() {
+		if (typeof window === 'undefined') return;
 		this.#io ??= this.visibility_culling
 			? new IntersectionObserver((entries) => this.#process_near(entries), {
 					rootMargin: `${OVERSCAN_PX}px`,
@@ -379,6 +338,7 @@ class VisibilityRegistry {
 		this.#unmeasured.clear();
 		this.#unsynced.clear();
 		this.#released.clear();
+		this.#attached.clear();
 		this.edge_map.clear();
 		for (const set of this.#array_indices.values()) set.clear();
 		for (const store of this.#array_stores.values()) store.notify();
@@ -418,7 +378,7 @@ class VisibilityRegistry {
 
 	/**
 	 * Whether the item (by its key) keeps its anchor name wherever it is:
-	 * it holds or borders the selection, or ends a node selection (see Pin).
+	 * it holds or borders the selection, or ends a node selection (see SelectionPin).
 	 */
 	is_pinned(key: string): boolean {
 		const pin = this.#pinned.get(key);
@@ -469,6 +429,21 @@ class VisibilityRegistry {
 	caret_side(key: string): 'before' | 'after' | null {
 		const pin = this.#pinned.get(key);
 		return pin === 'caret_before' ? 'before' : pin === 'caret_after' ? 'after' : null;
+	}
+
+	/**
+	 * Whether the node before a gap is lifted over the node after it, so the
+	 * seam between two overlapping nodes is the trailing edge of the first.
+	 * A consumer lifts the node that holds the selection and selected
+	 * nodes. Selected nodes share one lift, so of two selected neighbours
+	 * the later one is on top: only the last node of a selected range moves
+	 * the seam after it. A gap and its marker both ask here, so they stand
+	 * on the same seam.
+	 */
+	lifts_previous(previous: string, next: string): boolean {
+		return (
+			(this.holds_selection(previous) || this.is_selected(previous)) && !this.is_selected(next)
+		);
 	}
 
 	/** Pins the items holding or containing the selection, see is_pinned. */
@@ -577,7 +552,12 @@ class VisibilityRegistry {
 	 * took over in the same commit is left to it.
 	 */
 	update_array(array: NodeArrayState, path_str: string, keys: readonly string[]): void {
-		if (array.keys !== keys) array.set_keys(keys);
+		const added = this.#attached.get(array);
+		this.#attached.delete(array);
+		if (array.keys !== keys) {
+			array.set_keys(keys);
+			if (added) this.#seed_near(array, added);
+		}
 		const moved = array.path_str !== path_str;
 		if (moved) {
 			this.#unpublish(array);
@@ -587,6 +567,32 @@ class VisibilityRegistry {
 			else this.edge_map.delete(path_str);
 		}
 		this.#publish_indices(array, moved);
+	}
+
+	/**
+	 * The near flag of a new key until it's measured. It starts near next
+	 * to a measured near item (e.g. after splitting a text), so the
+	 * measurement rarely changes it, which would cost another layout. The
+	 * elements attach before their array publishes its keys, so the flags
+	 * are seeded here, with the keys, and not in track_node, which collects
+	 * the registrations of new keys for it.
+	 */
+	#seed_near(array: NodeArrayState, added: NodeRegistration[]): void {
+		if (!this.#io) return;
+		const seeded: Array<[NodeArrayState, string, boolean]> = [];
+		for (const registration of added) {
+			const index = array.index_of(registration.key);
+			const owner = array.owners.get(registration.key);
+			if (index === -1 || !owner || this.#nodes.get(owner) !== registration) continue;
+			const beside_near = [array.keys[index - 1], array.keys[index + 1]].some((neighbor) => {
+				const el = neighbor === undefined ? undefined : array.owners.get(neighbor);
+				return !!el && !this.#unmeasured.has(el) && array.near.has(neighbor!);
+			});
+			if (!beside_near) continue;
+			registration.near = true;
+			seeded.push([array, registration.key, true]);
+		}
+		this.#write_near(seeded);
 	}
 
 	/** Withdraws an array's published state, when it unmounts. */
@@ -650,13 +656,19 @@ class VisibilityRegistry {
 	 */
 	track_node(array: NodeArrayState | null, key: string) {
 		return (el: HTMLElement) => {
-			this.start();
+			this.#observe();
 			// A new element takes over the near flag of its key, e.g. when React
 			// recreates it. A new key is near once measured.
 			const near = !this.#io || (!!array && array.near.has(key));
-			this.#nodes.set(el, { array, key, near });
+			const registration = { array, key, near };
+			this.#nodes.set(el, registration);
 			this.#io?.observe(el);
 			if (array) {
+				if (this.#io && array.index_of(key) === -1) {
+					const attached = this.#attached.get(array);
+					if (attached) attached.push(registration);
+					else this.#attached.set(array, [registration]);
+				}
 				array.owners.set(key, el);
 				this.#released.get(array)?.delete(key);
 			}
@@ -680,7 +692,7 @@ class VisibilityRegistry {
 	/** Attachment for node array containers. */
 	track_array(array: NodeArrayState) {
 		return (el: Element) => {
-			this.start();
+			this.#observe();
 			array.el = el;
 			this.#arrays.set(el, array);
 			this.#resize_observer?.observe(el);
@@ -749,6 +761,7 @@ class VisibilityRegistry {
 			for (const key of keys) if (!array.owners.has(key)) released.push([array, key, false]);
 		}
 		this.#released.clear();
+		this.#attached.clear();
 		for (const [array_el, edge] of edges) this.#set_edge(array_el, edge);
 		this.#write_near(released);
 		this.#set_near(measured);
@@ -950,6 +963,7 @@ export type VisibilityRegistryApi = {
 	is_selected(key: string): boolean;
 	holds_selection(key: string): boolean;
 	caret_side(key: string): 'before' | 'after' | null;
+	lifts_previous(previous: string, next: string): boolean;
 	is_active(array_id: string): boolean;
 	readonly has_active_array: boolean;
 	active_source(array_id: string, top_level: boolean): Subscribable;
@@ -959,45 +973,3 @@ export type VisibilityRegistryApi = {
 	track_node(array: NodeArrayState | null, key: string): (el: HTMLElement) => () => void;
 	track_array(array: NodeArrayState): (el: Element) => () => void;
 };
-
-/**
- * Pure visibility check for a gap's `.positioned` class. NodeGap calls
- * this from a `useSnapshot` selector subscribed to its array's store, so
- * a gap re-evaluates only when its own array's state changes. Applying
- * the class declaratively means it survives DOM recreation without a
- * document change (e.g. dev-mode HMR component swaps).
- *
- * @param near - near child indices of the array
- */
-export function should_position_gap(
-	near: Set<number>,
-	edge_state: { first: boolean; last: boolean } | undefined,
-	offset: number,
-	is_last: boolean,
-	empty: boolean
-): boolean {
-	if (!near) return false;
-
-	if (empty) {
-		return near.has(0);
-	}
-
-	// Edge gaps gate on nearness AND edge state. edge_state is the
-	// scroll-aware check that the adjacent edge node has actually
-	// reached the matching end of its array container (within
-	// EDGE_TOLERANCE_PX). We can't rely on the IO here because it only
-	// fires on intersection-ratio threshold crossings and misses scroll
-	// changes within a horizontal-overflow container that don't change
-	// the visibility ratio.
-	if (offset === 0) {
-		if (!near.has(0)) return false;
-		return edge_state?.first === true;
-	}
-
-	if (is_last) {
-		if (!near.has(offset - 1)) return false;
-		return edge_state?.last === true;
-	}
-
-	return near.has(offset - 1) && near.has(offset);
-}

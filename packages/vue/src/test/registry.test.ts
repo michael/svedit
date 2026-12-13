@@ -142,3 +142,35 @@ describe('Visibility registry', () => {
 		expect(registry.edge_map.has('page_1__body__0__buttons')).toBe(false);
 	});
 });
+
+describe('the registry of an editor that is gone', () => {
+	it('leaves no window listener behind when an element still attaches', async () => {
+		const listeners = new Set<unknown>();
+		const add = window.addEventListener;
+		const remove = window.removeEventListener;
+		window.addEventListener = function (this: Window, ...args: Parameters<typeof add>) {
+			if (args[0] === 'resize') listeners.add(args[1]);
+			return add.apply(this, args);
+		} as typeof add;
+		window.removeEventListener = function (this: Window, ...args: Parameters<typeof remove>) {
+			if (args[0] === 'resize') listeners.delete(args[1]);
+			return remove.apply(this, args);
+		} as typeof remove;
+		try {
+			const session = make_session();
+			const { unmount } = await render(SveditTest, { props: { session } });
+			await settle();
+			const registry = (globalThis as any).__svedit_ctx_for_test.visibility_registry;
+			expect(listeners.size, 'while mounted').toBeGreaterThan(0);
+			await unmount();
+			await settle();
+			expect(listeners.size, 'after the unmount').toBe(0);
+			const detach = registry.track_node(null, 'late')(document.createElement('div'));
+			detach();
+			expect(listeners.size, 'after a late attachment').toBe(0);
+		} finally {
+			window.addEventListener = add;
+			window.removeEventListener = remove;
+		}
+	});
+});

@@ -39,8 +39,13 @@
  *   node scripts/css_expand.mjs packages/svelte/src/lib/NodeGap.svelte \
  *     packages/svelte/src/lib/NodeGapMarkers.svelte gap-marker gap-mid -- left right --max 5000
  *
- * Limits: at-rule conditions (@container, @media, @supports) are ignored, so
- * pass a line range when a file states a property once per condition; other
+ * A rule inside `@container style(--name: value)` counts only when --define
+ * gives that name that value, so the insets of a column are read with
+ * `--define --row=0` and those of a row without it.
+ *
+ * Limits: other at-rule conditions (@media, @supports, a container query
+ * with `not` or `or`) are ignored, so pass a line range when a file states
+ * a property once per such condition; other
  * pseudo-classes than :not() are assumed to match; ancestor compounds count
  * as part of the element (pass their classes too, and --define what they
  * set). Selector lists inside :is(), :where(), :global() and :deep() are
@@ -87,7 +92,7 @@ function closing_paren(text, open) {
 }
 
 /** Splits at top-level commas (outside parentheses and strings). */
-function split_top_level(text, separator = ',') {
+export function split_top_level(text, separator = ',') {
 	const parts = [];
 	let depth = 0;
 	let quote = null;
@@ -122,10 +127,21 @@ function nest(parent, child) {
 }
 
 /**
+ * The style() queries on custom properties that an @container prelude joins
+ * with `and`. A prelude with `not` or `or` gives none, so its rules count
+ * as unconditional.
+ */
+function style_queries(prelude) {
+	if (!prelude.startsWith('@container') || /\b(not|or)\b/.test(prelude)) return [];
+	return [...prelude.matchAll(/style\(\s*(--[\w-]+)\s*:\s*([^)]*?)\s*\)/g)].map((m) => [m[1], m[2]]);
+}
+
+/**
  * Parses CSS into a flat list of rules { selector, declarations: [[name,
  * value, important]] } in source order. Comments and strings are respected,
  * declarations before, between and after nested blocks all count, and the
- * rules inside at-rules are kept (their conditions are not).
+ * rules inside at-rules are kept. Of their conditions only the style()
+ * queries of an @container are kept, as `queries: [[name, value]]`.
  */
 export function parse_rules(css) {
 	const source = css.replace(/\/\*[\s\S]*?\*\//g, ' ');
@@ -142,8 +158,8 @@ export function parse_rules(css) {
 		if (name) rule.declarations.push([name, value, important]);
 	}
 
-	function parse_block(selector) {
-		const rule = selector === null ? null : { selector, declarations: [] };
+	function parse_block(selector, queries = []) {
+		const rule = selector === null ? null : { selector, declarations: [], queries };
 		if (rule) rules.push(rule);
 		let buffer = '';
 		let depth = 0;
@@ -173,9 +189,12 @@ export function parse_rules(css) {
 				buffer = '';
 				if (prelude.startsWith('@')) {
 					// The rules inside keep the enclosing selector; keyframes hold none.
-					parse_block(prelude.startsWith('@keyframes') ? '' : selector);
+					parse_block(prelude.startsWith('@keyframes') ? '' : selector, [
+						...queries,
+						...style_queries(prelude)
+					]);
 				} else {
-					parse_block(nest(selector, prelude));
+					parse_block(nest(selector, prelude), queries);
 				}
 			} else if (char === '}') {
 				add_declaration(rule, buffer);
@@ -220,7 +239,7 @@ function find_call(selector, names) {
  * Expands the selector lists inside the given functional pseudo-classes into
  * alternatives: `:where(.a, .b) .c` becomes `.a .c` and `.b .c`.
  */
-function alternatives(selector, names) {
+export function alternatives(selector, names) {
 	const call = find_call(selector, names);
 	if (!call) return [selector];
 	const before = selector.slice(0, call.index);
@@ -252,7 +271,7 @@ function add(a, b) {
  * counts nothing, `:is()`, `:not()` and `:has()` count their most specific
  * argument, and `:global()` and `:deep()` are transparent.
  */
-function specificity(selector) {
+export function specificity(selector) {
 	let text = selector;
 	let total = [0, 0, 0];
 	const names = [':where(', ':is(', ':not(', ':has(', ':global(', ':deep('];
@@ -324,7 +343,7 @@ function match(selector, classes) {
 	return best;
 }
 
-function compare(a, b) {
+export function compare(a, b) {
 	for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] - b[i];
 	return 0;
 }
@@ -347,6 +366,7 @@ function read_css(file, start, end) {
 export function environment(rules, classes, defines = {}) {
 	const winners = new Map();
 	rules.forEach((rule, order) => {
+		if ((rule.queries ?? []).some(([name, wanted]) => defines[name] !== wanted)) return;
 		const value = match(rule.selector, classes);
 		if (!value) return;
 		for (const [name, declared, important] of rule.declarations) {
