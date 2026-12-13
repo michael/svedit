@@ -35,6 +35,13 @@ with the conventions for that framework; read the one for the package you are ed
   component's styles in all three bindings. `pnpm lint:css-values` (also part of `pnpm lint`) fails on a comment inside
   a CSS declaration value; put such comments above the declaration.
 - Binding `types.ts` files hold only component props and the editor context; everything else is `export type * from '@svedit/core'`.
+- Gap chrome (node gaps, markers, the node caret): how it works, its constraints and how to verify a change are in
+  `docs/insertion-geometry.md`. The rule for which nested arrays show their gaps is framework-free
+  (`packages/core/src/lib/nesting.ts`); the nesting facts counted in CSS are in each binding's
+  `src/lib/styles/svedit-nesting.css`, a shared stylesheet that `pnpm lint:styles` keeps identical across the three.
+- The playground (`/playground`), the nesting lab (`/lab/nesting`) and the perftest lab (`/perftest/lab`) are routes of
+  the Svelte demo only. React and Vue test nested arrays on a shared fixture, `packages/demo-shared/src/nesting_fixture.ts`
+  with `nesting_fixture.css`; each binding brings the node components (`src/test/testing_components/NestingFixture`).
 - The demo switcher at the top of every demo: `packages/demo-shared/framework-switcher.css`, one small component per demo.
 
 ## Commands
@@ -45,7 +52,8 @@ with the conventions for that framework; read the one for the package you are ed
 - `pnpm test` runs the core and binding test suites in headless Chromium, one package at a time, plus a Svelte
   server-render test in Node (vitest project `ssr`); `pnpm test:headed` shows the browser window.
 - Opt-in checks, not part of `pnpm test` or `pnpm lint`: the exercise sweep (`VITE_EXERCISE`), the gap oracle capture
-  (`VITE_ORACLE`, diffed with `scripts/oracle_diff.mjs`) and `scripts/css_expand.mjs`; the root README ("Developing
+  (`VITE_ORACLE`, diffed with `scripts/oracle_diff.mjs`; a run labelled `<run>` writes `.vitest/oracle/<binding>/<run>/`,
+  and in Svelte also `<run>-playground/` and `<run>-lab/`) and `scripts/css_expand.mjs`; the root README ("Developing
   Svedit") says how to run them. `packages/demo-shared/src/perftest/MEASURING.md` describes how to measure layout cost.
 - `pnpm build:site` builds the three demos into `site/` (`/`, `/react/`, `/vue/`); `pnpm preview` serves it like Vercel.
 - `pnpm perftest` builds the site and runs the Svelte/React/Vue benchmark headless (the `/perftest` page). The suite is

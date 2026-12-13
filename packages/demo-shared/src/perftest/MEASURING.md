@@ -72,5 +72,6 @@ Many costs scale with a count, and counting is cheaper and more stable than timi
 
 A faster change is only an improvement if it renders the same. For gap chrome, capture the gap oracle before and
 after (`VITE_ORACLE`, see the root README, "Checking gap chrome changes") and diff the runs with
-`node scripts/oracle_diff.mjs`. For anything else, the suite checks that the DOM changed for each step, and the
+`node scripts/oracle_diff.mjs`. The Svelte capture also covers the playground and the nesting lab (`<run>-playground`,
+`<run>-lab`); the gap chrome's constraints are in `docs/insertion-geometry.md` at the repository root. For anything else, the suite checks that the DOM changed for each step, and the
 binding test suites (`pnpm test`) pin the behaviour.

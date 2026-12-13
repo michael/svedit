@@ -278,6 +278,17 @@ branch's own geometry differences (the seam for overlapping nodes, the dashed li
   `docs/insertion-geometry.md`, the rest stays on the branch.
 - The remaining geometry tests and the exercise split; per-package `CLAUDE.md` notes.
 
+**Result (2026-12-13).** Done.
+
+- `docs/insertion-geometry.md` describes the model, which gaps show, overlap, wraps, tokens, identity,
+  the constraints and how to verify a change. The README gained "Nested arrays while editing",
+  "Overlapping nodes", "Gap and marker class names", "Playground and labs" and the new tokens; the
+  breaking changes are under "Upgrading from 0.16".
+- Of the branch's remaining tests, three files had no counterpart (`dom_boundary`, `reveal_children`,
+  `node_readers`: 8 cases, all pass). The others exist under other names or test what was not ported
+  (`resolve_property`, `NodeHandle`, `get_array_indices`).
+- Tests: core 467, Svelte 343, React 289, Vue 294.
+
 ### 6. Hardening
 
 - Benchmark all three bindings against `origin/main` at 2,000 and 6,000 blocks. The open regressions of

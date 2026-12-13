@@ -128,3 +128,22 @@ the components and the Svelte side of the reactivity.
 Transaction, paste, export) live in `packages/core/src/test`. Browser test files end in `.svelte.test.ts`;
 `ssr.test.ts` runs in the `ssr` project without a DOM. The exercise sweep (`exercise.svelte.test.ts`) and the
 gap oracle capture (`oracle_capture.svelte.test.ts`) are skipped unless `VITE_EXERCISE` or `VITE_ORACLE` is set.
+`doc_exercise.svelte.test.ts` and `lab_exercise.svelte.test.ts` run the same exercise on smaller samples in every
+`pnpm test`.
+
+### Gap chrome and nested arrays
+
+- `docs/insertion-geometry.md` (repository root) describes the gap geometry, its constraints and how to verify a
+  change. Read it before changing `NodeGap.svelte`, `NodeGapMarkers.svelte`, `NodeCaret.svelte` or the flow box in
+  `NodeArrayProperty.svelte`.
+- The geometry a gap and its marker share is declared once, in the style block of `NodeGap.svelte`.
+- Which nested arrays show their gaps: the rule is core's `nesting.ts`, the active arrays are held by the visibility
+  registry (`is_active`, `activate_selection`, `force_active`), and the same-axis test is CSS in
+  `src/lib/styles/svedit-nesting.css`. That file also declares `--node-caret-thickness`, `--node-caret-symbol-mask` and
+  `--node-caret-symbol-size` on `.svedit-canvas`. `pnpm lint:styles` keeps it identical to the React and Vue copies.
+- Routes for working on the chrome, in this demo only: `/playground` (`src/routes/playground`, `?nocull` positions
+  every gap), `/lab/nesting` (`src/routes/lab/nesting`) and `/perftest/lab` (`src/routes/perftest/lab`).
+- The geometry tests render the playground's components (`testing_components/LabNestingTest.svelte`). Find elements
+  by path with `@svedit/demo-shared/src/test_dom.js`; no element carries `data-path`.
+- An oracle run labelled `<run>` writes `.vitest/oracle/svelte/<run>/` (the demo), `<run>-playground/` and
+  `<run>-lab/`. Diff each pair of directories on its own.

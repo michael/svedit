@@ -136,3 +136,17 @@ Content is defined through schemas that specify:
 2. Changes are made through transactions for undo/redo support
 3. Selection state is synchronized between internal model and DOM
 4. Components render content based on document state and schema definitions, subscribing to the session through `useSvedit`
+
+## Gap chrome and nested arrays
+
+- `docs/insertion-geometry.md` (repository root) describes the gap geometry, its constraints and how to verify a
+  change. The gap, marker and caret styles are copies of the Svelte ones; change them in all three bindings
+  (`pnpm lint:styles`).
+- Which nested arrays show their gaps: the rule is core's `nesting.ts`, the active arrays are held by this binding's
+  visibility registry, and the same-axis test is CSS in `src/lib/styles/svedit-nesting.css`, a shared stylesheet that
+  `pnpm lint:styles` keeps identical across the bindings.
+- The playground and the labs exist in the Svelte demo only. The tests of nested arrays here run on the shared
+  fixture `packages/demo-shared/src/nesting_fixture.ts` (styles in `nesting_fixture.css`), rendered by
+  `src/test/testing_components/NestingFixture.tsx`.
+- An oracle run labelled `<run>` (`VITE_ORACLE=<run>`, `src/test/oracle_capture.test.ts`) writes `.vitest/oracle/react/<run>/`, over
+  the demo document. Compare it with Svelte's with `node scripts/oracle_diff.mjs … --ignore class`.

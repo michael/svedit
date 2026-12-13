@@ -217,7 +217,6 @@
 	 * --node-caret-gap-min-size
 	 * --node-caret-marker-padding
 	 * --node-caret-marker-z-index
-	 * --node-caret-line-border
 	 * --node-caret-empty-border
 	 * --node-caret-empty-border-radius
 	 * --node-caret-bg

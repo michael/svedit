@@ -527,6 +527,8 @@ Because Svedit also uses these IDs in HTML ids, document paths, and CSS selector
 - After the first character, it may contain letters, numbers, underscores, or dashes.
 - It must not contain Svedit's path separator `__`.
 
+An id from another system that breaks these rules, such as a DID (`did:plc:ewvi7nxzyoun6zhxrhs64oiz`, where `:` is not allowed here and is no CSS identifier character), has to be mapped by your own code before it enters the document. Svedit does not escape ids.
+
 Valid examples:
 
 ```js
@@ -2329,15 +2331,21 @@ For styling, you usually don't need the props at all: `<Node>` adds range classe
 
 Use the `annotations` prop only when a component should render something richer than styles (badges, margin indicators, etc.).
 
-> **One path = one DOM mount.** Within a single Svedit document, each node path
-> may be mounted exactly once. Mounting the same path twice (e.g. rendering the
-> same `nav_items` array in both header and footer) breaks anchor positioning,
-> intersection tracking, id uniqueness, and selection mapping.
-> Svedit logs a warning if it detects a duplicate mount.
+> **One path = one DOM mount, one reference = one name.** A document may
+> reference one node several times: the same nav from `header` and `footer`,
+> the same media block twice in one array. Every reference is a mount of its
+> own with a name of its own (see [Anchor names](#anchor-names)): each copy
+> draws its own gaps and markers and carries its own element `id`. To show a
+> node in two places, reference it twice in the document. Editing either copy
+> edits the one node.
 >
-> If you need to render shared content in multiple places, model it as distinct
-> node_arrays (`header_nav`, `footer_nav`) in the same document, or render it
-> from a separate Svedit instance.
+> What stays unsupported is rendering one _path_ twice: two components for the
+> same `nav_items` array, one in the header and one in the footer, share one
+> name and one selection. Svedit warns when it sees that.
+>
+> Inside a node component, use `node_key_of(session, path)`, not `node.id`,
+> wherever a mount needs a name of its own, such as an input `id` or a radio
+> group `name`. A node mounted twice is then two inputs.
 
 **`<CustomProperty>`** - For custom properties like images or other non-text content:
 
@@ -2725,7 +2733,7 @@ Without the `of` filter, plain `:nth-child(even)` would count `.node-gap` divs a
 
 A row can run in either direction. Gaps and markers follow `direction: rtl`, `flex-direction: row-reverse` and `flex-wrap: wrap-reverse` with no CSS of their own: each node array measures the direction of its flow once, from its first two nodes when they share a line and from its writing direction otherwise, and places its gaps and markers along it. To tell a wrap from the next node on the same line, Svedit compares the nodes' centres, so start-, centre- and end-aligned wrapping rows (`justify-content`) and rows of overlapping nodes (a fanned deck) are placed correctly. Two known limits: a node that starts and ends inside the node before it reads as a wrap, and a `flex-direction: row-reverse` row whose first two nodes do not share a line (a single node, or the second wrapped onto another line) runs the way its writing direction does (`direction`), so its gaps are mirrored until a second node joins the first one's line.
 
-The flow is measured by a hidden element, `<div class="svedit-array-flow">`, that every node array renders as its first child while editing. It is absolutely positioned, so it is no flex or grid item and takes no space, but selectors such as `> :first-child` see it (they already saw a node gap before).
+The flow is measured by a hidden element, `<div class="svedit-array-flow">`, that a node array renders as its first child while editing, as long as its owning node is near the viewport or holds the selection. It is absolutely positioned, so it is no flex or grid item and takes no space, but selectors such as `> :first-child` see it (they already saw a node gap before).
 
 **`--node-caret-boundary`** — Edge gaps (before the first node, after the last) extend outward beyond the container to enlarge their click target. If the node array has neighboring elements (e.g. a preceding node or surrounding UI), the outward extension can overlap them:
 
@@ -2803,6 +2811,21 @@ For per-axis control, use `--node-caret-boundary-x` (left/right) and `--node-car
 
 Set it on the node array (or on the node that owns it, with a class selector). `<Node>` resets it on every node, so an array nested inside a cell (a column of paragraphs) keeps spanning its own nodes. Along the flow nothing changes: gaps still sit between the cells. The named element must not be the gaps' containing block (do not give it `position: relative`); an in-flow wrapper inside the editor works.
 
+**`--svedit-depth`** — Read-only. The nesting level of a node array, counted by Svedit in CSS: 0 on the document's top-level array, one more on each array nested inside a node. The gap chrome stacks by it (see below). Read it in your own rules too, for example to tint nested arrays while editing.
+
+**`--node-caret-gap-z-index`** and **`--node-caret-marker-z-index`** — The stacking level of the gap hit areas (default 1) and of the markers (default 2). Svedit adds the array's `--svedit-depth` to both, so the gaps of a nested array lie above those of the arrays around it. A node that lifts itself above its siblings (the focused card of a fanned deck) has to stay below the gap hit areas of its array, or the gap on its seam cannot be clicked. Raise the two tokens on that array if the node needs more room.
+
+**`--node-caret-thickness`**, **`--node-caret-symbol-mask`** and **`--node-caret-symbol-size`** — The thickness of the node caret (1px), the insertion symbol on a gap's dashed line as a mask image (a plus), and the symbol's size (5px). Svedit declares these three on `.svedit-canvas` (in the `svedit-defaults` cascade layer), so a value set on `:root` or any other ancestor of the canvas does not reach the gaps. Override them on `.svedit-canvas` or below:
+
+```css
+.svedit-canvas {
+	--node-caret-thickness: 2px;
+	--node-caret-symbol-size: 7px;
+}
+```
+
+The other `--node-caret-*` tokens (colours, the edge gap, the minimum gap size, insets, the blink) have no declared default. They are read with a fallback and can be set on any ancestor; the full list is at the top of the `NodeGapMarkers` styles in each binding.
+
 ### Anchor names
 
 Every node has a name that is unique in the document: its id, or `<id>__<k>` for a node the document references more than once, where the first copy in reading order keeps the bare id and later copies count from 1 (`node_key_of(session, path)`). A name does not change when nodes are inserted or removed elsewhere, which a path does, so the names are what the DOM carries:
@@ -2815,7 +2838,7 @@ Every node has a name that is unique in the document: its id, or `<id>__<k>` for
 
 Nodes and properties carry their anchor name only while they are near the viewport or hold the selection, since every anchor name costs each layout pass. Node ids must not contain `__`, which separates the parts of a name; a document with such an id is rejected when it is validated.
 
-> **Breaking change.** The path-based anchor names (`--<serialized path>`) and the `data-path`, `data-gap-array-path` and `data-gap-offset` attributes are gone, and so is core's `warn_duplicate_paths`: a path rendered twice is reported by the editor itself. Rewriting them on every element after an insert is what made editing at the top of a large document slow. Use the helpers above for anchor names, and `context.path_of(element)` / `context.element_at(path)` (see [DOM access in commands](#dom-access-in-commands)) instead of reading or querying the attributes. A custom `node_gap` or `node_gap_markers` component that rendered `data-gap-array-path` and `data-gap-offset` now registers its element instead (`context.dom_index.register_gap` / `register_marker`, see `system_components` under [Config](#config)); without that the editor cannot place a node caret in it.
+> **Breaking change.** No element carries a path any more, and the path-based anchor names are gone. See "No paths in the DOM" under [Other changes](#other-changes).
 
 ### Moving a node's anchor
 
@@ -2838,6 +2861,59 @@ Things to know:
 - The element that takes the reference box must be a plain element of yours. `<TextProperty>` and `<NodeArrayProperty>` carry anchor names of their own, so wrap them in a `<div>` and name that.
 - Like the node itself it should be `position: static`.
 - The selection outline and the node caret follow the reference box. Selecting a tab outlines its head; deleting it still deletes the whole tab.
+
+### Nested arrays while editing
+
+Deeply nested structures put the gaps of many node arrays on one screen. A container without padding puts the edge gaps of its inner array (before the first node, after the last) on the same line as a gap of the array around it. Svedit keeps the levels apart without help from your components, the same way in all three bindings:
+
+- **Gaps between two nodes always show.** An insertion point is there wherever the selection is, so the chrome does not come and go with the caret. One exception: a gap beside the node that holds the selection steps back while its array is not active, because an edge gap of the active array inside that node may sit on the same line.
+- **One active array per axis.** The active array is the innermost one the selection is in: a text caret in a list item makes the list active, a node caret the array it is on. The nearest enclosing array that flows the other way is active too, so in a table a cell activates its row's cells and the table's rows. While nothing is selected, the top-level array is active.
+- **Edge gaps hide only where they can collide.** An edge gap can share its line only with a gap of an enclosing array that flows the same way. Such an array shows its edge gaps only while it is active. A row of buttons inside a column keeps its edge gaps at all times. Which way an array flows is read from `--row` in CSS, so a layout that turns from a row into a column at a breakpoint changes sides with it.
+- **An empty array always shows its placeholder**, since that is its only way in.
+
+A hidden gap is still reachable. A click on the empty space of an array, or of a node around its arrays, lands in the gap there. Escape selects the parent (`SelectParentCommand`). The arrow keys walk the positions where levels meet, one level per press, when you bind `LevelStepCommand` as the demos do (see [Built-in document commands](#built-in-document-commands)).
+
+Dashed lines share one colour in every state, `--editing-stroke` (the text colour at 25% by default), and the position holding the node caret takes the editing colour. There is no hover state. The pointer over a gap is the text cursor.
+
+### Overlapping nodes
+
+Nodes that overlap in a row or a column (a fanned deck of cards, shingled sheets) leave no whitespace for a gap. The gap and its marker then sit on the seam one sees: the leading edge of the next node, which is painted over the previous one. Lift the node that holds the selection, and selected nodes, above their siblings, and Svedit moves the seam after a lifted node to that node's trailing edge:
+
+```css
+.deck {
+	--row: 1;
+	display: flex;
+	--node-caret-gap-z-index: 2;
+	--node-caret-marker-z-index: 3;
+}
+.deck > .card:is([data-holds-selection], [data-selected]) {
+	z-index: 1;
+}
+```
+
+Nodes are `position: static`, so `z-index` applies to them only as flex or grid items, which the nodes of such an array are. A gap's hit area is stacked at `--node-caret-gap-z-index` (1 by default) plus the array's `--svedit-depth`, which is 0 in a top-level array. A node lifted to the same level is painted over the gap before it, since it comes later in the DOM, and that gap can then not be clicked where the two overlap. Keep the lift below the hit areas: raise the two tokens on the array, as above, or lift by less than the array's hit areas have.
+
+Svedit places the seam by these two attributes, so lift exactly them, and give every selected node the same lift: of two selected neighbours the later one is painted on top.
+
+### Gap and marker class names
+
+The gap chrome is yours to style, and these class names are stable across the bindings:
+
+- `.node-gap` carries `gap-before` (the gap before the first node) or `gap-after`, plus `last` on the gap after the last node and `empty` for the only gap of an empty array. Its hit area is the `.svedit-selectable` inside it.
+- `.gap-marker` carries `gap-mid`, `gap-edge` or `gap-empty`, plus `first` and `last` by its position (the marker before the first node, after the last; an empty array's marker carries both) and `active` on the marker that holds the node caret.
+
+A layout where position carries the meaning (a pinboard that places children in cells, a canvas that places them at coordinates) usually wants no gaps and owns insertion itself. Hide the gaps and markers between and around the nodes and render your own targets, which run the same transactions an inserter runs:
+
+```css
+.pinboard > .node-gap .svedit-selectable,
+.pinboard > .gap-marker:not(.gap-empty) {
+	display: none;
+}
+```
+
+An empty array keeps its placeholder this way: its hit area lies inside `.empty-node-placeholder`, which the first selector does not reach, and `.gap-marker.gap-empty` draws its dashed outline. To keep an append point too, leave out the last gap: `.pinboard > .node-gap:not(.gap-after.last) .svedit-selectable` and `.pinboard > .gap-marker:not(.gap-empty, .gap-edge.last)`.
+
+The markers are always direct children of the array. A gap is one too, unless a mark wraps its node (an array with `mark_types`): that gap is a child of the mark's element, so add a selector for it.
 
 ### Styles
 
@@ -2944,7 +3020,14 @@ Earlier versions of the demos put `position: relative` on a node array whose emp
 ### Other changes
 
 - **The editor is the containing block of its overlays.** `.svedit` is now `position: relative`. Absolutely positioned overlays inside it resolve their insets and position fallbacks against the editor's box instead of the viewport, and scroll with it in a scrolling pane. Use `position: fixed` for an overlay that should stay relative to the viewport (see the `overlays` entry under [Config](#config)).
-- **A hidden first child in node arrays.** While editing, every node array renders `<div class="svedit-array-flow">` as its first child (see [Node array CSS tokens](#node-array-css-tokens)).
+- **No paths in the DOM.** `data-path`, `data-gap-array-path` and `data-gap-offset` are removed without a deprecation period, and so are the path-based anchor names (`--<serialized path>`). Rewriting them on every element after an insert is what made editing at the top of a large document slow. Use `context.path_of(element)` and `context.element_at(path)` (see [DOM access in commands](#dom-access-in-commands)) instead of reading or querying the attributes, and the helpers under [Anchor names](#anchor-names) for anchor names.
+- **Custom gap components register their element.** A custom `node_gap` or `node_gap_markers` component that rendered `data-gap-array-path` and `data-gap-offset` now calls `register_gap` or `register_marker` on the editor context's `dom_index` (see `system_components` under [Config](#config)). Without that the editor cannot place a node caret in it.
+- **`warn_duplicate_paths` is removed** from the core exports. The editor itself warns when one path is rendered twice.
+- **The node caret and the insertion symbol.** The node caret is 1px thick and has no halo (set `--node-caret-shadow` to bring one back). The plus on a gap's dashed line is a 5px mask image, `--node-caret-symbol-mask`, where it was two gradients. `--node-caret-symbol-stroke` is removed: to change the stroke, set `--node-caret-symbol-mask` to an image of your own.
+- **Caret tokens are declared on the canvas.** `--node-caret-thickness`, `--node-caret-symbol-mask` and `--node-caret-symbol-size` are declared on `.svedit-canvas`. A value set on `:root` no longer reaches the canvas: override them on `.svedit-canvas` (see [Node array CSS tokens](#node-array-css-tokens)).
+- **Idle edge gaps of nested arrays are hidden.** The gaps before the first and after the last node of an array nested in an array that flows the same way show only while the array is active (see [Nested arrays while editing](#nested-arrays-while-editing)).
+- **The cursor over a gap is the text cursor.** It was the pointer.
+- **A hidden first child in node arrays.** While editing, a node array near the viewport or around the selection renders `<div class="svedit-array-flow">` as its first child (see [Node array CSS tokens](#node-array-css-tokens)).
 - **Splice ops.** History entries and change events can contain `splice` ops. Hosts that read the ops in `session.history` or `on_change` must handle them, or replay them with `apply_ops` (see [Splice ops](#splice-ops)).
 - **Inserters are optional.** `break_text_node` and `insert_default_node` used to throw `No inserter function available for node type '…'` when the target type had no inserter. They now build the node from schema defaults. `insert_default_node` in an array without a default type now returns `false` with a warning instead of throwing.
 - **Schema checks.** `validate_document_schema` rejects mark and annotation types in `node_types`, and `validate_document` rejects reference cycles. Documents that relied on either no longer load.
@@ -3024,7 +3107,7 @@ The Svelte package also runs a server-rendering test in a second vitest project 
 
 The Svelte suite holds an exercise sweep over the demo document (`packages/svelte/src/test/exercise.ts`). At the end of text properties it presses Enter through the keymap, types and deletes through `beforeinput`, and at node carets it presses Enter and deletes single nodes, undoing each step. After every step it checks the rendered view against the model (ids, paths, gaps, text, anchor names), the focused property and DOM caret against the selection, and fails on console errors or `[svedit]` warnings.
 
-It is skipped unless `VITE_EXERCISE` is set:
+That sweep over the whole demo document is skipped unless `VITE_EXERCISE` is set. Two smaller runs of the same exercise are part of `pnpm test`: `doc_exercise.svelte.test.ts` (the playground and the demo, one position per structural context) and `lab_exercise.svelte.test.ts` (the perftest lab's document with shared nodes, at every position).
 
 ```sh
 # One position per structural context, an array's first and last offsets (about 2s)
@@ -3052,9 +3135,21 @@ VITE_ORACLE=after pnpm --filter svedit exec vitest run src/test/oracle_capture.s
 node scripts/oracle_diff.mjs .vitest/oracle/svelte/before .vitest/oracle/svelte/after
 ```
 
-React and Vue have the same capture (`pnpm --filter @svedit/react exec vitest run src/test/oracle_capture.test.ts`, likewise `@svedit/vue`). All three use the same document, a 1280x900 viewport, the bundled JetBrains Mono, culling off, transitions and animations off and the brand colours pinned, so captures also compare across bindings: `node scripts/oracle_diff.mjs .vitest/oracle/svelte/main .vitest/oracle/react/main --ignore class`. Pass `--ignore class` there, because the node caret's class differs by design (`caret` in Svelte and Vue, `svedit-caret` in React).
+The Svelte capture also records the playground and the nesting lab, to `.vitest/oracle/svelte/<run>-playground/` and `.vitest/oracle/svelte/<run>-lab/`. They hold the layouts the demo has none of: decks, stacks, wrapping rows, a table, arrays nested five deep. Diff each pair of directories on its own.
+
+React and Vue have the same capture over the demo document (`pnpm --filter @svedit/react exec vitest run src/test/oracle_capture.test.ts`, likewise `@svedit/vue`). All three use the same document, a 1280x900 viewport, the bundled JetBrains Mono, culling off, transitions and animations off and the brand colours pinned, so captures also compare across bindings: `node scripts/oracle_diff.mjs .vitest/oracle/svelte/main .vitest/oracle/react/main --ignore class`. Pass `--ignore class` there, because the node caret's class differs by design (`caret` in Svelte and Vue, `svedit-caret` in React).
 
 `oracle_diff.mjs` counts the differences by box kind and property (`--detail N` prints examples, `--ignore prop,prop` skips properties) and exits 1 when the captures differ, so it can gate a script. A box is keyed by its array's id (`<owner node id>__<property>`) and its slot among the array's nodes, and a capture records what an anchor points at instead of the anchor's name, so two builds that name their elements differently still compare. Captures depend on the browser's layout engine; compare runs from the same machine and browser. `scripts/gap_oracle.js` also works pasted into a browser console (`__oracle_capture()`, `__oracle_save_base()`, `__oracle_check()`).
+
+### Playground and labs
+
+Three Svelte routes exist for working on the gap chrome. They are not part of the React and Vue demos:
+
+- `/playground`: one block per kind of layout that strains the gap model (tabs, decks, a carousel, a table, a pinboard, a canvas, nested sections, wrapping rows). Add `?nocull` to position every gap on the page at once, which is slow and meant for measuring. The demo at `/` takes `?nocull` too.
+- `/lab/nesting`: sections nested six deep with no padding, where the gaps of several levels meet on one line.
+- `/perftest/lab`: one large generated document for timing a single interaction, see [`MEASURING.md`](packages/demo-shared/src/perftest/MEASURING.md).
+
+How the gap chrome works, what it must never do and how to verify a change is in [`docs/insertion-geometry.md`](docs/insertion-geometry.md).
 
 ### Measuring how large gap CSS substitutes
 
