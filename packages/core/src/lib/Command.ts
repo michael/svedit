@@ -2,7 +2,6 @@ import {
 	insert_default_node,
 	break_text_node,
 	can_break_text_node,
-	fits_cardinality,
 	exit_break,
 	insert_default_node_before,
 	get_exit_break_caret,
@@ -42,14 +41,6 @@ export type CommandContext = {
 	canvas_el?: HTMLElement | undefined;
 };
 
-/** Whether the node array at `path` has room for one more node (max_items). */
-function has_room(session: CommandSession, path: DocumentPath): boolean {
-	const nodes = session.get(path)?.nodes;
-	return (
-		Array.isArray(nodes) && fits_cardinality(session.inspect(path), nodes.length + 1, nodes.length)
-	);
-}
-
 /**
  * The default node type of the node array at `array_path` when a new node of
  * it can be made: by a custom inserter or from schema defaults. Null when the
@@ -72,12 +63,10 @@ function get_buildable_default_type(
 
 /**
  * Whether the default node type of the array at a node caret can go there:
- * the array has a default node type that can be built, and room for one
- * more node.
+ * the array has a default node type that can be built.
  */
 function can_insert_default_node_at(session: CommandSession, caret: NodeSelection | null): boolean {
-	if (!caret) return false;
-	return !!get_buildable_default_type(session, caret.path) && has_room(session, caret.path);
+	return !!caret && !!get_buildable_default_type(session, caret.path);
 }
 
 /**
@@ -502,8 +491,8 @@ export class InsertDefaultNodeCommand extends Command {
  * Leaves nested content with a new default node right after the outermost
  * node holding the selection (see exit_break), e.g. a paragraph after the
  * list from inside one of its items. Disabled where there is nothing to
- * leave, no default node type or no room, so the key falls through to other
- * keymap scopes.
+ * leave or no default node type, so the key falls through to other keymap
+ * scopes.
  */
 export class ExitBreakCommand extends Command {
 	is_enabled() {
@@ -521,8 +510,8 @@ export class ExitBreakCommand extends Command {
 /**
  * Inserts the default node before the node that owns the text selection,
  * without splitting its text (see insert_default_node_before). Disabled for
- * other selections, outside node arrays, without a default node type or
- * without room, so the key falls through to other keymap scopes.
+ * other selections, outside node arrays or without a default node type, so
+ * the key falls through to other keymap scopes.
  */
 export class InsertDefaultNodeBeforeCommand extends Command {
 	is_enabled() {

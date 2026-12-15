@@ -16,7 +16,7 @@ import {
 	get_default_text_node,
 	create_plain_text_nodes_payload
 } from './paste_utils.js';
-import { traverse_ids, get_selection_range } from './utils.js';
+import { traverse_ids } from './utils.js';
 import { export_text_html } from './html_export.js';
 import { escape_html } from './html_utils.js';
 import { parse_html_paste, map_html_text, map_html_blocks } from './html_paste.js';
@@ -176,32 +176,9 @@ function get_target_node_caret(session: AnySession, root_path: DocumentPath): No
 }
 
 /**
- * Whether every node array reachable from a pasted node keeps to its
- * min_items / max_items. The arrays are new, so any length out of range
- * would be created by the paste.
- */
-function nested_arrays_fit(
-	schema: AnySession['schema'],
-	node_id: string,
-	nodes: Record<string, DynamicRecord>
-): boolean {
-	return traverse_ids(node_id, schema, nodes as any).every((id) => {
-		const properties = schema[nodes[id].type]?.properties ?? {};
-		return Object.entries(properties).every(([name, definition]: [string, any]) => {
-			if (definition.type !== 'node_array') return true;
-			const length = nodes[id][name]?.nodes?.length ?? 0;
-			const { min_items = 0, max_items = Infinity } = definition;
-			return length >= min_items && length <= max_items;
-		});
-	});
-}
-
-/**
  * Paste a node payload at a node caret (or the current node selection).
  * Disallowed text-like nodes are converted to the default text node type.
- * If any node can't be inserted, or the array has no room for them
- * (max_items), the next ancestor caret is tried. A paste that would leave
- * the array with fewer than min_items nodes is refused.
+ * If any node can't be inserted, the next ancestor caret is tried.
  */
 function try_node_paste(
 	session: AnySession,
@@ -217,19 +194,6 @@ function try_node_paste(
 
 	const tr = session.tr;
 	if (selection) tr.set_selection(selection);
-	const try_next_caret = () => {
-		const next = tr.selection.path.length >= 2 && session.get_next_node_insert_caret(tr.selection);
-		return next ? try_node_paste(session, payload, next) : false;
-	};
-	// Every main node becomes one node, so the net length is known before any is built
-	const { start_offset, end_offset } = get_selection_range(target)!;
-	const current_length = tr.get(target.path).nodes.length;
-	const net_length = current_length - (end_offset - start_offset) + main_nodes.length;
-	if (!tr.fits(target.path, net_length)) {
-		// A paste that grows a full array may fit at the next ancestor caret. One
-		// that would shrink the array below min_items is refused.
-		return net_length > current_length ? try_next_caret() : false;
-	}
 	const text_type = get_default_text_node(definition, session.schema);
 	const text_property = get_text_property_name(text_type, session.schema);
 	// Decide for the pasted nodes before creating any of them or replacing the selection. Mark and
@@ -242,8 +206,6 @@ function try_node_paste(
 	for (const node_id of main_nodes) {
 		const node = nodes[node_id];
 		if (node && definition.node_types.includes(node.type)) {
-			// A pasted node creates its node arrays, so they must fit this schema's limits too
-			if (!nested_arrays_fit(session.schema, node_id, nodes)) return try_next_caret();
 			node_ids.push(tr.build(node_id, nodes, { preserve_ids }));
 		} else if (
 			node &&
@@ -256,10 +218,12 @@ function try_node_paste(
 			const converted = { id: node_id, type: text_type, [text_property]: content };
 			node_ids.push(tr.build(node_id, { ...nodes, [node_id]: converted }, { preserve_ids }));
 		} else {
-			return try_next_caret();
+			const next =
+				tr.selection.path.length >= 2 && session.get_next_node_insert_caret(tr.selection);
+			return next ? try_node_paste(session, payload, next) : false;
 		}
 	}
-	if (!tr.insert_nodes(node_ids, marks, annotations, nodes, { preserve_ids })) return false;
+	tr.insert_nodes(node_ids, marks, annotations, nodes, { preserve_ids });
 	session.apply(tr);
 	return true;
 }

@@ -229,19 +229,6 @@ describe('exit_break', () => {
 		}
 	});
 
-	it('refuses on a full array: disabled, no change, selection unchanged', () => {
-		const session = create_test_session();
-		session.schema = structuredClone(session.schema);
-		(session.schema as any).page.properties.body.max_items = 3;
-		const selection = caret(['page_1', 'body', 2, 'list_items', 0, 'content'], 3);
-		session.selection = selection;
-		expect(commands(session).exit.is_enabled()).toBe(false);
-		expect_refused(session, exit_break);
-		commands(session).exit.execute();
-		expect(session.get(['page_1', 'body']).nodes.length).toBe(3);
-		expect(session.selection).toEqual(selection);
-	});
-
 	it('leaves the selection unchanged when the inserter refuses', () => {
 		const session = create_test_session();
 		session.config = { ...session.config, inserters: { paragraph: () => false } };
@@ -400,19 +387,6 @@ describe('insert_default_node_before', () => {
 		} finally {
 			warn.mockRestore();
 		}
-	});
-
-	it('refuses on a full array: disabled, no change, selection unchanged', () => {
-		const session = create_test_session();
-		session.schema = structuredClone(session.schema);
-		(session.schema as any).story.properties.buttons.max_items = 1;
-		const selection = caret(['page_1', 'body', 0, 'buttons', 0, 'content'], 2);
-		session.selection = selection;
-		expect(commands(session).before.is_enabled()).toBe(false);
-		expect_refused(session, insert_default_node_before);
-		commands(session).before.execute();
-		expect(session.get(['story_1', 'buttons']).nodes).toEqual(['button_1']);
-		expect(session.selection).toEqual(selection);
 	});
 });
 

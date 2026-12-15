@@ -21,26 +21,6 @@ import type {
 	Selection
 } from './types.js';
 
-/**
- * Whether a node array property holding `current_length` nodes may change to
- * `length` nodes under its `min_items` / `max_items`. Pass the property
- * definition, e.g. from `session.inspect(path)`; definitions without limits
- * always fit. Documents are not validated at load, so an array may already be
- * out of range: a change is refused only when it breaks a limit and moves no
- * closer to it, so an under-filled array can still be filled and an overfull
- * one emptied down to its limit.
- */
-export function fits_cardinality(
-	definition: Record<string, unknown> | null | undefined,
-	length: number,
-	current_length: number
-): boolean {
-	const { max_items, min_items } = definition ?? {};
-	if (typeof max_items === 'number' && length > max_items && length > current_length) return false;
-	if (typeof min_items === 'number' && length < min_items && length < current_length) return false;
-	return true;
-}
-
 /** Set multiple properties on a node via a transaction. */
 export function set_properties(
 	tr: Transaction,
@@ -90,7 +70,7 @@ function resolve_break(tr: BreakReader):
 	  }
 	| {
 			ok: false;
-			reason: 'no_target' | 'no_default_type' | 'not_text' | 'not_constructible' | 'full';
+			reason: 'no_target' | 'no_default_type' | 'not_text' | 'not_constructible';
 			node_type?: string;
 	  } {
 	const target = get_text_node_in_array(tr);
@@ -110,18 +90,13 @@ function resolve_break(tr: BreakReader):
 			return { ok: false, reason: 'not_constructible', node_type };
 		}
 	}
-	// A full array (max_items) has no room for the second node
-	const length = tr.get(array_path).nodes.length;
-	if (!fits_cardinality(tr.inspect(array_path), length + 1, length)) {
-		return { ok: false, reason: 'full' };
-	}
 	return { ok: true, ...target, node_type };
 }
 
 /**
  * Whether `break_text_node` can split the text node at the caret: it sits
- * in a node array with room for one more node, whose default node type has
- * a custom inserter or is a text node that schema defaults can build.
+ * in a node array whose default node type has a custom inserter or is a
+ * text node that schema defaults can build.
  * Accepts a transaction or a session.
  */
 export function can_break_text_node(tr: BreakReader): boolean {
@@ -189,9 +164,6 @@ export function join_text_node(tr: Transaction): boolean {
 	const predecessor = index > 0 ? tr.get([...array_path, index - 1]) : null;
 	const can_join = !!predecessor && tr.kind(predecessor) === 'text';
 	if (!can_join && node.content.content !== '') return false;
-	// Checked before the merge: a refused deletion after it would leave the
-	// text duplicated
-	if (!tr.fits(array_path, tr.get(array_path).nodes.length - 1)) return false;
 
 	if (can_join) tr.set([predecessor.id, 'content'], join_text(predecessor.content, node.content));
 	tr.set_selection({
@@ -216,7 +188,7 @@ export function join_text_node(tr: Transaction): boolean {
 /**
  * Insert the default node type of the node array at a collapsed node caret,
  * through `insert_node_of_type`. Returns false when the array has no
- * default node type or no room.
+ * default node type.
  */
 export function insert_default_node(tr: Transaction): boolean {
 	const selection = tr.selection;
@@ -232,7 +204,6 @@ export function insert_default_node(tr: Transaction): boolean {
 		);
 		return false;
 	}
-	// A full array (max_items) has no room, so the inserter does not run
 	return insert_node_of_type(tr, default_type);
 }
 
@@ -270,20 +241,6 @@ export function type_into_new_node(tr: Transaction): boolean {
 	return true;
 }
 
-/**
- * Whether the current node selection can take `count` new nodes in place of
- * the selected ones: the selection is a node selection and the array's net
- * length fits its `min_items` / `max_items`.
- */
-export function can_insert_nodes(tr: Transaction, count = 1): boolean {
-	const selection = tr.selection;
-	if (selection?.type !== 'node') return false;
-	const { start_offset, end_offset } = get_selection_range(selection)!;
-	const nodes = tr.get(selection.path)?.nodes;
-	if (!Array.isArray(nodes)) return false;
-	return tr.fits(selection.path, nodes.length - (end_offset - start_offset) + count);
-}
-
 function throw_if_not_constructible(tr: Transaction, node_type: string): void {
 	const error = get_default_construction_error(tr.schema, node_type);
 	if (error) {
@@ -301,10 +258,9 @@ function throw_if_not_constructible(tr: Transaction, node_type: string): void {
  * caret at its start; any other node is left selected.
  *
  * Returns false without any change when the selection is not a node
- * selection, the array does not allow the type, or has no room for another
- * node (`max_items`), when a custom inserter returns false, or when
- * `content` is given for a non-text node built from defaults (it would be
- * lost).
+ * selection, the array does not allow the type, when a custom inserter
+ * returns false, or when `content` is given for a non-text node built from
+ * defaults (it would be lost).
  *
  * @throws {Error} Before any change, when there is no custom inserter and
  *   schema defaults can't build a valid node of the type
@@ -314,7 +270,7 @@ export function insert_node_of_type(
 	node_type: string,
 	content?: DocumentNode[string]
 ): boolean {
-	if (!can_insert_nodes(tr)) return false;
+	if (tr.selection?.type !== 'node') return false;
 	const array_path = tr.selection.path;
 	const node_types = tr.inspect(array_path)?.node_types;
 	if (Array.isArray(node_types) && !node_types.includes(node_type)) return false;
@@ -329,8 +285,7 @@ export function insert_node_of_type(
 	const node: DocumentNode = { id: tr.generate_id(), type: node_type };
 	if (is_text && content !== undefined) node.content = content;
 	tr.create(node);
-	// Room was checked above, so the insert is not refused
-	if (tr.insert_nodes([node.id]) === false) return false;
+	tr.insert_nodes([node.id]);
 	if (is_text) {
 		const index = get_selection_range(tr.selection)!.start_offset;
 		tr.set_selection({
@@ -405,9 +360,9 @@ export function get_node_insert_caret_before(
 
 /**
  * Insert the default node type of the array at `caret` through
- * `insert_node_of_type`. A refused insert (no default node type, a full
- * array, an inserter returning false) returns false and leaves the
- * selection where it was.
+ * `insert_node_of_type`. A refused insert (no default node type, an
+ * inserter returning false) returns false and leaves the selection where
+ * it was.
  */
 function insert_default_node_at(tr: Transaction, caret: NodeSelection, label: string): boolean {
 	const owner = tr.get(caret.path.slice(0, -1));
@@ -420,8 +375,6 @@ function insert_default_node_at(tr: Transaction, caret: NodeSelection, label: st
 		);
 		return false;
 	}
-	// A full array (max_items) has no room, so the selection is not moved
-	if (!tr.fits(caret.path, tr.get(caret.path).nodes.length + 1)) return false;
 	const selection_before = tr.selection;
 	tr.set_selection(caret);
 	if (insert_node_of_type(tr, default_type)) return true;
@@ -433,8 +386,8 @@ function insert_default_node_at(tr: Transaction, caret: NodeSelection, label: st
  * Leave nested content: insert the default node type of the outermost node
  * array on the selection path right after the node holding the selection
  * there (see `get_exit_break_caret`), and move the caret into it. Text is
- * neither split nor deleted. Returns false when there is nothing to leave,
- * the array has no default node type or no room.
+ * neither split nor deleted. Returns false when there is nothing to leave
+ * or the array has no default node type.
  */
 export function exit_break(tr: Transaction): boolean {
 	const caret = get_exit_break_caret(tr, tr.selection);
@@ -447,7 +400,7 @@ export function exit_break(tr: Transaction): boolean {
  * the text selection: before a paragraph in page.body, before a story whose
  * title holds the caret, before a list item. Unlike break_text_node, nothing
  * is split or deleted: the node keeps its content, type and identity.
- * Returns false for other selections, without a default node type or room.
+ * Returns false for other selections or without a default node type.
  */
 export function insert_default_node_before(tr: Transaction): boolean {
 	if (tr.selection?.type !== 'text') return false;

@@ -6,12 +6,7 @@ import {
 	get_default_construction_error,
 	is_node_type_insertable
 } from '../lib/doc_utils.js';
-import {
-	break_text_node,
-	insert_default_node,
-	insert_node_of_type,
-	can_insert_nodes
-} from '../lib/transforms.js';
+import { break_text_node, insert_default_node, insert_node_of_type } from '../lib/transforms.js';
 import type { DocumentNode, Selection } from '../lib/types.js';
 
 // Inserters are optional: without one, a node is built from schema defaults.
@@ -34,12 +29,6 @@ const schema = define_document_schema({
 				type: 'node_array',
 				node_types: ['card'],
 				default_node_type: 'card'
-			},
-			chips: {
-				type: 'node_array',
-				node_types: ['paragraph'],
-				default_node_type: 'paragraph',
-				max_items: 2
 			}
 		}
 	},
@@ -97,12 +86,9 @@ function create_session(inserters: Record<string, unknown> = {}) {
 					type: 'page',
 					body: { nodes: ['paragraph_1'], marks: [], annotations: [] },
 					sidebar: { nodes: [], marks: [], annotations: [] },
-					cards: { nodes: [], marks: [], annotations: [] },
-					chips: { nodes: ['chip_1', 'chip_2'], marks: [], annotations: [] }
+					cards: { nodes: [], marks: [], annotations: [] }
 				},
-				paragraph_1: { id: 'paragraph_1', type: 'paragraph', content: text('Hello world') },
-				chip_1: { id: 'chip_1', type: 'paragraph', content: text('one') },
-				chip_2: { id: 'chip_2', type: 'paragraph', content: text('two') }
+				paragraph_1: { id: 'paragraph_1', type: 'paragraph', content: text('Hello world') }
 			}
 		},
 		{ generate_id: () => `generated_${++counter}`, inserters }
@@ -301,43 +287,5 @@ describe('break_text_node without a custom inserter', () => {
 		expect(session.get(['page_1', 'body', 0, 'content']).content).toBe('Hello');
 		expect(session.get(['page_1', 'body', 1, 'content']).content).toBe(' world');
 		expect(session.selection).toEqual(text_caret(['page_1', 'body', 1, 'content'], 0));
-	});
-});
-
-describe('a full array (max_items)', () => {
-	function full_chips_tr(inserters: Record<string, unknown> = {}) {
-		const session = create_session(inserters);
-		const tr = session.tr;
-		const selection = node_caret(['page_1', 'chips'], 2);
-		tr.set_selection(selection);
-		return { tr, selection, doc_before: structuredClone(tr.doc) };
-	}
-
-	it('has no room for another node', () => {
-		const { tr } = full_chips_tr();
-		expect(can_insert_nodes(tr)).toBe(false);
-		tr.set_selection({
-			type: 'node',
-			path: ['page_1', 'chips'],
-			anchor_offset: 0,
-			focus_offset: 1
-		});
-		expect(can_insert_nodes(tr)).toBe(true);
-	});
-
-	it('refuses the generic insert and leaves selection and document unchanged', () => {
-		const { tr, selection, doc_before } = full_chips_tr();
-		expect(insert_node_of_type(tr, 'paragraph')).toBe(false);
-		expect_untouched(tr, selection, doc_before);
-		expect(insert_default_node(tr)).toBe(false);
-		expect_untouched(tr, selection, doc_before);
-	});
-
-	it('does not call a custom inserter', () => {
-		const inserter = vi.fn();
-		const { tr, selection, doc_before } = full_chips_tr({ paragraph: inserter });
-		expect(insert_node_of_type(tr, 'paragraph')).toBe(false);
-		expect(inserter).not.toHaveBeenCalled();
-		expect_untouched(tr, selection, doc_before);
 	});
 });

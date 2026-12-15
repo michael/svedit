@@ -308,18 +308,6 @@ export type NodeArrayProperty = {
 	mark_types?: string[];
 	annotation_types?: string[];
 	default_node_type?: string;
-	/**
-	 * The fewest nodes the array may hold. Editing operations that would leave
-	 * fewer (delete, join, a replace by fewer nodes) are refused. Not checked
-	 * when a document is loaded.
-	 */
-	min_items?: number;
-	/**
-	 * The most nodes the array may hold. Editing operations that would add
-	 * more (insert, break, paste) are refused. Not checked when a document is
-	 * loaded.
-	 */
-	max_items?: number;
 };
 
 /**
