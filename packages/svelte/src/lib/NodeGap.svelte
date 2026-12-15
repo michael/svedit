@@ -35,6 +35,15 @@
 		pressed_at = { x: event.clientX, y: event.clientY };
 		document.addEventListener('pointermove', forget_presses);
 	}
+	// A second or third press in quick succession is a double or triple click
+	// to the browser, which then selects a word or a block around the gap: a
+	// range across the neighbouring nodes. On a gap such a press steps to the
+	// next level like any other, so the gap places the caret itself.
+	function keep_caret(event: MouseEvent) {
+		if (event.detail < 2) return;
+		event.preventDefault();
+		window.getSelection()?.collapse(event.currentTarget as HTMLElement, 0);
+	}
 </script>
 
 <script lang="ts">
@@ -203,6 +212,7 @@
 			class="svedit-selectable"
 			style={anchors ? `anchor-name:${anchors.name}` : undefined}
 			onpointerdown={cycle_z_index}
+			onmousedown={keep_caret}
 		>
 			<br />
 		</div>

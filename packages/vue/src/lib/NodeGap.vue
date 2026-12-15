@@ -199,6 +199,16 @@ function cycle_z_index(e: PointerEvent) {
 	pressed_at = { x: e.clientX, y: e.clientY };
 	document.addEventListener('pointermove', forget_presses);
 }
+
+// A second or third press in quick succession is a double or triple click
+// to the browser, which then selects a word or a block around the gap: a
+// range across the neighbouring nodes. On a gap such a press steps to the
+// next level like any other, so the gap places the caret itself.
+function keep_caret(e: MouseEvent) {
+	if (e.detail < 2) return;
+	e.preventDefault();
+	window.getSelection()?.collapse(e.currentTarget as HTMLElement, 0);
+}
 </script>
 
 <template>
@@ -218,7 +228,12 @@ function cycle_z_index(e: PointerEvent) {
 		:data-type="type"
 		:style="anchors && lifts_previous ? `${anchors.vars};--_pf:1` : anchors?.vars"
 	>
-		<div class="svedit-selectable" :style="anchors?.name" @pointerdown="cycle_z_index">
+		<div
+			class="svedit-selectable"
+			:style="anchors?.name"
+			@pointerdown="cycle_z_index"
+			@mousedown="keep_caret"
+		>
 			<br />
 		</div>
 	</div>

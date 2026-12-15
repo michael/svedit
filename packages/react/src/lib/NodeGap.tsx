@@ -5,7 +5,7 @@ import { useSnapshot, shallow_equal } from './reactive.js';
 import { serialize_path, should_position_gap } from '@svedit/core';
 import { EMPTY_KEY, keys_source } from './node_visibility.js';
 import { class_names } from './react_utils.js';
-import type { CSSProperties, PointerEvent } from 'react';
+import type { CSSProperties, MouseEvent, PointerEvent } from 'react';
 import type {
 	DocumentPath,
 	NodeArrayRenderContext,
@@ -150,6 +150,16 @@ function cycle_z_index(event: PointerEvent<HTMLDivElement>) {
 	}
 	pressed_at = { x: event.clientX, y: event.clientY };
 	document.addEventListener('pointermove', forget_presses);
+}
+
+// A second or third press in quick succession is a double or triple click
+// to the browser, which then selects a word or a block around the gap: a
+// range across the neighbouring nodes. On a gap such a press steps to the
+// next level like any other, so the gap places the caret itself.
+function keep_caret(event: MouseEvent<HTMLDivElement>) {
+	if (event.detail < 2) return;
+	event.preventDefault();
+	window.getSelection()?.collapse(event.currentTarget, 0);
 }
 
 export default function NodeGap({
@@ -332,6 +342,7 @@ export default function NodeGap({
 						: undefined
 				}
 				onPointerDown={cycle_z_index}
+				onMouseDown={keep_caret}
 			>
 				<br />
 			</div>

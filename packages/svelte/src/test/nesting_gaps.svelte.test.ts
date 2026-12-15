@@ -356,6 +356,27 @@ describe('edge gaps of arrays nested along the same axis', () => {
 		expect(press(right_of_start, y)).toBe(outer);
 	});
 
+	it('keeps a caret in the gap on a double click, where the browser would select a range', async () => {
+		const { y, right_of_start: inside } = await seam();
+		const target = document.elementFromPoint(inside, y)!.closest('.svedit-selectable')!;
+		const mousedown = (detail: number) => {
+			const event = new MouseEvent('mousedown', {
+				bubbles: true,
+				cancelable: true,
+				detail,
+				clientX: inside,
+				clientY: y
+			});
+			target.dispatchEvent(event);
+			return event.defaultPrevented;
+		};
+		expect(mousedown(1), 'a single press is the browser’s').toBe(false);
+		expect(mousedown(2), 'the second press of a double click').toBe(true);
+		const selection = window.getSelection()!;
+		expect(selection.isCollapsed).toBe(true);
+		expect(target.contains(selection.anchorNode)).toBe(true);
+	});
+
 	it('lands in the deepest gap again once the pointer has moved 4px or more', async () => {
 		const { y, right_of_start, deeper, outer } = await seam();
 		expect(press(right_of_start, y)).toBe(deeper);

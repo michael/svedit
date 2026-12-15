@@ -84,6 +84,26 @@ describe('a press on a seam two arrays share', () => {
 		expect(gap_under(inside, y), 'the second press').toMatchObject(BODY_GAP);
 	});
 
+	it('keeps a caret in the gap on a double click, where the browser would select a range', async () => {
+		const { y, inside } = await seam_scene();
+		const target = document.elementFromPoint(inside, y)!.closest('.svedit-selectable')!;
+		const mousedown = (detail: number) => {
+			const event = new MouseEvent('mousedown', {
+				bubbles: true,
+				cancelable: true,
+				detail,
+				clientX: inside,
+				clientY: y
+			});
+			target.dispatchEvent(event);
+			return event.defaultPrevented;
+		};
+		expect(mousedown(1), 'a single press is the browser’s').toBe(false);
+		expect(mousedown(2), 'the second press of a double click').toBe(true);
+		const selection = window.getSelection()!;
+		expect(selection.isCollapsed).toBe(true);
+		expect(target.contains(selection.anchorNode)).toBe(true);
+	});
 	it('lands in the deepest gap again once the pointer has moved 4px away', async () => {
 		const { y, inside } = await seam_scene();
 		press(inside, y);
