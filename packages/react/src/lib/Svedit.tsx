@@ -29,9 +29,7 @@ import {
 	apply_input,
 	DomIndex,
 	hold_dev_reloads,
-	node_region_selection,
-	arrays_under_press,
-	gap_at_point
+	node_region_selection
 } from '@svedit/core';
 import { useNodeVisibility } from './node_visibility.js';
 import { KeyMapperContext, SveditContextObject } from './context.js';
@@ -47,7 +45,6 @@ import type {
 	AnyComponent,
 	DocumentPath,
 	DocumentSchema,
-	NodeSelection,
 	TextSelection,
 	SveditContext,
 	SveditProps
@@ -84,9 +81,6 @@ type Locals = {
 	// Set by a pointer down inside the canvas, cleared when the canvas gains
 	// or loses focus.
 	pointer_down_inside: boolean;
-	// Set by a press that landed in a hidden gap (see hidden_gap_selection),
-	// consumed by the mousedown of that press.
-	landed_in_hidden_gap: boolean;
 	// The press of a finger or a pen that has not landed yet (see land_press)
 	press: { pointer_id: number; lifted: boolean; mouse_down: boolean } | null;
 	// Set when a click returns focus to the canvas from an element inside it
@@ -143,7 +137,6 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 		ingested_selection_version: null,
 		local_move_pending: false,
 		pointer_down_inside: false,
-		landed_in_hidden_gap: false,
 		press: null,
 		focus_returned_by_pointer: false
 	}).current;
@@ -213,7 +206,7 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 	const focus_canvas = context.focus_canvas;
 
 	// Must run during render: descendants read the registry while rendering.
-	const visibility_registry = useNodeVisibility(context, {
+	useNodeVisibility(context, {
 		doc: session.doc,
 		selection: session.selection,
 		editable
@@ -577,9 +570,8 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 		handle_canvas_blur();
 	};
 
-	// A press on a region marked data-select="node" selects its node, and a
-	// press in empty space lands in the gap there (see hidden_gap_selection).
-	// The selection is committed before the canvas takes focus, so the focus
+	// A press on a region marked data-select="node" selects its node. The
+	// selection is committed before the canvas takes focus, so the focus
 	// already sees the node selection (inputmode "none": no virtual keyboard
 	// on iOS).
 	//
@@ -589,9 +581,7 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 	// cancels the first or never sends the second. The mousedown of a finger
 	// follows its pointerup, that of a hovering pen its pointerdown.
 	function land_press(event: MouseEvent<HTMLDivElement>) {
-		const selection =
-			node_region_selection(session, event.nativeEvent, state.canvas_el) ??
-			hidden_gap_selection(event);
+		const selection = node_region_selection(session, event.nativeEvent, state.canvas_el);
 		if (!selection) return;
 		flushSync(() => {
 			session.selection = selection;
@@ -600,7 +590,6 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 	}
 	const on_pointer_down = (event: PointerEvent<HTMLDivElement>) => {
 		locals.pointer_down_inside = true;
-		locals.landed_in_hidden_gap = false;
 		locals.press =
 			event.pointerType === 'mouse'
 				? null
@@ -625,45 +614,8 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 		else if (tap) tap.mouse_down = true;
 		if (!state.editable) return;
 		if (tap?.lifted) land_press(event);
-		if (
-			locals.landed_in_hidden_gap ||
-			node_region_selection(session, event.nativeEvent, state.canvas_el)
-		) {
-			event.preventDefault();
-		}
-		locals.landed_in_hidden_gap = false;
+		if (node_region_selection(session, event.nativeEvent, state.canvas_el)) event.preventDefault();
 	};
-
-	// A press in empty space lands in the gap there, even while it is hidden.
-	// Where two gaps could share a line only the active array shows its own
-	// (NodeGap, "Which gaps show"), so the space at the edge of another array
-	// may hold nothing to press. A press on an array's own box, or on a
-	// node's box around its arrays, makes those arrays active, renders them
-	// and asks the browser what is under the pointer: the gaps' own CSS
-	// decides, nothing is measured here. The arrays go back before anything
-	// paints; a gap that was hit gets the node caret, which makes its array
-	// active again.
-	function hidden_gap_selection(event: MouseEvent<HTMLDivElement>): NodeSelection | null {
-		const arrays = arrays_under_press(event.nativeEvent, state.canvas_el);
-		const forced: { restore: (() => void) | null } = { restore: null };
-		let gap;
-		try {
-			// Rendered at once, so the hit test below meets the gaps of the forced arrays
-			flushSync(() => {
-				forced.restore = visibility_registry.force_active(
-					arrays.map((el) => el.dataset.arrayId ?? '')
-				);
-			});
-			if (!forced.restore) return null;
-			gap = gap_at_point(arrays, event.clientX, event.clientY);
-		} finally {
-			forced.restore?.();
-		}
-		if (!gap) return null;
-		event.preventDefault();
-		locals.landed_in_hidden_gap = true;
-		return { type: 'node', path: gap.path, anchor_offset: gap.offset, focus_offset: gap.offset };
-	}
 
 	return (
 		<SveditContextObject.Provider value={context}>

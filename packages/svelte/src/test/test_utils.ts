@@ -397,7 +397,7 @@ export function context(): SveditContext {
 	return (globalThis as { __svedit_ctx_for_test?: SveditContext }).__svedit_ctx_for_test!;
 }
 
-/** Puts a node caret at the start of the array, which makes it an active array. */
+/** Puts a node caret at the start of the array. */
 export async function activate(session: { selection: Selection | null }, path: DocumentPath) {
 	session.selection = { type: 'node', path, anchor_offset: 0, focus_offset: 0 };
 	await settle();

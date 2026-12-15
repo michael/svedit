@@ -152,12 +152,6 @@ export type NodeArrayRenderContext = {
 	anchored: boolean;
 	/** The node selection in the node array, if any */
 	node_selection: NodeSelection | null;
-	/**
-	 * Whether the node array is active: the innermost one the selection is
-	 * in, the nearest enclosing one across its axis, or a top-level one while
-	 * no array holds the selection
-	 */
-	active: boolean;
 	/** Whether a node selection endpoint lies at an offset (reactive per gap, kept by the key of the item after it) */
 	is_endpoint: (offset: number) => boolean;
 	/** Whether the node at an index is the last one (reactive per index) */

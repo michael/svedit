@@ -9,6 +9,8 @@
 	 * --node-caret-marker-inset
 	 * --node-caret-edge-gap
 	 * --node-caret-gap-min-size
+ * --node-caret-nested-edge-gap
+ * --node-caret-canvas-color
 	 * --node-caret-marker-padding
 	 * --node-caret-marker-z-index
 	 * --node-caret-empty-border
@@ -106,19 +108,6 @@
 	z-index: calc(var(--node-caret-marker-z-index, 2) + var(--svedit-depth));
 	padding: var(--node-caret-marker-padding, 2px);
 	margin: 0 !important; /* prevent unwanted margin from parent elements */
-}
-
-/* The marker of an idle array's edge gap, hidden with its gap where an
-   enclosing array flows the same way (NodeGap, "Which gaps show"). */
-@container style(--row: 0) and style(--_svedit-in-column: 1) {
-	.gap-marker.idle:not(.active) {
-		display: none;
-	}
-}
-@container style(--row: 1) and style(--_svedit-in-row: 1) {
-	.gap-marker.idle:not(.active) {
-		display: none;
-	}
 }
 
 /* --------------------------------------------------------------------- */
@@ -300,11 +289,69 @@
 	height: var(--node-caret-symbol-size);
 	top: calc(50% - var(--node-caret-symbol-size) / 2);
 	left: calc(50% - var(--node-caret-symbol-size) / 2);
-	background: var(--node-caret-symbol-bg, var(--node-caret-gap-color, var(--editing-stroke)));
+	/* Opaque by default: the gap colour mixed into the canvas colour, so
+	   a dash of another line behind the symbol does not darken it. A
+	   patch in the canvas colour behind the symbol would hide the dash
+	   too, but shows as a dot on a tinted node. 57% gives the default
+	   stroke, a quarter opaque, the colour it has on the canvas. */
+	background: var(
+		--node-caret-symbol-bg,
+		oklch(
+			from
+				color-mix(
+					in oklch,
+					var(--node-caret-gap-color, var(--editing-stroke)) 57%,
+					var(--node-caret-canvas-color, Canvas)
+				)
+				l c h / 1
+		)
+	);
 	mask-image: var(--node-caret-symbol-mask);
 	mask-size: 100% 100%;
 	mask-repeat: no-repeat;
 	mask-position: center;
+}
+
+/* Column flow: the symbol stands at the start of the line, and the
+   dashes begin after it.
+   - Why the start: lines of arrays nested in each other start at their
+     own indentation, so the start is where a level's line and its hit
+     area begin, and each level shows its own symbol there. The middle
+     of the line would need one centre shared by all levels, which CSS
+     cannot give without measuring (an anchor per marker, a size
+     container or script); the end moves with any padding of a nested
+     container.
+   - Rows keep the symbol in the middle: their lines are short and
+     seldom nest along the same axis.
+   - The dashes are moved one pixel towards the start: an outer line
+     that passes the symbol of a deeper level, a whole number of dash
+     lengths (6px) in, then has a whole dash behind that symbol's bar,
+     not half of one beside it. Content that indents by whole dash
+     lengths gets even dashes where lines lie on each other.
+   - A gradient has no logical direction, so a right-to-left line is
+     cut from its other end. */
+@container style(--row: 0) {
+	.gap-marker:not(.active):not(.gap-empty) {
+		&::before {
+			background-position: -1px center;
+			mask-image: linear-gradient(
+				to right,
+				transparent calc(var(--node-caret-symbol-size) + 2px - var(--_mi)),
+				black 0
+			);
+		}
+		&:dir(rtl)::before {
+			mask-image: linear-gradient(
+				to left,
+				transparent calc(var(--node-caret-symbol-size) + 2px - var(--_mi)),
+				black 0
+			);
+		}
+		&::after {
+			left: auto;
+			inset-inline-start: 0;
+		}
+	}
 }
 
 /* Debugging styles - DO NOT CHANGE OR REMOVE */

@@ -79,22 +79,23 @@ While an array is anchored, its first two nodes keep their anchor names wherever
 A gap has a box only while it is **positioned**. `NodeGap.svelte` decides it per gap ("Which gaps show" in its script), and a marker follows its gap.
 
 1. **Near the viewport.** A gap between two nodes needs both nodes near; an edge gap needs its node near and at the array's edge (a scrolled row hides the edge gap of a node that has not reached the edge). Everything else is `display: none`.
-2. **Gaps between two nodes show wherever the selection is.** The insertion points do not come and go with the caret.
-3. **Beside the holder, an idle array steps back.** A gap beside the node that holds the selection has no box while its array is not active: an edge gap of the active array inside that node may sit on the same line.
-4. **Idle edge gaps hide where they can collide.** An edge gap can share its line only with a gap of an enclosing array that flows the same way. Script marks the edge gaps of an array that is not active (`.idle`). CSS hides an idle edge gap when an enclosing array flows the same way.
-5. **An empty array's gap always shows.** It is the array's only way in.
+2. **Every gap shows wherever the selection is.** The insertion points do not come and go with the caret, in nested arrays too.
+3. **An empty array's gap always shows.** It is the array's only way in.
 
 A gap that holds an endpoint of a node selection always keeps a box, 0×0 if need be. The browser moves a selection endpoint out of a `display: none` element on the next drag or shift+click.
 
-### Active arrays
+### Where arrays nest: one line per seam
 
-The rule is framework-free: `packages/core/src/lib/nesting.ts`.
+Two arrays that flow along the same axis put gaps on the same seam: the gap after the last node of a nested column and the gap after the node that holds that column. Both show. They are told apart by where their lines start, which is the indentation the layout already has:
 
-- `selection_array_paths` lists the arrays a selection is in, outermost first.
-- `active_arrays` picks the innermost one and the nearest enclosing one that flows the other way. In a table a caret in a cell activates the row's cells and the table's rows.
-- While no array is active, the document's top-level array is.
+- **A press takes the deepest gap under it.** Hit areas stack by depth, and a gap starts at its array's own edge. So a press lands in the array whose line starts nearest before it: left of a nested list's indentation only the outer gap is there, right of it the list's own.
+- **A nested edge keeps to a narrow band.** The edge gap of an array nested in one that flows the same way reaches `--node-caret-nested-edge-gap` (8px) past its node, for its hit area and its marker alike. The rest of the seam, and the text beside it, belong to the gap around it. In whitespace of 8px its line and that gap's line lie on each other; in wider whitespace it stays 4px from its node, the other in the middle.
+- **The symbol stands at the start of a column's line.** Lines of nested arrays start at their own indentation, so the start is where a level's line and its hit area begin, and each level shows its own symbol there; the dashes begin after it. The start is the start in the writing direction: the right end in a right-to-left layout. A row's line keeps its symbol in the middle. Centring the symbols of all levels on one point would need measuring (an anchor per marker, a size container or script), and a symbol at the line's end moves with the padding of a nested container.
+- **The symbol is opaque.** Its colour is the gap colour mixed into the canvas colour (`--node-caret-canvas-color`, `Canvas` by default), so a dash of an outer line behind it does not darken it. The dash pattern is moved one pixel towards the start, so a line that passes a deeper symbol a whole number of dash lengths (6px) in has a whole dash behind that symbol's bar. Content that indents nested arrays by whole pixels and whole dash lengths gets even dashes where lines lie on each other (the playground's outline does).
+- **Pressing again steps out.** A press sends its hit area to the back (`data-sent-to-back`), so a second press on the same spot reaches the gap below, and after the outermost one the deepest again. That lasts while the pointer stays within 4px of the press; a press anywhere else starts at the deepest gap again.
+- **The arrow keys** step one level where levels meet (`LevelStepCommand` in core). The demos and the playground bind it in their keymaps; the editor does not bind it itself. **Escape** selects the parent (`SelectParentCommand`).
 
-Each binding's visibility registry holds the active arrays by array id (`is_active`, `activate_selection` in `node_visibility.svelte.ts`). It reads an array's axis from its computed `--row` and reads it again when the array resizes or the window does, so a layout that turns at a breakpoint re-activates. Svelte and Vue choose the active arrays before they render, so a selection that a transaction places inside an array it creates finds no element to read; the registry chooses again when it first reads the axis of an array the selection is in. React chooses after the commit.
+Where nested arrays also start at the same edge (sections nested without padding), their lines differ only by the few pixels between the bands, and a press cannot aim at one of them: it takes the deepest, and pressing again or the arrow keys reach the others. Padding or an indentation on the nested container is what makes the levels visible.
 
 ### The same-axis test is CSS
 
@@ -103,15 +104,9 @@ Each binding's visibility registry holds the active arrays by array id (`is_acti
 - `--svedit-depth`: 0 on the top-level array, one more per array nested in a node. Public and read-only.
 - `--_svedit-in-row` and `--_svedit-in-column`: whether some enclosing array flows as a row or as a column.
 
-Every array takes the value its enclosing node prepared (`--_svedit-…-next`), and every node prepares the next one, so no element refers to its own property. The gap asks `@container style(--row: 0) and style(--_svedit-in-column: 1)` (and the row twin) before it hides an `.idle` gap or marker. The flags follow `--row`, so they follow a breakpoint.
+Every array takes the value its enclosing node prepared (`--_svedit-…-next`), and every node prepares the next one, so no element refers to its own property. The gap asks `@container style(--row: 0) and style(--_svedit-in-column: 1)` (and the row twin) to know a nested edge. The flag says that some enclosing array flows that way, not that the nearest one does: a column inside a row inside a column counts as nested in a column. The flags follow `--row`, so they follow a breakpoint.
 
 The file is one of three shared stylesheets (`svedit-animations.css`, `svedit-colors.css`, `svedit-nesting.css`). Each binding has its own copy, imported by its `Svedit` component; `pnpm lint:styles` fails when the copies differ.
-
-### Reaching a hidden gap
-
-- **A press on empty space.** `arrays_under_press` (core) finds the arrays a press may mean: the array itself for a press on its box, or a node's own arrays for a press on the node's box. A press on a control inside that node or array (a link, a button, a form field or its `<label>`, a `<summary>`, an element with the role of one, anything with a `tabindex` that takes the keyboard focus) is the control's; an island that is only `contenteditable="false"` is empty space. The binding renders those arrays as active (`force_active`), asks the browser which gap is under the pointer (`gap_at_point`), and puts them back before anything paints. Nothing is measured in script; the gaps' own CSS decides. Svelte and React do this synchronously. Vue lands the press after `nextTick`, still before the `mousedown` of a mouse press, so a consumer sees no difference. A mouse press lands on `pointerdown`, here and on a `data-select="node"` region. A finger or a pen may be starting a scroll, so its press lands only as a tap: once the browser has sent both the `pointerup` and the `mousedown` of the press, in either order. A scroll that starts on an array's padding or on a region moves no caret. Vue looks the gap of a lifted finger up on its `pointerup`, as the `mousedown` after it cannot wait for a render.
-- **Escape** selects the parent (`SelectParentCommand`).
-- **The arrow keys** step one level where levels meet (`LevelStepCommand` in core). The demos and the playground bind it in their keymaps; the editor does not bind it itself.
 
 ## Overlapping nodes
 
@@ -126,7 +121,7 @@ In the insets the seam is one term: half the overlap, negative while the nodes o
 
 Stacking: hit areas sit at `--node-caret-gap-z-index` (1) plus `--svedit-depth`, markers at `--node-caret-marker-z-index` (2) plus the depth. Deeper arrays are on top, so a nested array's gaps stay above nodes that an outer array lifts.
 
-A press sends the pressed hit area to the back (`data-sent-to-back`), so where two hit areas still overlap a second press reaches the one below.
+A press sends the pressed hit area to the back (`data-sent-to-back`), so where two hit areas overlap a second press on the same spot reaches the one below (see "Where arrays nest").
 
 ## Row wraps and the trailing marker
 
@@ -148,28 +143,30 @@ Declared once, on `.svedit-canvas`, in `svedit-nesting.css` (layer `svedit-defau
 
 Read with a fallback where they are used, so they can be set on any ancestor of the array:
 
-| Token                                                   | Default            | Meaning                                                |
-| ------------------------------------------------------- | ------------------ | ------------------------------------------------------ |
-| `--row`                                                 | 0 on the canvas    | 1 for a row, 0 for a column                            |
-| `--node-caret-edge-gap`                                 | 24px               | how far an edge hit area reaches past its node         |
-| `--node-caret-gap-min-size`                             | 16px               | minimum size of a hit area and a marker along the flow |
-| `--node-caret-boundary`, `-x`, `-y`                     | containing block   | anchor name of the element edge gaps clamp to          |
-| `--node-caret-extent`                                   | the reference node | anchor name of the element gaps span across the flow   |
-| `--node-caret-gap-z-index`                              | 1                  | stacking level of hit areas, plus the depth            |
-| `--node-caret-marker-z-index`                           | 2                  | stacking level of markers, plus the depth              |
-| `--node-caret-gap-color`                                | `--editing-stroke` | colour of the dashed line and the symbol               |
-| `--node-caret-symbol-gap`                               | 4px                | clear space around the symbol on the line              |
-| `--node-caret-symbol-bg`                                | the gap colour     | colour of the symbol                                   |
-| `--node-caret-marker-inset`                             | 2px                | inset of the line along its length                     |
-| `--node-caret-marker-padding`                           | 2px                | padding of a marker                                    |
-| `--node-caret-empty-border`, `-radius`                  | 1px dashed, 3px    | outline of the empty-array marker                      |
-| `--node-caret-bg`                                       | `--editing`        | colour of the node caret                               |
-| `--node-caret-shadow`, `--node-caret-border`            | none               | halo or border of the node caret                       |
-| `--node-caret-radius`                                   | 1px                | corner radius of the node caret                        |
-| `--node-caret-inset`                                    | the marker inset   | inset of the node caret along its length               |
-| `--node-caret-z-index`                                  | 20                 | stacking level of the caret inside its marker          |
-| `--node-caret-blink-duration`, `--node-caret-animation` | 1.1s               | the blink                                              |
-| `--node-caret-row-inline-position`                      | 50%                | where the caret stands across a row marker             |
+| Token                                                   | Default                | Meaning                                                                   |
+| ------------------------------------------------------- | ---------------------- | ------------------------------------------------------------------------- |
+| `--row`                                                 | 0 on the canvas        | 1 for a row, 0 for a column                                               |
+| `--node-caret-edge-gap`                                 | 24px                   | how far an edge hit area reaches past its node                            |
+| `--node-caret-gap-min-size`                             | 16px                   | minimum size of a hit area and a marker along the flow                    |
+| `--node-caret-nested-edge-gap`                          | 8px                    | how far a nested array's edge gap and marker reach past its node          |
+| `--node-caret-canvas-color`                             | Canvas                 | colour the default symbol colour is mixed into: the page behind the nodes |
+| `--node-caret-boundary`, `-x`, `-y`                     | containing block       | anchor name of the element edge gaps clamp to                             |
+| `--node-caret-extent`                                   | the reference node     | anchor name of the element gaps span across the flow                      |
+| `--node-caret-gap-z-index`                              | 1                      | stacking level of hit areas, plus the depth                               |
+| `--node-caret-marker-z-index`                           | 2                      | stacking level of markers, plus the depth                                 |
+| `--node-caret-gap-color`                                | `--editing-stroke`     | colour of the dashed line and the symbol                                  |
+| `--node-caret-symbol-gap`                               | 4px                    | clear space around the symbol on the line                                 |
+| `--node-caret-symbol-bg`                                | the gap colour, opaque | colour of the symbol                                                      |
+| `--node-caret-marker-inset`                             | 2px                    | inset of the line along its length                                        |
+| `--node-caret-marker-padding`                           | 2px                    | padding of a marker                                                       |
+| `--node-caret-empty-border`, `-radius`                  | 1px dashed, 3px        | outline of the empty-array marker                                         |
+| `--node-caret-bg`                                       | `--editing`            | colour of the node caret                                                  |
+| `--node-caret-shadow`, `--node-caret-border`            | none                   | halo or border of the node caret                                          |
+| `--node-caret-radius`                                   | 1px                    | corner radius of the node caret                                           |
+| `--node-caret-inset`                                    | the marker inset       | inset of the node caret along its length                                  |
+| `--node-caret-z-index`                                  | 20                     | stacking level of the caret inside its marker                             |
+| `--node-caret-blink-duration`, `--node-caret-animation` | 1.1s                   | the blink                                                                 |
+| `--node-caret-row-inline-position`                      | 50%                    | where the caret stands across a row marker                                |
 
 Read-only: `--svedit-depth`.
 
@@ -222,7 +219,7 @@ Run these in order. The first that fails is the cheapest to read.
 
    The Svelte capture covers the demo, the playground and the nesting lab, at rest and in a set of selection states. React and Vue capture the demo (`src/test/oracle_capture.test.ts` in each package); compare them with Svelte with `--ignore class`. A value-preserving rewrite leaves a capture identical. Read a difference by kind before believing it: a box that is 0×0 in both captures sits inside a hidden ancestor; a moved rect is real. Compare against a capture from `main` as well as against the previous commit: a diff against the previous commit alone cannot show a difference that is already in it.
 
-4. **`pnpm test`.** The geometry tests in each binding (`gap_geometry`, `gap_extent`, `gap_visibility`, `interior_gaps`, `nesting_gaps`, `active_axes`, `hidden_gap_click`, `selection_lift`, `single_column_wrap`, `level_steps`) pin behaviour. The Svelte tests run on the playground's components. The React and Vue tests run on a shared fixture, `packages/demo-shared/src/nesting_fixture.ts` with `nesting_fixture.css`, for which each binding brings the node components (`NestingFixture` under `src/test/testing_components`). The framework-free rule is tested in `packages/core/src/test/level_steps.test.ts` and `node_names.test.ts`.
+4. **`pnpm test`.** The geometry tests in each binding (`gap_geometry`, `gap_extent`, `gap_visibility`, `interior_gaps`, `nesting_gaps`, `seam_press` (React and Vue; in Svelte these are in `nesting_gaps`), `selection_lift`, `single_column_wrap`, `level_steps`) pin behaviour. The Svelte tests run on the playground's components. The React and Vue tests run on a shared fixture, `packages/demo-shared/src/nesting_fixture.ts` with `nesting_fixture.css`, for which each binding brings the node components (`NestingFixture` under `src/test/testing_components`). The framework-free rule is tested in `packages/core/src/test/level_steps.test.ts` and `node_names.test.ts`.
 5. **By eye**, in the Svelte demo's routes:
    - `/playground`: one block per kind of layout that strains the model: tabs (a split node), a deck and a stack (overlap), a carousel, an accordion (hidden nested arrays), sections nested without padding, a pinboard and a canvas (placement by coordinates, gaps off), a table (nested arrays, `--node-caret-extent`), a timeline (a moved reference box inside a positioned wrapper), a grid and wrapping rows, including right-to-left and reversed ones. `?nocull` positions every gap on the page at once, which is slow and meant for measuring. In dev the session is on `window.__playground_session`.
    - `/lab/nesting`: six sections, each the last child of the one outside it, with no padding, so six levels end on one line. Culling is off there.
@@ -239,4 +236,4 @@ Browsers: Chromium runs the tests. Safari and Firefox are checked by hand. Two t
 - `--row` has no prefix. A consumer that uses `--row` for something else on an ancestor of a node array breaks the flow detection.
 - A table's columns are consumer code: rows of cells are nested arrays, and the playground's table mirrors a cell insert into every row itself. Deleting or pasting a column, and rectangular selections, are not in the library.
 - The Vue binding re-renders every item of a node array on an index shift. Delete, undo and Enter at the start of a 6,000-block document take 4 to 5 s there (at 2,000 blocks about 0.5 s, which is faster than 0.16). The fix is live paths as the Svelte binding has them (`NodeArrayItem`, `Stable`, `PathTracker`): items that keep their identity across an index shift.
-- Three costs are higher than in 0.16. Svelte mounts 1.05 to 1.08 times as slowly (nodes register by name, and each node has a second attachment). The heap is 1.16 to 1.48 times as large across the bindings (per-node and per-gap state for names and active arrays). The JS is 1.14 to 1.24 times as large. [`bench/README.md`](../bench/README.md) says how to run the comparison, and [`MEASURING.md`](../packages/demo-shared/src/perftest/MEASURING.md) how to measure.
+- Three costs are higher than in 0.16. Svelte mounts 1.05 to 1.08 times as slowly (nodes register by name, and each node has a second attachment). The heap is 1.16 to 1.48 times as large across the bindings (per-node and per-gap state for names). The JS is 1.14 to 1.24 times as large. [`bench/README.md`](../bench/README.md) says how to run the comparison, and [`MEASURING.md`](../packages/demo-shared/src/perftest/MEASURING.md) how to measure.

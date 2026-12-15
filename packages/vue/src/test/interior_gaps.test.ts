@@ -1,8 +1,7 @@
 /**
  * A gap between two nodes of an array is positioned wherever the selection
- * is. It steps back only while one of its two nodes holds the selection:
- * the edge gap of the active array inside that node may sit on the same
- * line (NodeGap, "Which gaps show").
+ * is, also beside the node that holds it: the edge gaps of the array inside
+ * that node keep to a narrow band of their own (NodeGap, "Which gaps show").
  */
 import { describe, it, expect } from 'vitest';
 import { render } from 'vitest-browser-vue';
@@ -46,32 +45,32 @@ describe('gaps between two nodes', () => {
 		const session = make_session();
 		const { container } = await render(NestingStage, { props: { session } });
 		await settle();
-		// The body is the active array: nothing steps back, and the section's
-		// own gap stays although the section holds no selection.
+		// The section's own gap stays although the section holds no selection.
 		session.selection = caret(['page_1', 'body', 0, 'content']);
 		await settle();
 		expect(mid_gaps(container, 'page_1__body', 4)).toEqual([1, 2, 3]);
 		expect(mid_gaps(container, 'sec_1__children', 2)).toEqual([1]);
 	});
 
-	it('step back on both sides of the node that holds the selection', async () => {
+	it('stay on both sides of the node that holds the selection', async () => {
 		const session = make_session();
 		const { container } = await render(NestingStage, { props: { session } });
 		await settle();
 		// The caret inside the section: the body's gaps beside the section
-		// leave their lines to the section's edge gaps.
+		// share their seams with the section's edge gaps, and both show.
 		session.selection = caret(['page_1', 'body', 2, 'children', 0, 'content']);
 		await settle();
-		expect(mid_gaps(container, 'page_1__body', 4)).toEqual([1]);
+		expect(mid_gaps(container, 'page_1__body', 4)).toEqual([1, 2, 3]);
 		expect(mid_gaps(container, 'sec_1__children', 2)).toEqual([1]);
 		const section = container.querySelector<HTMLElement>('[data-array-id="sec_1__children"]')!;
-		expect(
-			section.querySelectorAll(':scope > .node-gap.positioned:is(.gap-before, .last)').length
-		).toBe(2);
+		const edges = () =>
+			section.querySelectorAll(':scope > .node-gap.positioned:is(.gap-before, .last)').length;
+		expect(edges()).toBe(2);
 
-		// And come back when the selection leaves the section.
+		// The section's edge gaps stay when the selection leaves it.
 		session.selection = caret(['page_1', 'body', 3, 'content']);
 		await settle();
 		expect(mid_gaps(container, 'page_1__body', 4)).toEqual([1, 2, 3]);
+		expect(edges()).toBe(2);
 	});
 });

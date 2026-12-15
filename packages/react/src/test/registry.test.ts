@@ -182,7 +182,6 @@ describe('the registry of an editor that is gone', () => {
 			const { unmount } = await render(createElement(SveditTest, { session }));
 			await settle();
 			const registry = (globalThis as any).__svedit_ctx_for_test.visibility_registry;
-			expect(listeners.size, 'while mounted').toBeGreaterThan(0);
 			await unmount();
 			await settle();
 			expect(listeners.size, 'after the unmount').toBe(0);

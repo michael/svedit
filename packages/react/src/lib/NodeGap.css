@@ -180,6 +180,31 @@
 	--_b-end: calc(var(--_d) * var(--_bc) + var(--_bw) / 2);
 }
 
+/* The edge gap of a nested array, where an array around it flows the
+   same way (the flags are counted in svedit-nesting.css): it shares its
+   seam with a gap of that array. Its hit area and its marker keep to a
+   narrow band at its own node, which leaves the rest of the seam, and
+   the text beside it, to the gap around it, and draws its line no
+   further from its node than that gap's line. Asked of the layout as it
+   is now, so an array that turns from a row into a column at a
+   breakpoint changes sides with it. */
+@container style(--row: 0) and style(--_svedit-in-column: 1) {
+	:where(.node-gap.positioned:is(.gap-before, .last):not(.empty)) {
+		--_eg: var(--node-caret-nested-edge-gap, 8px);
+	}
+	:where(.gap-marker.gap-edge) {
+		--_gm: var(--node-caret-nested-edge-gap, 8px);
+	}
+}
+@container style(--row: 1) and style(--_svedit-in-row: 1) {
+	:where(.node-gap.positioned:is(.gap-before, .last):not(.empty)) {
+		--_eg: var(--node-caret-nested-edge-gap, 8px);
+	}
+	:where(.gap-marker.gap-edge) {
+		--_gm: var(--node-caret-nested-edge-gap, 8px);
+	}
+}
+
 /*
  * Between two siblings. Column flow centres on the whitespace, at least
  * --_gm high (--_mid). Row flow: the next node is on the same row when
@@ -424,22 +449,6 @@
 	   and a row of gaps (tabs, a deck, a grid) would otherwise switch the
 	   cursor every few pixels as the pointer crosses it. */
 	cursor: text;
-}
-
-/* An idle array's edge gap has no box where an enclosing array flows the
-   same way (rule 2 of "Which gaps show"; the flags are counted in
-   svedit-nesting.css). Asked of the layout as it is now, so an array
-   that turns from a row into a column at a breakpoint changes sides
-   with it. A gap holding a node selection endpoint keeps its box. */
-@container style(--row: 0) and style(--_svedit-in-column: 1) {
-	.node-gap.idle:not(.selection-endpoint) .svedit-selectable {
-		display: none;
-	}
-}
-@container style(--row: 1) and style(--_svedit-in-row: 1) {
-	.node-gap.idle:not(.selection-endpoint) .svedit-selectable {
-		display: none;
-	}
 }
 
 .node-gap.positioned .svedit-selectable[data-sent-to-back] {

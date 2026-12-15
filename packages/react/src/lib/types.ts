@@ -5,8 +5,7 @@ import type {
 	DomIndex,
 	Listener,
 	NodeArrayAttachmentContext,
-	Session,
-	Subscribable
+	Session
 } from '@svedit/core';
 import type { NodeArrayState, VisibilityRegistryApi } from './node_visibility.js';
 import type { Store } from './reactive.js';
@@ -212,14 +211,6 @@ export type NodeArrayRenderContext = {
 	placeholder_key: string;
 	/** Notifies when `keys` or `array_id` change */
 	store: Store;
-	/**
-	 * Whether the node array is active: the innermost one the selection is
-	 * in, the nearest enclosing one across its axis, or a top-level one while
-	 * no array holds the selection
-	 */
-	active: boolean;
-	/** Notifies when `active` changes */
-	active_source: Subscribable;
 	length: number;
 	mark_for: (node_index: number) => NodeArrayAttachmentContext | null;
 	annotations_for: (node_index: number) => NodeArrayAttachmentContext[];

@@ -11,9 +11,7 @@
 		park_dom_selection,
 		DomIndex,
 		hold_dev_reloads,
-		node_region_selection,
-		arrays_under_press,
-		gap_at_point
+		node_region_selection
 	} from '@svedit/core';
 	import { create_node_visibility } from './node_visibility.svelte.js';
 	import { paths_equal } from '@svedit/core';
@@ -21,13 +19,7 @@
 	import './styles/svedit-colors.css';
 	import './styles/svedit-animations.css';
 	import './styles/svedit-nesting.css';
-	import type {
-		DocumentPath,
-		DocumentSchema,
-		NodeSelection,
-		SveditProps,
-		TextSelection
-	} from './types.js';
+	import type { DocumentPath, DocumentSchema, SveditProps, TextSelection } from './types.js';
 	import type { KeyMapper, Keymap } from '@svedit/core';
 
 	let {
@@ -111,7 +103,7 @@
 		element_at: (path: DocumentPath) => context.dom_index.element_at(path)
 	};
 	setContext('svedit', context);
-	const visibility_registry = create_node_visibility(context);
+	create_node_visibility(context);
 
 	// Optional, provided by the app
 	const key_mapper = getContext<KeyMapper | undefined>('key_mapper');
@@ -281,9 +273,8 @@
 	// not leave the session keymap on the app's KeyMapper stack
 	onDestroy(remove_keymap);
 
-	// A press on a region marked data-select="node" selects its node, and a
-	// press in empty space lands in the gap there (see hidden_gap_selection).
-	// The selection is set before the canvas takes focus, so the focus already
+	// A press on a region marked data-select="node" selects its node. The
+	// selection is set before the canvas takes focus, so the focus already
 	// sees the node selection (inputmode "none": no virtual keyboard on iOS).
 	//
 	// A mouse press lands on pointerdown. A finger or a pen that goes down may
@@ -293,8 +284,7 @@
 	// follows its pointerup, that of a hovering pen its pointerdown.
 	let press: { pointer_id: number; lifted: boolean; mouse_down: boolean } | null = null;
 	function land_press(event: MouseEvent) {
-		const selection =
-			node_region_selection(session, event, canvas_el) ?? hidden_gap_selection(event);
+		const selection = node_region_selection(session, event, canvas_el);
 		if (!selection) return;
 		session.selection = selection;
 		focus_canvas();
@@ -302,7 +292,6 @@
 
 	function onpointerdown(event: PointerEvent) {
 		pointer_down_inside = true;
-		landed_in_hidden_gap = false;
 		press =
 			event.pointerType === 'mouse'
 				? null
@@ -329,37 +318,9 @@
 		else if (tap) tap.mouse_down = true;
 		if (!editable) return;
 		if (tap?.lifted) land_press(event);
-		if (landed_in_hidden_gap || node_region_selection(session, event, canvas_el)) {
+		if (node_region_selection(session, event, canvas_el)) {
 			event.preventDefault();
 		}
-		landed_in_hidden_gap = false;
-	}
-
-	// A press in empty space lands in the gap there, even while it is hidden.
-	// Where two gaps could share a line only the active array shows its own
-	// (NodeGap, "Which gaps show"), so the space at the edge of another array
-	// may hold nothing to press. A press on an array's own box, or on a
-	// node's box around its arrays, makes those arrays active, renders them
-	// and asks the browser what is under the pointer: the gaps' own CSS
-	// decides, nothing is measured here. The arrays go back before anything
-	// paints; a gap that was hit gets the node caret, which makes its array
-	// active again.
-	let landed_in_hidden_gap = false;
-	function hidden_gap_selection(event: MouseEvent): NodeSelection | null {
-		const arrays = arrays_under_press(event, canvas_el);
-		const restore = visibility_registry.force_active(arrays.map((el) => el.dataset.arrayId ?? ''));
-		if (!restore) return null;
-		let gap;
-		try {
-			flushSync();
-			gap = gap_at_point(arrays, event.clientX, event.clientY);
-		} finally {
-			restore();
-		}
-		if (!gap) return null;
-		event.preventDefault();
-		landed_in_hidden_gap = true;
-		return { type: 'node', path: gap.path, anchor_offset: gap.offset, focus_offset: gap.offset };
 	}
 
 	function focus_canvas() {

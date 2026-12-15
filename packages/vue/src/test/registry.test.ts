@@ -161,7 +161,8 @@ describe('the registry of an editor that is gone', () => {
 			const { unmount } = await render(SveditTest, { props: { session } });
 			await settle();
 			const registry = (globalThis as any).__svedit_ctx_for_test.visibility_registry;
-			expect(listeners.size, 'while mounted').toBeGreaterThan(0);
+			// The registry needs no window listener: nothing of it reads the layout on a resize
+			expect(listeners.size, 'while mounted').toBe(0);
 			await unmount();
 			await settle();
 			expect(listeners.size, 'after the unmount').toBe(0);

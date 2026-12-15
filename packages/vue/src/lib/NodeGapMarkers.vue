@@ -66,8 +66,6 @@ type GapMarker = {
 	is_first: boolean;
 	is_last: boolean;
 	has_pair: boolean;
-	/** An edge marker of an array that is not active, see "Which gaps show" in NodeGap */
-	idle: boolean;
 	/** The nodes before and after a marker between two nodes, by key */
 	previous?: string;
 	next?: string;
@@ -115,7 +113,6 @@ export default defineComponent({
 			const edge_state = registry.edge_map.get(path_str.value);
 			const array_vars = `;--_array:--a-${array_id.value};--_flow:--flow-${array_id.value}`;
 			const has_pair = count >= 2;
-			const active = node_array?.active ?? true;
 
 			const result: GapMarker[] = [];
 
@@ -128,8 +125,7 @@ export default defineComponent({
 						vars: `--_ct:--g-${placeholder_key.value}-before;--_ref:--n-${placeholder_key.value}${array_vars}`,
 						is_first: true,
 						is_last: true,
-						has_pair: false,
-						idle: false
+						has_pair: false
 					});
 				}
 				return result;
@@ -147,9 +143,6 @@ export default defineComponent({
 			if (sorted.length === 0) return result;
 			const keys = item_keys();
 			const anchor = (index: number) => `--n-${keys[index]}`;
-			// A marker follows its gap, which steps back beside a node that holds
-			// the selection while the array is not active (NodeGap, "Which gaps show")
-			const shows = (index: number) => active || !registry.holds_selection(keys[index]);
 
 			const offsets: number[] = [];
 			function add_offset(offset: number) {
@@ -162,21 +155,16 @@ export default defineComponent({
 			// edge_map says the first node has reached the array's leading
 			// edge. edge_map is the scroll-aware BCR check that replaces
 			// the stale IO clip_map for edge nodes.
-			if (sorted[0] === 0 && edge_state?.first === true && shows(0)) {
+			if (sorted[0] === 0 && edge_state?.first === true) {
 				add_offset(0);
 			}
 			// Mid gaps: between consecutive visible nodes. The gap at offset N
 			// sits between node N-1 and node N — emit when both are visible.
 			for (let i = 0; i < sorted.length - 1; i++) {
-				if (sorted[i + 1] === sorted[i] + 1 && shows(sorted[i]) && shows(sorted[i + 1]))
-					add_offset(sorted[i + 1]);
+				if (sorted[i + 1] === sorted[i] + 1) add_offset(sorted[i + 1]);
 			}
 			// Edge gap-after.last: same gate as gap-before but on the trailing edge.
-			if (
-				sorted[sorted.length - 1] === count - 1 &&
-				edge_state?.last === true &&
-				shows(count - 1)
-			) {
+			if (sorted[sorted.length - 1] === count - 1 && edge_state?.last === true) {
 				add_offset(count);
 			}
 
@@ -193,7 +181,9 @@ export default defineComponent({
 					vars = `--_ct:${g_anchor};--_ref:${anchor(is_first ? 0 : count - 1)}${array_vars}`;
 				} else {
 					type = 'gap-mid';
-					vars = `--_ct:${g_anchor};--_ref:${anchor(offset - 1)};--_next:${anchor(offset)}${array_vars}`;
+					vars = `--_ct:${g_anchor};--_ref:${anchor(offset - 1)};--_next:${anchor(
+						offset
+					)}${array_vars}`;
 				}
 
 				result.push({
@@ -204,7 +194,6 @@ export default defineComponent({
 					is_first,
 					is_last,
 					has_pair,
-					idle: type === 'gap-edge' && !active,
 					previous: type === 'gap-mid' ? keys[offset - 1] : undefined,
 					next: type === 'gap-mid' ? keys[offset] : undefined
 				});
@@ -289,11 +278,12 @@ export default defineComponent({
 								active: is_active,
 								first: gap.is_first,
 								last: gap.is_last,
-								pair: gap.has_pair,
-								idle: gap.idle
+								pair: gap.has_pair
 							}
 						],
-						style: `${gap.vars};anchor-name:--gm-${gap.key}${lifted_slots?.has(gap.key) ? ';--_pf:1' : ''}`,
+						style: `${gap.vars};anchor-name:--gm-${gap.key}${
+							lifted_slots?.has(gap.key) ? ';--_pf:1' : ''
+						}`,
 						contenteditable: 'false'
 					},
 					children
@@ -316,6 +306,8 @@ export default defineComponent({
 	 * --node-caret-marker-inset
 	 * --node-caret-edge-gap
 	 * --node-caret-gap-min-size
+ * --node-caret-nested-edge-gap
+ * --node-caret-canvas-color
 	 * --node-caret-marker-padding
 	 * --node-caret-marker-z-index
 	 * --node-caret-empty-border
@@ -413,19 +405,6 @@ export default defineComponent({
 	z-index: calc(var(--node-caret-marker-z-index, 2) + var(--svedit-depth));
 	padding: var(--node-caret-marker-padding, 2px);
 	margin: 0 !important; /* prevent unwanted margin from parent elements */
-}
-
-/* The marker of an idle array's edge gap, hidden with its gap where an
-   enclosing array flows the same way (NodeGap, "Which gaps show"). */
-@container style(--row: 0) and style(--_svedit-in-column: 1) {
-	.gap-marker.idle:not(.active) {
-		display: none;
-	}
-}
-@container style(--row: 1) and style(--_svedit-in-row: 1) {
-	.gap-marker.idle:not(.active) {
-		display: none;
-	}
 }
 
 /* --------------------------------------------------------------------- */
@@ -607,11 +586,69 @@ export default defineComponent({
 	height: var(--node-caret-symbol-size);
 	top: calc(50% - var(--node-caret-symbol-size) / 2);
 	left: calc(50% - var(--node-caret-symbol-size) / 2);
-	background: var(--node-caret-symbol-bg, var(--node-caret-gap-color, var(--editing-stroke)));
+	/* Opaque by default: the gap colour mixed into the canvas colour, so
+	   a dash of another line behind the symbol does not darken it. A
+	   patch in the canvas colour behind the symbol would hide the dash
+	   too, but shows as a dot on a tinted node. 57% gives the default
+	   stroke, a quarter opaque, the colour it has on the canvas. */
+	background: var(
+		--node-caret-symbol-bg,
+		oklch(
+			from
+				color-mix(
+					in oklch,
+					var(--node-caret-gap-color, var(--editing-stroke)) 57%,
+					var(--node-caret-canvas-color, Canvas)
+				)
+				l c h / 1
+		)
+	);
 	mask-image: var(--node-caret-symbol-mask);
 	mask-size: 100% 100%;
 	mask-repeat: no-repeat;
 	mask-position: center;
+}
+
+/* Column flow: the symbol stands at the start of the line, and the
+   dashes begin after it.
+   - Why the start: lines of arrays nested in each other start at their
+     own indentation, so the start is where a level's line and its hit
+     area begin, and each level shows its own symbol there. The middle
+     of the line would need one centre shared by all levels, which CSS
+     cannot give without measuring (an anchor per marker, a size
+     container or script); the end moves with any padding of a nested
+     container.
+   - Rows keep the symbol in the middle: their lines are short and
+     seldom nest along the same axis.
+   - The dashes are moved one pixel towards the start: an outer line
+     that passes the symbol of a deeper level, a whole number of dash
+     lengths (6px) in, then has a whole dash behind that symbol's bar,
+     not half of one beside it. Content that indents by whole dash
+     lengths gets even dashes where lines lie on each other.
+   - A gradient has no logical direction, so a right-to-left line is
+     cut from its other end. */
+@container style(--row: 0) {
+	.gap-marker:not(.active):not(.gap-empty) {
+		&::before {
+			background-position: -1px center;
+			mask-image: linear-gradient(
+				to right,
+				transparent calc(var(--node-caret-symbol-size) + 2px - var(--_mi)),
+				black 0
+			);
+		}
+		&:dir(rtl)::before {
+			mask-image: linear-gradient(
+				to left,
+				transparent calc(var(--node-caret-symbol-size) + 2px - var(--_mi)),
+				black 0
+			);
+		}
+		&::after {
+			left: auto;
+			inset-inline-start: 0;
+		}
+	}
 }
 
 /* Debugging styles - DO NOT CHANGE OR REMOVE */

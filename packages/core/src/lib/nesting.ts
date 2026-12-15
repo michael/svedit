@@ -1,47 +1,16 @@
 /**
- * Which node arrays offer their gaps, for arrays nested in each other.
+ * What a gap needs from the document to be placed: the nodes a selection
+ * pins, and whether a gap has the nodes near that it is placed against.
  *
- * Two arrays that flow along the same axis can put a gap on the same line:
- * the gap after the last node of a nested column and the gap after the node
- * that holds that column. Two arrays flowing across each other never do. So
- * one array per axis is active, and where a gap could share its line with
- * another array's, only the active array shows it.
+ * Every node array offers its gaps wherever the selection is. Where gaps
+ * of arrays nested in each other share a seam, CSS tells them apart (see
+ * docs/insertion-geometry.md).
  *
  * @module
  */
 
-import { gap_of } from './dom_index.js';
-import {
-	array_id_of,
-	caret_side,
-	is_form_field_event,
-	node_key_at,
-	node_keys_of
-} from './utils.js';
-import type { GapPosition } from './dom_index.js';
-import type { DocumentPath, NameSource, Selection } from './types.js';
-
-export type FlowAxis = 'row' | 'column';
-
-/** The flow axis a node array's computed style declares with `--row`. */
-export function flow_axis_of(style: CSSStyleDeclaration): FlowAxis {
-	return style.getPropertyValue('--row').trim() === '1' ? 'row' : 'column';
-}
-
-/**
- * The paths of the node arrays a selection is in, outermost first. A node
- * selection's own array is the last one.
- */
-export function selection_array_paths(selection: Selection | null): DocumentPath[] {
-	if (!selection) return [];
-	const path = selection.path;
-	const paths: DocumentPath[] = [];
-	for (let index = 1; index < path.length; index++) {
-		if (typeof path[index] === 'number') paths.push(path.slice(0, index));
-	}
-	if (selection.type === 'node') paths.push(path);
-	return paths;
-}
+import { array_id_of, caret_side, node_key_at, node_keys_of } from './utils.js';
+import type { NameSource, Selection } from './types.js';
 
 /**
  * Why an item is pinned: it holds the selection (`holds`, see
@@ -212,85 +181,4 @@ export function should_position_gap(
 	if (kind === 'first') return is_near('after') && edge()?.first === true;
 	if (kind === 'last') return is_near('before') && edge()?.last === true;
 	return is_near('before') && is_near('after');
-}
-
-/**
- * The active arrays among the arrays a selection is in (outermost first):
- * the innermost one, and the nearest enclosing one that flows the other
- * way, like a table's rows around a row's cells. An axis not known yet
- * (`axis_of` returns undefined before the array is rendered) leaves the
- * innermost array alone.
- */
-export function active_arrays<T>(arrays: T[], axis_of: (array: T) => FlowAxis | undefined): T[] {
-	const innermost = arrays[arrays.length - 1];
-	if (innermost === undefined) return [];
-	const axis = axis_of(innermost);
-	for (let index = arrays.length - 2; axis !== undefined && index >= 0; index--) {
-		const other = axis_of(arrays[index]);
-		if (other !== undefined && other !== axis) return [innermost, arrays[index]];
-	}
-	return [innermost];
-}
-
-/**
- * What a press operates instead of the space it covers: links, buttons,
- * form fields and their labels, elements with the role of one, and whatever
- * else takes the keyboard focus. A label around no field and an island that
- * is only not editable (a decoration, an image wrapper) operate nothing.
- */
-const INTERACTIVE = [
-	'a[href]',
-	'button',
-	'input',
-	'select',
-	'textarea',
-	'summary',
-	'label[for]',
-	'label:has(input, select, textarea, button)',
-	'[role="button"]',
-	'[role="link"]',
-	'[role="checkbox"]',
-	'[role="switch"]',
-	'[role="tab"]',
-	'[role="menuitem"]',
-	'[role="option"]',
-	'[tabindex]:not([tabindex="-1"])'
-].join(', ');
-
-/**
- * The node arrays whose hidden gaps a press may be meant for. The press is
- * on empty space of the nearest node or node array around its target: the
- * array itself, or the node's own arrays. Empty for a press on text, a
- * custom property, a gap or a form field, a press on a control inside that
- * node or array (see INTERACTIVE), a press outside the canvas, another
- * button and a press with a modifier key (shift-click extends the
- * selection).
- */
-export function arrays_under_press(
-	event: MouseEvent,
-	canvas_el: HTMLElement | null | undefined
-): HTMLElement[] {
-	if (!canvas_el || event.button !== 0) return [];
-	if (event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return [];
-	if (is_form_field_event(event)) return [];
-	const target = event.target;
-	if (!(target instanceof Element) || !canvas_el.contains(target)) return [];
-	if (target.closest('[data-type="text"], [data-type="property"], .node-gap, .gap-marker')) {
-		return [];
-	}
-	const holder = target.closest<HTMLElement>('[data-type="node"], [data-type="node_array"]');
-	if (!holder || !canvas_el.contains(holder)) return [];
-	const control = target.closest(INTERACTIVE);
-	if (control && control !== holder && holder.contains(control)) return [];
-	if (holder.dataset.type === 'node_array') return [holder];
-	return [...holder.querySelectorAll<HTMLElement>('[data-type="node_array"]')].filter(
-		(el) => el.parentElement?.closest('[data-type="node"]') === holder
-	);
-}
-
-/** The gap of one of `arrays` whose hit area is topmost at a point of the viewport, if any. */
-export function gap_at_point(arrays: Element[], x: number, y: number): GapPosition | null {
-	const selectable = document.elementFromPoint(x, y)?.closest('.svedit-selectable');
-	const array_el = selectable?.closest('[data-type="node_array"]');
-	return array_el && arrays.includes(array_el) ? gap_of(selectable) : null;
 }

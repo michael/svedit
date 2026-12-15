@@ -44,6 +44,7 @@ const schema: DocumentSchema = define_document_schema({
 const STYLES = `
 .ggr .xt-cells { --node-caret-extent: initial; }
 .ggr .xt-cell { flex: none; width: 60px; }
+.ggr-wide .xt-cell { width: 300px; }
 .ggr-rtl .xt-cells { direction: rtl; }
 .ggr-reverse .xt-cells { flex-direction: row-reverse; }
 .ggr-wrap .xt-cells { flex-wrap: wrap; width: 240px; }
@@ -191,13 +192,17 @@ function expect_row(container: Element, count: number, dir: 1 | -1) {
 	}
 }
 
+/** Adds the layouts once per page: two suites of this file read them. */
+function add_styles() {
+	if (document.getElementById('ggr-styles')) return;
+	const style = document.createElement('style');
+	style.id = 'ggr-styles';
+	style.textContent = STYLES;
+	document.head.append(style);
+}
+
 describe('row gap geometry', () => {
-	beforeAll(() => {
-		const style = document.createElement('style');
-		style.id = 'ggr-styles';
-		style.textContent = STYLES;
-		document.head.append(style);
-	});
+	beforeAll(add_styles);
 	afterEach(() => {
 		window.scrollTo(0, 0);
 	});
@@ -366,8 +371,8 @@ describe('row gap geometry', () => {
 		}
 
 		it('keeps the column gaps between nodes, and stops the edge gaps at the array', async () => {
-			// A caret in the column: it is active, so it shows its edge gaps
-			// inside the column that holds the row
+			// A caret in the column, which lies in the body's column (through
+			// the row): its edge gaps keep to the narrow band of a nested edge
 			const container = await setup(['positioned'], 4, {
 				type: 'text',
 				path: ['xt_doc', 'body', 0, 'cells', 0, 'content', 0, 'content'],
@@ -385,12 +390,103 @@ describe('row gap geometry', () => {
 				expect(box.bottom, `${kind} bottom`).toBeLessThanOrEqual(second.top + 9);
 			}
 			// Pinned degradation: the array is the containing block, so the
-			// leading gap cannot reach above it and lies over the first node
+			// leading gap cannot reach above it and lies over the first node,
+			// no further than the band of a nested edge
 			expect_edge(first.top, array_box.top, 'the first node is flush with the array');
 			const leading = gap(container, CONTENT, 0);
 			expect_edge(leading.top, array_box.top, 'leading gap top');
-			expect(leading.bottom, 'leading gap reaches into the node').toBeGreaterThan(first.top + 10);
+			expect_edge(leading.bottom, first.top + 8, 'leading gap reaches 8px into the node');
 		});
+	});
+});
+
+/**
+ * Where a marker draws its insertion symbol (NodeGapMarkers, "Column flow:
+ * the symbol"; "Symbols stand in one column" in docs/insertion-geometry.md):
+ * the centre of the ::after box, as its distance from each end of the marker.
+ */
+function symbol_of(container: Element, array_path: string, offset: number) {
+	const el = marker_at(container, array_path, offset);
+	expect(el, `marker ${array_path} ${offset}`).not.toBeNull();
+	const box = el!.getBoundingClientRect();
+	const style = getComputedStyle(el!, '::after');
+	const centre = box.right - parseFloat(style.right) - parseFloat(style.width) / 2;
+	return {
+		shown: style.display !== 'none',
+		from_left: centre - box.left,
+		from_right: box.right - centre,
+		line: box.width
+	};
+}
+
+describe('the insertion symbol of a marker', () => {
+	beforeAll(add_styles);
+	afterEach(() => {
+		window.scrollTo(0, 0);
+	});
+
+	// Half of --node-caret-symbol-size: the symbol's middle, from the line's start
+	const HALF = 2.5;
+	const near = (actual: number, expected: number, label: string) =>
+		expect(Math.abs(actual - expected), `${label}: ${actual} vs ${expected}`).toBeLessThanOrEqual(
+			0.5
+		);
+
+	it('stands at the start of a column line, and the dashes begin after it', async () => {
+		const container = await setup(['wide'], 1);
+		const symbol = symbol_of(container, CONTENT, 1);
+		expect(symbol.shown).toBe(true);
+		near(symbol.from_left, HALF, 'from the left end');
+		const line = getComputedStyle(marker_at(container, CONTENT, 1)!, '::before');
+		expect(line.maskImage).toContain('linear-gradient(to right');
+	});
+
+	it('is opaque, so a dash of another line behind it does not darken it', async () => {
+		const container = await setup(['wide'], 1);
+		const el = marker_at(container, CONTENT, 1)!;
+		const color = getComputedStyle(el, '::after').backgroundColor;
+		expect(color, color).not.toContain('/');
+		expect(color, color).not.toMatch(/rgba|transparent/);
+		// The line itself stays translucent
+		expect(getComputedStyle(el, '::before').backgroundImage).toContain('/ 0.25');
+	});
+
+	it('stands at the right end of a right-to-left column line', async () => {
+		const container = await setup(['wide'], 1);
+		container.dir = 'rtl';
+		await settle({ rafs: 6, ms: 100 });
+		near(symbol_of(container, CONTENT, 1).from_right, HALF, 'from the right end');
+		const line = getComputedStyle(marker_at(container, CONTENT, 1)!, '::before');
+		expect(line.maskImage).toContain('linear-gradient(to left');
+	});
+
+	it('stands at the start of a short column line too', async () => {
+		const container = await setup([]);
+		near(symbol_of(container, CONTENT, 1).from_left, HALF, 'from the left end');
+	});
+
+	it('stays in the middle of a row line', async () => {
+		const container = await setup([]);
+		const el = marker_at(container, ROW, 1)!;
+		const box = el.getBoundingClientRect();
+		const style = getComputedStyle(el, '::after');
+		const half = parseFloat(style.width) / 2;
+		expect(style.display).not.toBe('none');
+		near(parseFloat(style.left) + half, box.width / 2, 'across the line');
+		near(parseFloat(style.top) + half, box.height / 2, 'along the line');
+	});
+
+	it('stands at the start of the edge lines of a nested column', async () => {
+		// A column in a row in the body's column: its edge gaps are nested edges
+		const container = await setup(['wide'], 1);
+		for (const [name, offset] of [
+			['leading', 0],
+			['trailing', 2]
+		] as const) {
+			const symbol = symbol_of(container, CONTENT, offset);
+			expect(symbol.shown, name).toBe(true);
+			near(symbol.from_left, HALF, `${name}, from the left end`);
+		}
 	});
 });
 

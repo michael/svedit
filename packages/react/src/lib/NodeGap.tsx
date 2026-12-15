@@ -115,7 +115,24 @@ export function useSelectionEndpoint(offset: number, empty: boolean): boolean {
 	);
 }
 
+// Where gaps of nested arrays share a spot, the deepest is on top and
+// takes the press. Pressing again on the same spot sends it to the back,
+// so the press reaches the next one. That lasts only while the pointer
+// stays: a press somewhere else, or after the pointer has moved away,
+// starts at the deepest gap again.
+let pressed_at: { x: number; y: number } | null = null;
+function forget_presses(event: { clientX: number; clientY: number }) {
+	if (!pressed_at) return;
+	if (Math.hypot(event.clientX - pressed_at.x, event.clientY - pressed_at.y) < 4) return;
+	pressed_at = null;
+	document.removeEventListener('pointermove', forget_presses);
+	document.querySelectorAll('.svedit-selectable[data-sent-to-back]').forEach((prev) => {
+		prev.removeAttribute('data-sent-to-back');
+	});
+}
 function cycle_z_index(event: PointerEvent<HTMLDivElement>) {
+	// A touch sends no move before its press
+	forget_presses(event);
 	const el = event.currentTarget;
 	if (el.hasAttribute('data-sent-to-back')) {
 		document.querySelectorAll('.svedit-selectable[data-sent-to-back]').forEach((prev) => {
@@ -123,6 +140,16 @@ function cycle_z_index(event: PointerEvent<HTMLDivElement>) {
 		});
 	}
 	el.setAttribute('data-sent-to-back', '');
+	// Once every gap under the press has had its turn, the next press
+	// starts at the deepest again
+	const under = document
+		.elementsFromPoint(event.clientX, event.clientY)
+		.filter((other) => other.matches('.svedit-selectable'));
+	if (under.every((other) => other.hasAttribute('data-sent-to-back'))) {
+		for (const other of under) other.removeAttribute('data-sent-to-back');
+	}
+	pressed_at = { x: event.clientX, y: event.clientY };
+	document.addEventListener('pointermove', forget_presses);
 }
 
 export default function NodeGap({
@@ -145,9 +172,6 @@ export default function NodeGap({
 
 	// The array's id and item keys, shared by its gaps
 	const node_array = useContext(NodeArrayMetaContext)!;
-
-	// An edge gap, before the first or after the last node
-	const is_edge = !empty && (is_first || is_last);
 
 	// Whether the gap holds an endpoint of a node selection is read in the
 	// gap's one subscription, unless a wrapper passes it
@@ -213,59 +237,35 @@ export default function NodeGap({
 
 	// Which gaps show.
 	//
-	// A gap shows wherever the selection is, so the insertion points do not
-	// come and go with the caret, except where two gaps would share a line:
+	// Every gap shows wherever the selection is, so the insertion points do
+	// not come and go with the caret. Where an edge gap of a nested array
+	// shares its seam with a gap of an array around it that flows the same
+	// way, both show: the nested edge keeps to a narrow band at its own node
+	// and the deepest gap under a press takes it. Which way the arrays flow
+	// is CSS and changes with the layout, so NodeGap.css tells such an edge
+	// by a style query (see "Where arrays nest" in docs/insertion-geometry.md).
 	//
-	// 1. A gap steps back while a node beside it holds the selection and
-	//    this array is not active: an edge gap of the active array inside
-	//    that node may sit on the same line.
-	// 2. An edge gap, before the first or after the last node, can share its
-	//    line with a gap of an enclosing array that flows the same way. Such
-	//    an array shows its edge gaps only while it is active (see core's
-	//    nesting.ts). Which way the arrays flow is CSS and changes with the
-	//    layout, so the gap only says that its array is idle, and a style
-	//    query in NodeGap.css hides it (`.idle`).
-	//
-	// An empty array's gap is its only way in, so it always shows.
-	//
-	// Nearness first, so a gap off screen subscribes to neither the selection
-	// nor the array's activity. An edge gap follows the activity wherever it
-	// is, for its `idle` class.
+	// Nearness alone decides whether the gap has a box. A gap off screen
+	// does not subscribe to the selection.
+	const positioned = near;
 	const reads_holders = near && !empty;
-	const active_source = near || (is_editable && is_edge) ? node_array.active_source : null;
 	const sources = useMemo(() => {
-		if (!active_source) return NO_SOURCES;
-		if (!reads_holders) return [active_source];
+		if (!reads_holders) return NO_SOURCES;
 		const beside = [next_key, previous_key].filter((key) => key !== '');
-		return [active_source, keys_source(registry.pins, beside)];
-	}, [registry, active_source, reads_holders, next_key, previous_key]);
+		return [keys_source(registry.pins, beside)];
+	}, [registry, reads_holders, next_key, previous_key]);
 
 	// Whether the seam between two overlapping nodes is the trailing edge of
 	// the node before the gap (the registry's `lifts_previous`, which the
 	// marker asks too). A gap between two nodes only, and read only while
 	// positioned, from the pins of its own two neighbours.
-	const { idle, positioned, lifts_previous } = useSnapshot(
+	const lifts_previous = useSnapshot(
 		sources,
-		() => {
-			const active = !!active_source && node_array.active;
-			const beside_holder =
-				reads_holders &&
-				!active &&
-				((next_key !== '' && registry.holds_selection(next_key)) ||
-					(previous_key !== '' && registry.holds_selection(previous_key)));
-			const positioned = near && (empty || active || !beside_holder);
-			return {
-				idle: is_edge && !active,
-				positioned,
-				lifts_previous:
-					positioned &&
-					reads_holders &&
-					next_key !== '' &&
-					previous_key !== '' &&
-					registry.lifts_previous(previous_key, next_key)
-			};
-		},
-		shallow_equal
+		() =>
+			reads_holders &&
+			next_key !== '' &&
+			previous_key !== '' &&
+			registry.lifts_previous(previous_key, next_key)
 	);
 
 	// The gap's anchors, by the names of the nodes beside it, never by their
@@ -318,7 +318,6 @@ export default function NodeGap({
 				empty && 'empty',
 				is_last && 'last',
 				positioned && 'positioned',
-				idle && 'idle',
 				is_selection_endpoint && 'selection-endpoint'
 			)}
 			ref={ref}

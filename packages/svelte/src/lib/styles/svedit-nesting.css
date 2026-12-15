@@ -30,10 +30,11 @@
  * Whether an array that flows as a row (`--_svedit-in-row`) or as a column
  * (`--_svedit-in-column`) encloses this array, at any depth. Counted like
  * the depth: every node adds the flow of the array it sits in for the arrays
- * inside it. An edge gap can share its line only with a gap of an enclosing
- * array that flows the same way, so the gap chrome asks these two before it
- * hides one (NodeGap, "Which gaps show"). They follow `--row`, so a
- * layout that changes direction at a breakpoint changes them with it.
+ * inside it. An edge gap can share its seam only with a gap of an enclosing
+ * array that flows the same way, so the gap chrome asks these two to know
+ * such an edge, which it keeps to a narrow band (NodeGap). They follow
+ * `--row`, so a layout that changes direction at a breakpoint changes them
+ * with it.
  */
 @property --_svedit-in-row {
 	syntax: '<integer>';

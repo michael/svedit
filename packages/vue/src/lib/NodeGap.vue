@@ -1,3 +1,22 @@
+<script lang="ts">
+// Where gaps of nested arrays share a spot, the deepest is on top and
+// takes the press. Pressing again on the same spot sends it to the back,
+// so the press reaches the next one. That lasts only while the pointer
+// stays: a press somewhere else, or after the pointer has moved away,
+// starts at the deepest gap again. One memory for all gaps, so it is
+// module state.
+let pressed_at: { x: number; y: number } | null = null;
+function forget_presses(event: PointerEvent) {
+	if (!pressed_at) return;
+	if (Math.hypot(event.clientX - pressed_at.x, event.clientY - pressed_at.y) < 4) return;
+	pressed_at = null;
+	document.removeEventListener('pointermove', forget_presses);
+	document.querySelectorAll('.svedit-selectable[data-sent-to-back]').forEach((prev) => {
+		prev.removeAttribute('data-sent-to-back');
+	});
+}
+</script>
+
 <script setup lang="ts">
 import { computed, inject } from 'vue';
 import { serialize_path, should_position_gap } from '@svedit/core';
@@ -78,7 +97,13 @@ const path_str = computed(() => serialize_path(props.array_path));
 // get_array_indices lazily creates the (stable) reactive set for this
 // array; membership reads below are tracked per key.
 const near_indices = computed(() => svedit.visibility_registry.get_array_indices(path_str.value));
-const near = computed(
+// Which gaps show: every gap near the viewport, wherever the selection
+// is, so the insertion points do not come and go with the caret. Where
+// gaps of nested arrays share a seam both show: the styles below keep a
+// nested edge gap to a narrow band at its own node, and a press takes
+// the deepest gap under it (see "Where arrays nest" in
+// docs/insertion-geometry.md).
+const positioned = computed(
 	() =>
 		is_editable.value &&
 		should_position_gap(
@@ -87,41 +112,6 @@ const near = computed(
 			() => svedit.visibility_registry.edge_map.get(path_str.value)
 		)
 );
-// Which gaps show.
-//
-// A gap shows wherever the selection is, so the insertion points do not
-// come and go with the caret, except where two gaps would share a line:
-//
-// 1. A gap steps back while a node beside it holds the selection and
-//    this array is not active: an edge gap of the active array inside
-//    that node may sit on the same line.
-// 2. An edge gap, before the first or after the last node, can share its
-//    line with a gap of an enclosing array that flows the same way. Such
-//    an array shows its edge gaps only while it is active (see core's
-//    nesting.ts). Which way the arrays flow is CSS and changes with the
-//    layout, so the gap only says that its array is idle, and a style
-//    query below hides it (`.idle`).
-//
-// An empty array's gap is its only way in, so it always shows.
-const array_active = () => node_array?.active ?? true;
-const beside_holder = computed(() => {
-	if (!node_array || props.empty) return false;
-	const registry = svedit.visibility_registry;
-	const keys = node_array.keys;
-	const next = keys[props.offset];
-	const previous = keys[props.offset - 1];
-	return (
-		(next !== undefined && registry.holds_selection(next)) ||
-		(previous !== undefined && registry.holds_selection(previous))
-	);
-});
-const idle = computed(() => !props.empty && (is_first.value || is_last.value) && !array_active());
-// Nearness first, so a gap off screen reads no selection state. Only an
-// edge gap reads its array's activity while off screen, for `idle`.
-const positioned = computed(
-	() => near.value && (props.empty || array_active() || !beside_holder.value)
-);
-
 // A gap holding a node selection endpoint is never culled: the browser
 // moves a selection endpoint out of a display:none element on the next
 // drag or shift+click, which pulls the adjacent node into the selection.
@@ -161,7 +151,9 @@ const anchors = computed(() => {
 	// The last gap also needs the node before the last one, which it must not cover
 	const before_last = is_last.value && props.count >= 2 ? `;--_bl:--n-${keys.at(-2)}` : '';
 	return {
-		vars: `--_ref:--n-${owner};--_next:--n-${next ?? '__no-anchor'};--_array:--a-${array_id};--_flow:--flow-${array_id}${before_last}`,
+		vars: `--_ref:--n-${owner};--_next:--n-${
+			next ?? '__no-anchor'
+		};--_array:--a-${array_id};--_flow:--flow-${array_id}${before_last}`,
 		name: `anchor-name:--g-${owner}-${is_first.value ? 'before' : 'after'}`
 	};
 });
@@ -186,7 +178,9 @@ const registration = use_register(
 			: undefined
 );
 
-function cycle_z_index(e: MouseEvent) {
+function cycle_z_index(e: PointerEvent) {
+	// A touch sends no move before its press
+	forget_presses(e);
 	const el = e.currentTarget as HTMLElement;
 	if (el.hasAttribute('data-sent-to-back')) {
 		document.querySelectorAll('.svedit-selectable[data-sent-to-back]').forEach((prev) => {
@@ -194,6 +188,16 @@ function cycle_z_index(e: MouseEvent) {
 		});
 	}
 	el.setAttribute('data-sent-to-back', '');
+	// Once every gap under the press has had its turn, the next press
+	// starts at the deepest again
+	const under = document
+		.elementsFromPoint(e.clientX, e.clientY)
+		.filter((other) => other.matches('.svedit-selectable'));
+	if (under.every((other) => other.hasAttribute('data-sent-to-back'))) {
+		for (const other of under) other.removeAttribute('data-sent-to-back');
+	}
+	pressed_at = { x: e.clientX, y: e.clientY };
+	document.addEventListener('pointermove', forget_presses);
 }
 </script>
 
@@ -207,7 +211,6 @@ function cycle_z_index(e: MouseEvent) {
 			empty,
 			last: is_last,
 			positioned,
-			idle,
 			'selection-endpoint': is_selection_endpoint
 		}"
 		@vue:before-mount="registration.onVnodeBeforeMount"
@@ -405,6 +408,31 @@ function cycle_z_index(e: MouseEvent) {
 	);
 	--_b-start: calc(var(--_d) * var(--_bc) - var(--_bw) / 2);
 	--_b-end: calc(var(--_d) * var(--_bc) + var(--_bw) / 2);
+}
+
+/* The edge gap of a nested array, where an array around it flows the
+   same way (the flags are counted in svedit-nesting.css): it shares its
+   seam with a gap of that array. Its hit area and its marker keep to a
+   narrow band at its own node, which leaves the rest of the seam, and
+   the text beside it, to the gap around it, and draws its line no
+   further from its node than that gap's line. Asked of the layout as it
+   is now, so an array that turns from a row into a column at a
+   breakpoint changes sides with it. */
+@container style(--row: 0) and style(--_svedit-in-column: 1) {
+	:where(.node-gap.positioned:is(.gap-before, .last):not(.empty)) {
+		--_eg: var(--node-caret-nested-edge-gap, 8px);
+	}
+	:where(.gap-marker.gap-edge) {
+		--_gm: var(--node-caret-nested-edge-gap, 8px);
+	}
+}
+@container style(--row: 1) and style(--_svedit-in-row: 1) {
+	:where(.node-gap.positioned:is(.gap-before, .last):not(.empty)) {
+		--_eg: var(--node-caret-nested-edge-gap, 8px);
+	}
+	:where(.gap-marker.gap-edge) {
+		--_gm: var(--node-caret-nested-edge-gap, 8px);
+	}
 }
 
 /*
@@ -651,22 +679,6 @@ function cycle_z_index(e: MouseEvent) {
 	   and a row of gaps (tabs, a deck, a grid) would otherwise switch the
 	   cursor every few pixels as the pointer crosses it. */
 	cursor: text;
-}
-
-/* An idle array's edge gap has no box where an enclosing array flows the
-   same way (rule 2 of "Which gaps show"; the flags are counted in
-   svedit-nesting.css). Asked of the layout as it is now, so an array
-   that turns from a row into a column at a breakpoint changes sides
-   with it. A gap holding a node selection endpoint keeps its box. */
-@container style(--row: 0) and style(--_svedit-in-column: 1) {
-	.node-gap.idle:not(.selection-endpoint) .svedit-selectable {
-		display: none;
-	}
-}
-@container style(--row: 1) and style(--_svedit-in-row: 1) {
-	.node-gap.idle:not(.selection-endpoint) .svedit-selectable {
-		display: none;
-	}
 }
 
 .node-gap.positioned .svedit-selectable[data-sent-to-back] {

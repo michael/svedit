@@ -56,13 +56,6 @@
 		const selection = svedit.session.selection_in(rooted.slice(0, -1));
 		return selection?.type === 'node' && paths_equal(selection.path, path) ? selection : null;
 	});
-	// One active array per axis (see core's nesting.ts). The document's
-	// top-level arrays stand in while the selection is in no array.
-	const is_top_level = untrack(() => path.every((segment) => typeof segment !== 'number'));
-	let active = $derived(
-		svedit.visibility_registry.is_active(array_id) ||
-			(is_top_level && !svedit.visibility_registry.has_active_array)
-	);
 	// Keyed by the nodes' names: the id, or `<id>__<k>` for a node the
 	// document references more than once (see `node_key_of`). While nothing
 	// is shared the ids are the keys. The array is read from the session
@@ -177,9 +170,6 @@
 		},
 		get node_selection() {
 			return node_selection;
-		},
-		get active() {
-			return active;
 		},
 		// Checked before mark_for and annotations_for, so items only depend on
 		// their index while ranges exist

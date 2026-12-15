@@ -351,12 +351,6 @@ export default defineComponent({
 				? selection
 				: null;
 		});
-		// One active array per axis (see core's nesting.ts). The document's
-		// top-level arrays stand in while the selection is in no array.
-		const is_top_level = path.value.every((segment) => typeof segment !== 'number');
-		const active = computed(
-			() => registry.is_active(array_id.value) || (is_top_level && !registry.has_active_array)
-		);
 		// Flags for the items: the gaps holding a node selection endpoint, each
 		// by the key of the item after it (EMPTY_KEY for the gap at the end),
 		// and the index of the last node. A component checks its own flag
@@ -418,9 +412,6 @@ export default defineComponent({
 			},
 			get node_selection() {
 				return node_selection.value;
-			},
-			get active() {
-				return active.value;
 			},
 			is_endpoint(offset: number) {
 				return endpoints.has(items.keys[offset] ?? EMPTY_KEY);

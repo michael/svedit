@@ -42,16 +42,8 @@
 
 import { untrack } from 'svelte';
 import { SvelteSet } from 'svelte/reactivity';
-import {
-	active_arrays,
-	array_id_of,
-	flow_axis_of,
-	get_anchor_pins,
-	selected_keys,
-	selection_array_paths,
-	selection_endpoint_keys
-} from '@svedit/core';
-import type { DocumentPath, FlowAxis, NameSource, Selection, SelectionPin } from './types.js';
+import { get_anchor_pins, selected_keys, selection_endpoint_keys } from '@svedit/core';
+import type { NameSource, Selection, SelectionPin } from './types.js';
 
 /** Nodes within this distance (px) of the viewport count as near. */
 const OVERSCAN_PX = 500;
@@ -380,22 +372,6 @@ class VisibilityRegistry {
 	#arrays = new Map<Element, NodeArrayState>();
 	// The array holding the node selection, see set_array_selection
 	#selecting = $state.raw<NodeArrayState | null>(null);
-	// The active arrays, by array id (see activate_selection)
-	#active = new KeyedState<string, boolean>();
-	#active_ids: string[] = [];
-	#has_active = $state.raw(false);
-	// Arrays held active for a hit test. Kept apart from #active, whose new
-	// cells reach their readers a microtask late, and the hit test renders
-	// at once.
-	#forced = $state.raw<readonly string[]>([]);
-	// Each array element's flow axis, read on first use and again with its edge state
-	#axes = new WeakMap<Element, FlowAxis>();
-	#reactivate: (() => void) | null = null;
-	// The ids of the arrays the selection is in, outermost first
-	#selection_arrays: string[] = [];
-	// A breakpoint can turn an array without resizing it, so the axes of the
-	// selection's arrays are read again whenever the window resizes
-	#on_window_resize = () => this.#reactivate?.();
 	#io: IntersectionObserver | null = null;
 	#view_io: IntersectionObserver | null = null;
 	#resize_observer: ResizeObserver | null = null;
@@ -410,14 +386,13 @@ class VisibilityRegistry {
 	/** Called by the editor when it mounts; `stop` when it unmounts. */
 	start() {
 		if (typeof window === 'undefined') return;
-		window.addEventListener('resize', this.#on_window_resize);
 		this.#observe();
 	}
 
 	/**
 	 * Creates the observers. Elements attach before the editor's `start`,
 	 * so each attachment asks for them. Nothing here outlives the elements
-	 * it observes: what does (the window listener) is the editor's.
+	 * it observes.
 	 */
 	#observe() {
 		if (typeof window === 'undefined') return;
@@ -448,8 +423,6 @@ class VisibilityRegistry {
 		this.#io?.disconnect();
 		this.#view_io?.disconnect();
 		this.#resize_observer?.disconnect();
-		window.removeEventListener('resize', this.#on_window_resize);
-		this.#reactivate = null;
 		this.#io = this.#view_io = this.#resize_observer = null;
 		cancelAnimationFrame(this.#resize_frame);
 		this.#resize_frame = 0;
@@ -545,74 +518,6 @@ class VisibilityRegistry {
 		}
 		for (const [key, pin] of pins) this.#pins.set(key, pin);
 		this.#pinned = pins;
-	}
-
-	/**
-	 * Whether the array (by its id) is active: the innermost array the
-	 * selection is in, or the nearest enclosing one across its axis (see
-	 * core's nesting.ts). Where a gap could share its line with another
-	 * array's, only an active array shows it.
-	 */
-	is_active(array_id: string): boolean {
-		return this.#active.get(array_id) === true || this.#forced.includes(array_id);
-	}
-
-	/** Whether any array is active. While none is, the top-level arrays are. */
-	get has_active_array(): boolean {
-		return this.#has_active;
-	}
-
-	/**
-	 * Makes the arrays of the selection active. `array_el_at` finds a rendered
-	 * array by its path; an array not rendered yet has no known axis, and the
-	 * arrays are chosen again once it is first read (#read_edge). `fresh`
-	 * reads the axes again instead of taking them from the cache.
-	 */
-	activate_selection(
-		selection: Selection | null,
-		source: NameSource,
-		array_el_at: (path: DocumentPath) => Element | null,
-		fresh = false
-	): void {
-		this.#reactivate = () => this.activate_selection(selection, source, array_el_at, true);
-		let next: string[] = [];
-		this.#selection_arrays = [];
-		try {
-			const arrays = selection_array_paths(selection);
-			this.#selection_arrays = arrays.map((path) => array_id_of(source, path));
-			const paths = active_arrays(arrays, (path) => {
-				const el = array_el_at(path);
-				if (el && fresh) this.#axes.delete(el);
-				return el ? this.#axis_of(el) : undefined;
-			});
-			next = paths.map((path) => array_id_of(source, path));
-		} catch {
-			// A selection that no longer resolves activates nothing
-		}
-		for (const id of this.#active_ids) if (!next.includes(id)) this.#active.set(id, false);
-		for (const id of next) this.#active.set(id, true);
-		this.#active_ids = next;
-		this.#has_active = next.length > 0;
-	}
-
-	/**
-	 * Makes arrays active for the length of a hit test (see
-	 * hidden_gap_selection in Svedit.svelte). Returns a function that puts
-	 * them back, or null when all of them are active already.
-	 */
-	force_active(array_ids: string[]): (() => void) | null {
-		const forced = array_ids.filter((id) => !untrack(() => this.is_active(id)));
-		if (forced.length === 0) return null;
-		this.#forced = forced;
-		return () => {
-			this.#forced = [];
-		};
-	}
-
-	#axis_of(el: Element): FlowAxis {
-		let axis = this.#axes.get(el);
-		if (!axis) this.#axes.set(el, (axis = flow_axis_of(getComputedStyle(el))));
-		return axis;
 	}
 
 	/** Drops the cell of a pin key once no node renders it and it's unpinned. */
@@ -740,16 +645,6 @@ class VisibilityRegistry {
 	#read_edge(array_el: Element): EdgeState | null {
 		if (!array_el.isConnected || !this.#arrays.has(array_el)) return null;
 		const style = getComputedStyle(array_el);
-		const axis = flow_axis_of(style);
-		const known = this.#axes.get(array_el);
-		this.#axes.set(array_el, axis);
-		// An array that turned at a breakpoint changes which arrays are active.
-		// So does the first reading of an array the selection is in: a
-		// transaction can create an array and place the selection in it, and
-		// the arrays were chosen before that array had an element to read.
-		const array_id = array_el.getAttribute('data-array-id');
-		const awaited = !known && array_id !== null && this.#selection_arrays.includes(array_id);
-		if (awaited || (known && known !== axis)) this.#reactivate?.();
 		let first = true;
 		let last = true;
 		if (style.overflowX !== 'visible') {
@@ -836,7 +731,6 @@ export function create_node_visibility(svedit: {
 	};
 	editable: boolean;
 	visibility_registry?: VisibilityRegistryApi;
-	dom_index: { array_at(path: DocumentPath): Element | null };
 }): VisibilityRegistryApi {
 	const registry = new VisibilityRegistry();
 	registry.view_classes = svedit.session?.config?.view_classes !== false;
@@ -877,9 +771,6 @@ export function create_node_visibility(svedit: {
 		void svedit.session.doc;
 		untrack(() => {
 			registry.pin_selection(selection, svedit.session);
-			registry.activate_selection(selection, svedit.session, (path) =>
-				svedit.dom_index.array_at(path)
-			);
 		});
 	});
 
@@ -906,9 +797,6 @@ export type VisibilityRegistryApi = {
 	holds_selection(key: string): boolean;
 	caret_side(key: string): 'before' | 'after' | null;
 	lifts_previous(previous: string, next: string): boolean;
-	is_active(array_id: string): boolean;
-	readonly has_active_array: boolean;
-	force_active(array_ids: string[]): (() => void) | null;
 	track_node(
 		array: NodeArrayState | null,
 		key: string,

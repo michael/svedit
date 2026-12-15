@@ -67,19 +67,14 @@ export {
 export { DomIndex, dom_index_of, path_of, gap_of } from './dom_index.js';
 export type { GapPosition } from './dom_index.js';
 export {
-	flow_axis_of,
-	selection_array_paths,
 	get_selection_pins,
 	get_anchor_pins,
 	node_selection_marks,
 	selected_keys,
 	selection_endpoint_keys,
-	should_position_gap,
-	active_arrays,
-	arrays_under_press,
-	gap_at_point
+	should_position_gap
 } from './nesting.js';
-export type { FlowAxis, GapKind, NodeSelectionMarks, SelectionPin } from './nesting.js';
+export type { GapKind, NodeSelectionMarks, SelectionPin } from './nesting.js';
 
 export type {
 	HtmlPasteConfig,

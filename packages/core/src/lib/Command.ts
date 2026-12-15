@@ -200,9 +200,9 @@ function edge_array(
  * Steps a node caret one level out or in, where levels meet (the arrow
  * keys).
  *
- * Where two gaps could share a line only the active array shows its own
- * (see nesting.ts), so the native caret skips the hidden one. At a node
- * caret this steps one level: out of an array at its last gap (`after`) or
+ * Gaps of arrays nested in each other can share a seam, and the native
+ * caret moves by position, not by level. At a node caret this steps one
+ * level: out of an array at its last gap (`after`) or
  * its first (`before`), to the gap after or before the node holding it; and
  * into the array the node after the gap starts with (`after`) or the node
  * before it ends with (`before`), to that array's first or last gap. A node

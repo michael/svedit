@@ -6,7 +6,7 @@
 	 * Deep nesting without padding, the case for Svedit's own nesting cues.
 	 * Nothing here distinguishes a level: no border, no indent, no tint. What
 	 * the author sees comes from the library: a frame around every nested
-	 * array, the gaps of the one array the selection is in, and the frame of
+	 * array, the gaps of every array, and the frame of
 	 * the array a node caret inserts into in the editing colour. A consumer
 	 * that wants a static cue can read `--svedit-depth`, for example
 	 * `background: rgb(0 0 0 / calc(var(--svedit-depth) * 3%))`.

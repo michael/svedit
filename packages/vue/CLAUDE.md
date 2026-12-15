@@ -142,9 +142,9 @@ Content is defined through schemas that specify:
 - `docs/insertion-geometry.md` (repository root) describes the gap geometry, its constraints and how to verify a
   change. The gap, marker and caret styles are copies of the Svelte ones; change them in all three bindings
   (`pnpm lint:styles`).
-- Which nested arrays show their gaps: the rule is core's `nesting.ts`, the active arrays are held by this binding's
-  visibility registry, and the same-axis test is CSS in `src/lib/styles/svedit-nesting.css`, a shared stylesheet that
-  `pnpm lint:styles` keeps identical across the bindings.
+- Every array shows its gaps; where gaps of nested arrays share a seam they are told apart in CSS ("Where arrays
+  nest" in `docs/insertion-geometry.md`). The same-axis test is counted in `src/lib/styles/svedit-nesting.css`, a
+  shared stylesheet that `pnpm lint:styles` keeps identical across the bindings.
 - The playground and the labs exist in the Svelte demo only. The tests of nested arrays here run on the shared
   fixture `packages/demo-shared/src/nesting_fixture.ts` (styles in `nesting_fixture.css`), rendered by
   `src/test/testing_components/NestingFixture.vue`. `src/test/nesting_session.ts` builds its session.
