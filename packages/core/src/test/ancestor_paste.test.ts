@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import Session from '../lib/Session.js';
 import { define_document_schema, fill_document_defaults } from '../lib/doc_utils.js';
+import { copy_selection, paste } from '../lib/clipboard.js';
 import type { Selection } from '../lib/types.js';
 
 const schema = define_document_schema({
@@ -103,5 +104,70 @@ describe('paste ancestor insertion carets', () => {
 		expect(
 			session.get_next_node_insert_caret({ type: 'property', path: ['page', 'footer'] })
 		).toBeNull();
+	});
+});
+
+describe('node paste where the array does not allow the type', () => {
+	const story_schema = define_document_schema({
+		page: {
+			kind: 'document',
+			properties: { body: { type: 'node_array', node_types: ['story'] } }
+		},
+		story: {
+			kind: 'block',
+			properties: { buttons: { type: 'node_array', node_types: ['button'] } }
+		},
+		button: { kind: 'text', properties: { content: { type: 'text', allow_newlines: false } } }
+	});
+
+	it('pastes after the node that holds the caret and selects the pasted node', async () => {
+		const session = new Session(
+			story_schema,
+			{
+				document_id: 'page',
+				nodes: {
+					page: {
+						id: 'page',
+						type: 'page',
+						body: { nodes: ['story'], marks: [], annotations: [] }
+					},
+					story: {
+						id: 'story',
+						type: 'story',
+						buttons: { nodes: ['button'], marks: [], annotations: [] }
+					},
+					button: {
+						id: 'button',
+						type: 'button',
+						content: { content: 'Go', marks: [], annotations: [] }
+					}
+				}
+			},
+			{}
+		);
+		session.selection = { type: 'node', path: ['page', 'body'], anchor_offset: 0, focus_offset: 1 };
+		const clipboard = new DataTransfer();
+		copy_selection(session, clipboard);
+		session.selection = {
+			type: 'node',
+			path: ['page', 'body', 0, 'buttons'],
+			anchor_offset: 1,
+			focus_offset: 1
+		};
+		await paste(session, clipboard, ['page']);
+
+		expect(session.get(['page', 'body', 0, 'buttons']).nodes).toEqual(['button']);
+		const body = session.get(['page', 'body']).nodes;
+		expect(body).toHaveLength(2);
+		expect(body[0]).toBe('story');
+		const pasted = session.get(['page', 'body', 1]);
+		expect(pasted.type).toBe('story');
+		expect(session.get(['page', 'body', 1, 'buttons', 0, 'content']).content).toBe('Go');
+		expect(session.selection).toEqual({
+			type: 'node',
+			path: ['page', 'body'],
+			anchor_offset: 1,
+			focus_offset: 2
+		});
 	});
 });

@@ -654,7 +654,7 @@
 		   its outer arrays lift. */
 		z-index: calc(var(--node-caret-gap-z-index, 1) + var(--svedit-depth));
 		/* The cursor of the editing surface around it: a gap places a caret,
-		   and a row of gaps (tabs, chips, a deck) would otherwise switch the
+		   and a row of gaps (tabs, a deck, a grid) would otherwise switch the
 		   cursor every few pixels as the pointer crosses it. */
 		cursor: text;
 	}
