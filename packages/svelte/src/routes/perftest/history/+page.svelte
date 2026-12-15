@@ -66,6 +66,15 @@
 		paste: 'Paste 100 paragraphs',
 		delete: 'Delete 100 blocks',
 		undo: 'Undo the delete',
+		enter_start: 'Press Enter in the first block',
+		enter_mid: 'Press Enter mid-document',
+		caret_across: 'Move caret into the next block',
+		extend_selection: 'Extend a selection across blocks',
+		drag_select: 'Drag a selection across blocks',
+		caret_frame_work: 'Move caret',
+		caret_across_frame_work: 'Move caret into the next block',
+		extend_selection_frame_work: 'Extend a selection across blocks',
+		drag_select_frame_work: 'Drag a selection across blocks',
 		document_nodes: 'Nodes in the generated document',
 		dom_elements: 'DOM elements',
 		anchor_names: 'Elements with an anchor name',
@@ -75,6 +84,41 @@
 		css_kb: 'CSS loaded'
 	};
 	const METRIC_ORDER = Object.keys(LABELS);
+	// The charts in sections
+	const GROUPS: { title: string; note?: string; metrics: string[] }[] = [
+		{
+			title: 'Interaction latency',
+			note: 'From the input until the change is in the DOM and laid out.',
+			metrics: ['caret', 'type', 'enter_mid', 'caret_across', 'extend_selection', 'drag_select']
+		},
+		{
+			title: 'Frame work after a short interaction',
+			note: 'Main-thread work of the frame that follows: style, layout, painting and observer callbacks. No wait for the frame, no compositor time.',
+			metrics: [
+				'caret_frame_work',
+				'caret_across_frame_work',
+				'extend_selection_frame_work',
+				'drag_select_frame_work'
+			]
+		},
+		{
+			title: 'Document operations',
+			metrics: ['enter', 'enter_start', 'select_all', 'paste', 'delete', 'undo']
+		},
+		{ title: 'Rendering', metrics: ['mount', 'layout', 'resize', 'scroll'] },
+		{
+			title: 'Counts and sizes',
+			metrics: [
+				'document_nodes',
+				'dom_elements',
+				'anchor_names',
+				'shared_anchor_names',
+				'heap_mb',
+				'js_kb',
+				'css_kb'
+			]
+		}
+	];
 
 	const machines = [...new Set(records.map((record) => record.machine.id))];
 	let machine = $state(machines[0] ?? '');
@@ -306,6 +350,13 @@
 		})
 	);
 
+	let chart_groups = $derived(
+		GROUPS.map((group) => ({
+			...group,
+			charts: group.metrics.flatMap((metric) => charts.filter((chart) => chart.metric === metric))
+		})).filter((group) => group.charts.length)
+	);
+
 	/** A few dates along the x axis, at the first column of each new month. */
 	let date_ticks = $derived.by(() => {
 		const ticks: { index: number; text: string }[] = [];
@@ -484,153 +535,160 @@
 		{#if !charts.length}
 			<p>No runs match these settings.</p>
 		{/if}
-		<div class="charts">
-			{#each charts as chart (chart.metric)}
-				<figure>
-					<figcaption>
-						{LABELS[chart.metric] ?? chart.metric}<span class="unit">
-							{mode === 'ratio' ? 'target ÷ reference' : unit_of[chart.metric] || 'count'}
-						</span>
-					</figcaption>
-					<div class="plot">
-						<svg
-							viewBox="0 0 {WIDTH} {HEIGHT}"
-							role="img"
-							aria-label="{LABELS[chart.metric] ??
-								chart.metric} over {columns.length} measured commits"
-							onpointermove={(event) => on_pointer_move(event, chart)}
-							onpointerleave={() => (hover = null)}
-						>
-							{#each chart.ticks as tick (tick)}
-								<line
-									class="grid"
-									x1={PAD.left}
-									x2={WIDTH - PAD.right}
-									y1={chart.y(tick)}
-									y2={chart.y(tick)}
-								/>
-								<text class="tick" x={PAD.left - 6} y={chart.y(tick)} dy="0.32em" text-anchor="end">
-									{format(tick)}
-								</text>
-							{/each}
-							{#if mode === 'ratio'}
-								<line
-									class="baseline"
-									x1={PAD.left}
-									x2={WIDTH - PAD.right}
-									y1={chart.y(1)}
-									y2={chart.y(1)}
-								/>
-							{/if}
-							{#each date_ticks as tick (tick.index)}
-								<text class="tick" x={chart.x(tick.index)} y={HEIGHT - 6} text-anchor="middle">
-									{tick.text}
-								</text>
-							{/each}
-							{#each browser_changes as change (change.index)}
-								<line
-									class="engine"
-									x1={chart.x(change.index)}
-									x2={chart.x(change.index)}
-									y1={PAD.top}
-									y2={HEIGHT - PAD.bottom}
-								>
-									<title>{change.text} from here</title>
-								</line>
-							{/each}
-							{#if hover?.metric === chart.metric}
-								<line
-									class="crosshair"
-									x1={chart.x(hover.index)}
-									x2={chart.x(hover.index)}
-									y1={PAD.top}
-									y2={HEIGHT - PAD.bottom}
-								/>
-							{/if}
-							{#each chart.series as series (series.framework)}
-								{@const color = `var(--series-${FRAMEWORKS.indexOf(series.framework) + 1})`}
-								<polyline
-									class="line"
-									stroke={color}
-									points={series.points
-										.map((point) => `${chart.x(point.index)},${chart.y(point.value)}`)
-										.join(' ')}
-								/>
-								{#each series.points as point (point.index)}
-									<circle
-										class="dot"
-										class:backfill={columns[point.index].kind === 'backfill'}
-										fill={color}
-										cx={chart.x(point.index)}
-										cy={chart.y(point.value)}
-										r={hover?.metric === chart.metric && hover.index === point.index ? 4.5 : 3}
-									/>
-								{/each}
-							{/each}
-						</svg>
-						{#if hover?.metric === chart.metric && columns[hover.index]}
-							{@const column = columns[hover.index]}
-							<div
-								class="tooltip"
-								style:left="{hover.left}px"
-								class:flip={hover.index > columns.length / 2}
-							>
-								<div class="subject">{column.subject}</div>
-								<div class="meta">
-									<code>{column.commit.slice(0, 10)}</code>
-									{column.date.slice(0, 10)}{column.dirty
-										? ', uncommitted changes'
-										: ''}{column.kind === 'backfill' ? ', backfilled' : ''}{column.label
-										? `, ${column.label}`
-										: ''}
-								</div>
-								{#each FRAMEWORKS as framework, i (framework)}
-									{@const value = value_at(column, framework, chart.metric)}
-									{#if value !== null}
-										<div class="row">
-											<span class="swatch" style:background="var(--series-{i + 1})"
-											></span>{framework}
-											<span class="value">
-												{format(value)}{mode === 'ratio'
-													? '×'
-													: unit_of[chart.metric]
-														? ` ${unit_of[chart.metric]}`
-														: ''}
-											</span>
-										</div>
-									{/if}
-								{/each}
-							</div>
-						{/if}
-					</div>
-					<details>
-						<summary>Data table</summary>
-						<table>
-							<thead>
-								<tr>
-									<th>Commit</th>{#each chart.series as series (series.framework)}<th>
-											{series.framework}
-										</th>{/each}
-								</tr>
-							</thead>
-							<tbody>
-								{#each columns as column, index (column.key)}
-									<tr>
-										<td><code>{column.commit.slice(0, 8)}</code> {column.subject}</td>
-										{#each chart.series as series (series.framework)}
-											{@const point = series.points.find((entry) => entry.index === index)}
-											<td class="number">{point ? format(point.value) : ''}</td>
-										{/each}
-									</tr>
-								{/each}
-							</tbody>
-						</table>
-					</details>
-				</figure>
-			{/each}
-		</div>
+		{#each chart_groups as group (group.title)}
+			<section class="group">
+				<h2>{group.title}</h2>
+				{#if group.note}<p class="note">{group.note}</p>{/if}
+				<div class="charts">
+					{#each group.charts as chart (chart.metric)}
+						{@render figure(chart)}
+					{/each}
+				</div>
+			</section>
+		{/each}
 	{/if}
 </div>
+
+{#snippet figure(chart: Chart)}
+	<figure>
+		<figcaption>
+			{LABELS[chart.metric] ?? chart.metric}<span class="unit">
+				{mode === 'ratio' ? 'target ÷ reference' : unit_of[chart.metric] || 'count'}
+			</span>
+		</figcaption>
+		<div class="plot">
+			<svg
+				viewBox="0 0 {WIDTH} {HEIGHT}"
+				role="img"
+				aria-label="{LABELS[chart.metric] ?? chart.metric} over {columns.length} measured commits"
+				onpointermove={(event) => on_pointer_move(event, chart)}
+				onpointerleave={() => (hover = null)}
+			>
+				{#each chart.ticks as tick (tick)}
+					<line
+						class="grid"
+						x1={PAD.left}
+						x2={WIDTH - PAD.right}
+						y1={chart.y(tick)}
+						y2={chart.y(tick)}
+					/>
+					<text class="tick" x={PAD.left - 6} y={chart.y(tick)} dy="0.32em" text-anchor="end">
+						{format(tick)}
+					</text>
+				{/each}
+				{#if mode === 'ratio'}
+					<line
+						class="baseline"
+						x1={PAD.left}
+						x2={WIDTH - PAD.right}
+						y1={chart.y(1)}
+						y2={chart.y(1)}
+					/>
+				{/if}
+				{#each date_ticks as tick (tick.index)}
+					<text class="tick" x={chart.x(tick.index)} y={HEIGHT - 6} text-anchor="middle">
+						{tick.text}
+					</text>
+				{/each}
+				{#each browser_changes as change (change.index)}
+					<line
+						class="engine"
+						x1={chart.x(change.index)}
+						x2={chart.x(change.index)}
+						y1={PAD.top}
+						y2={HEIGHT - PAD.bottom}
+					>
+						<title>{change.text} from here</title>
+					</line>
+				{/each}
+				{#if hover?.metric === chart.metric}
+					<line
+						class="crosshair"
+						x1={chart.x(hover.index)}
+						x2={chart.x(hover.index)}
+						y1={PAD.top}
+						y2={HEIGHT - PAD.bottom}
+					/>
+				{/if}
+				{#each chart.series as series (series.framework)}
+					{@const color = `var(--series-${FRAMEWORKS.indexOf(series.framework) + 1})`}
+					<polyline
+						class="line"
+						stroke={color}
+						points={series.points
+							.map((point) => `${chart.x(point.index)},${chart.y(point.value)}`)
+							.join(' ')}
+					/>
+					{#each series.points as point (point.index)}
+						<circle
+							class="dot"
+							class:backfill={columns[point.index].kind === 'backfill'}
+							fill={color}
+							cx={chart.x(point.index)}
+							cy={chart.y(point.value)}
+							r={hover?.metric === chart.metric && hover.index === point.index ? 4.5 : 3}
+						/>
+					{/each}
+				{/each}
+			</svg>
+			{#if hover?.metric === chart.metric && columns[hover.index]}
+				{@const column = columns[hover.index]}
+				<div
+					class="tooltip"
+					style:left="{hover.left}px"
+					class:flip={hover.index > columns.length / 2}
+				>
+					<div class="subject">{column.subject}</div>
+					<div class="meta">
+						<code>{column.commit.slice(0, 10)}</code>
+						{column.date.slice(0, 10)}{column.dirty ? ', uncommitted changes' : ''}{column.kind ===
+						'backfill'
+							? ', backfilled'
+							: ''}{column.label ? `, ${column.label}` : ''}
+					</div>
+					{#each FRAMEWORKS as framework, i (framework)}
+						{@const value = value_at(column, framework, chart.metric)}
+						{#if value !== null}
+							<div class="row">
+								<span class="swatch" style:background="var(--series-{i + 1})"></span>{framework}
+								<span class="value">
+									{format(value)}{mode === 'ratio'
+										? '×'
+										: unit_of[chart.metric]
+											? ` ${unit_of[chart.metric]}`
+											: ''}
+								</span>
+							</div>
+						{/if}
+					{/each}
+				</div>
+			{/if}
+		</div>
+		<details>
+			<summary>Data table</summary>
+			<table>
+				<thead>
+					<tr>
+						<th>Commit</th>{#each chart.series as series (series.framework)}<th>
+								{series.framework}
+							</th>{/each}
+					</tr>
+				</thead>
+				<tbody>
+					{#each columns as column, index (column.key)}
+						<tr>
+							<td><code>{column.commit.slice(0, 8)}</code> {column.subject}</td>
+							{#each chart.series as series (series.framework)}
+								{@const point = series.points.find((entry) => entry.index === index)}
+								<td class="number">{point ? format(point.value) : ''}</td>
+							{/each}
+						</tr>
+					{/each}
+				</tbody>
+			</table>
+		</details>
+	</figure>
+{/snippet}
 
 <style>
 	.history {
@@ -731,6 +789,13 @@
 	.flag {
 		color: var(--critical);
 		margin-right: 0.25rem;
+	}
+	.group {
+		margin-top: 1.75rem;
+	}
+	.group .note {
+		color: var(--muted);
+		margin-bottom: 0.5rem;
 	}
 	.charts {
 		display: grid;

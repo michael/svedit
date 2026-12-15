@@ -136,6 +136,7 @@
 		set_selection: (session, selection) => {
 			session.selection = selection;
 		},
+		get_selection: (session) => session.selection,
 		insert_text: (session, text) => {
 			const tr = session.tr;
 			tr.insert_text(text);
@@ -207,6 +208,32 @@
 		return performance.now() - t0;
 	}
 
+	/**
+	 * The main-thread work of the next frame, in ms: from the start of an
+	 * animation frame callback requested now to the first task after the
+	 * frame's rendering, and on through the tasks queued behind that one.
+	 * Style, layout, the main thread's part of painting, the resize
+	 * observers' callbacks (inside the rendering) and the intersection
+	 * observers' (tasks it queues) run in that span. It holds neither the wait
+	 * for the frame nor what the compositor does. Null where no frame comes
+	 * (frames are paused).
+	 */
+	function frame_work() {
+		return new Promise((resolve) => {
+			const id = requestAnimationFrame(() => {
+				clearTimeout(timer);
+				const start = performance.now();
+				next_task()
+					.then(next_task)
+					.then(() => resolve(performance.now() - start));
+			});
+			const timer = setTimeout(() => {
+				cancelAnimationFrame(id);
+				resolve(null);
+			}, 50);
+		});
+	}
+
 	/** Fails the benchmark (its samples are dropped) when the work it timed did not happen. */
 	function expect(condition, message) {
 		if (!condition) throw new Error(message);
@@ -227,7 +254,15 @@
 		'paste',
 		'delete',
 		'undo',
-		'enter_start'
+		'enter_start',
+		'caret_across',
+		'extend_selection',
+		'drag_select',
+		'enter_mid',
+		'caret_frame_work',
+		'caret_across_frame_work',
+		'extend_selection_frame_work',
+		'drag_select_frame_work'
 	];
 
 	async function run({ nodes: node_count, benches = BENCHES }) {
@@ -239,6 +274,10 @@
 		const counts = {};
 		const warnings = [];
 		const record = (id, value) => (samples[id] ??= []).push(Math.round(value * 1000) / 1000);
+		const record_frame_work = async (id) => {
+			const work = await frame_work();
+			if (work !== null) record(id, work);
+		};
 
 		let doc = generate_document(node_count);
 		if (harness.prepare_document) doc = harness.prepare_document(doc);
@@ -512,7 +551,7 @@
 		});
 
 		// Enter at the end of the first text node: every node after it moves one
-		// index down. Runs last, so the benchmarks above keep their document.
+		// index down. After the benchmarks above, so they keep their document.
 		await step(['enter_start'], async () => {
 			const ids = ops.get(session, body).nodes;
 			const index = ids.findIndex((id) => ops.is_text_node(session, ops.get(session, id)));
@@ -530,6 +569,180 @@
 			for (let i = 0; i < 20; i++)
 				record('enter_start', await measure(harness, () => ops.break_text_node(session)));
 			expect(body_length() === before + 20, 'not one new node per keystroke');
+			await quiesce();
+		});
+
+		// Caret moves and selections that grow across blocks, in the middle of the
+		// document. All change the native selection, as an arrow key, shift+arrow
+		// and a drag do, and time the binding's reaction to its selectionchange.
+		// The same steps run a second time for the frame work that follows each
+		// (`suffix`): a pass of its own, so a timing's samples are what they are
+		// without it.
+		const across = async (suffix) => {
+			const timed = (id) => enabled.has(id + suffix);
+			const sample = async (id, ms) => {
+				if (suffix) await record_frame_work(id + suffix);
+				else record(id, ms);
+			};
+			const ids = ops.get(session, body).nodes;
+			// A text block in the middle and the ten text blocks after it
+			const blocks = [];
+			for (let i = ids.length >> 1; i < ids.length && blocks.length < 11; i++) {
+				if (ops.is_text_node(session, ops.get(session, ids[i]))) blocks.push(i);
+			}
+			expect(blocks.length === 11, 'fewer than 11 text blocks after the middle of the body');
+			// Where the binding renders a caret in each block: the DOM positions a
+			// drag would pass over. The first block comes last, so it ends in view.
+			const positions = [];
+			for (const index of [...blocks.slice(1), blocks[0]]) {
+				ops.set_selection(session, {
+					type: 'text',
+					path: [...body, index, 'content'],
+					anchor_offset: 3,
+					focus_offset: 3
+				});
+				await harness.settle();
+				await next_task();
+				await harness.settle();
+				const selection = window.getSelection();
+				expect(
+					selection?.anchorNode && wrapper.contains(selection.anchorNode),
+					'the DOM selection was not in the text after settle()'
+				);
+				positions.push([selection.anchorNode, selection.anchorOffset]);
+			}
+			const [anchor_node, anchor_offset] = positions.pop();
+			await quiesce();
+			await quiesce();
+			const place_caret = async () => {
+				window
+					.getSelection()
+					.setBaseAndExtent(anchor_node, anchor_offset, anchor_node, anchor_offset);
+				await next_task();
+				await harness.settle();
+				await quiesce();
+			};
+
+			// The caret from one block into the next, ten times
+			if (timed('caret_across')) {
+				await place_caret();
+				const paths = new Set([JSON.stringify(ops.get_selection(session)?.path)]);
+				for (const [node, offset] of positions) {
+					await sample(
+						'caret_across',
+						await measure(harness, () =>
+							window.getSelection().setBaseAndExtent(node, offset, node, offset)
+						)
+					);
+					paths.add(JSON.stringify(ops.get_selection(session)?.path));
+				}
+				expect(paths.size === 11, 'the caret did not follow the DOM selection into each block');
+				await quiesce();
+			}
+
+			// Shift+arrow down until the selection changed ten times: it leaves the
+			// text and grows by blocks. A step inside one block changes nothing
+			// in the session and is not counted.
+			if (timed('extend_selection')) {
+				await place_caret();
+				let changed = 0;
+				for (let i = 0; i < 40 && changed < 10; i++) {
+					const before = JSON.stringify(ops.get_selection(session));
+					const ms = await measure(harness, () =>
+						window.getSelection().modify('extend', 'forward', 'line')
+					);
+					if (JSON.stringify(ops.get_selection(session)) === before) continue;
+					changed += 1;
+					await sample('extend_selection', ms);
+				}
+				expect(changed === 10, 'the selection did not follow the DOM selection ten times');
+				const selection = ops.get_selection(session);
+				expect(selection && selection.type !== 'text', 'the selection did not grow across blocks');
+				await quiesce();
+			}
+
+			// A drag from the first block through the ten after it, one block per
+			// step. A step that changes nothing in the session is not counted.
+			if (timed('drag_select')) {
+				await place_caret();
+				let changed = 0;
+				for (const [step_index, [focus_node, focus_offset]] of positions.entries()) {
+					const before = JSON.stringify(ops.get_selection(session));
+					const ms = await measure(harness, () =>
+						window
+							.getSelection()
+							.setBaseAndExtent(anchor_node, anchor_offset, focus_node, focus_offset)
+					);
+					const selection = ops.get_selection(session);
+					if (JSON.stringify(selection) === before) continue;
+					// The blocks from the first through the one the drag is in
+					expect(
+						selection.type === 'node' &&
+							Math.min(selection.anchor_offset, selection.focus_offset) === blocks[0] &&
+							Math.max(selection.anchor_offset, selection.focus_offset) ===
+								blocks[step_index + 1] + 1,
+						`the drag did not select through block ${step_index + 1}`
+					);
+					changed += 1;
+					await sample('drag_select', ms);
+				}
+				expect(changed === 10, 'the selection did not follow the drag ten times');
+				await quiesce();
+			}
+			const root = document.scrollingElement ?? document.documentElement;
+			root.scrollTop = 0;
+			await quiesce();
+		};
+		await step(['caret_across', 'extend_selection', 'drag_select'], () => across(''));
+
+		// The frame after a caret move, and after each of the steps above
+		await step(['caret_frame_work'], async () => {
+			const path = last_text_path();
+			for (let offset = 0; offset < 30; offset++) {
+				await measure(harness, () =>
+					ops.set_selection(session, {
+						type: 'text',
+						path,
+						anchor_offset: offset,
+						focus_offset: offset
+					})
+				);
+				await record_frame_work('caret_frame_work');
+			}
+			await quiesce();
+		});
+		await step(
+			['caret_across_frame_work', 'extend_selection_frame_work', 'drag_select_frame_work'],
+			() => across('_frame_work')
+		);
+
+		// Enter at the end of a text node in the middle of the document, where the
+		// blocks around the caret are on screen and half the document moves one
+		// index down. Changes the document, so it runs after everything else.
+		await step(['enter_mid'], async () => {
+			const ids = ops.get(session, body).nodes;
+			let index = ids.length >> 1;
+			while (index < ids.length && !ops.is_text_node(session, ops.get(session, ids[index])))
+				index += 1;
+			expect(index < ids.length, 'no text node after the middle of the body');
+			const path = [...body, index, 'content'];
+			const length = ops.get(session, path).content.length;
+			ops.set_selection(session, {
+				type: 'text',
+				path,
+				anchor_offset: length,
+				focus_offset: length
+			});
+			await harness.settle();
+			// The binding scrolls the caret into view in a later task
+			await quiesce();
+			await quiesce();
+			const before = body_length();
+			for (let i = 0; i < 20; i++)
+				record('enter_mid', await measure(harness, () => ops.break_text_node(session)));
+			expect(body_length() === before + 20, 'not one new node per keystroke');
+			const root = document.scrollingElement ?? document.documentElement;
+			root.scrollTop = 0;
 			await quiesce();
 		});
 

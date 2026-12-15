@@ -35,7 +35,24 @@ export type PerfHarness = {
 };
 
 export type BenchId =
-	'mount' | 'caret' | 'type' | 'enter' | 'resize' | 'scroll' | 'paste' | 'delete' | 'undo';
+	| 'mount'
+	| 'caret'
+	| 'type'
+	| 'enter'
+	| 'resize'
+	| 'scroll'
+	| 'paste'
+	| 'delete'
+	| 'undo'
+	| 'caret_across'
+	| 'extend_selection'
+	| 'drag_select'
+	| 'enter_mid'
+	| FrameWorkId;
+
+/** The benchmarks whose following frame is timed too, see frame_work. */
+type FramedId = 'caret' | 'caret_across' | 'extend_selection' | 'drag_select';
+type FrameWorkId = `${FramedId}_frame_work`;
 
 export type BenchDefinition = {
 	id: BenchId;
@@ -72,8 +89,9 @@ export const BENCHES: BenchDefinition[] = [
 	},
 	{
 		id: 'scroll',
-		label: 'Scroll frame time',
-		description: 'Frame duration while scrolling through the document in 1.5 s.'
+		label: 'Scroll step',
+		description:
+			'Main-thread work of the two frames one scroll step causes, over 30 steps through the document.'
 	},
 	{
 		id: 'paste',
@@ -89,7 +107,43 @@ export const BENCHES: BenchDefinition[] = [
 		id: 'undo',
 		label: 'Undo the delete',
 		description: 'Restore the 100 deleted nodes.'
-	}
+	},
+	{
+		id: 'caret_across',
+		label: 'Move caret across blocks',
+		description:
+			'Move the DOM caret into the next block in the middle of the document, as an arrow key does, per step.'
+	},
+	{
+		id: 'extend_selection',
+		label: 'Extend a selection',
+		description:
+			'Extend the DOM selection by a line in the middle of the document, as shift+arrow does, per step that changes the selection.'
+	},
+	{
+		id: 'drag_select',
+		label: 'Drag-select blocks',
+		description:
+			'Set the DOM selection from one block to each of the ten after it, as a drag does, per step. It reaches the selectionchange handling, not the pointer handlers.'
+	},
+	{
+		id: 'enter_mid',
+		label: 'Press Enter mid-document',
+		description: 'Split a text node in the middle of the document, per keystroke.'
+	},
+	...(
+		[
+			['caret', 'move caret'],
+			['caret_across', 'move caret across blocks'],
+			['extend_selection', 'extend a selection'],
+			['drag_select', 'drag-select blocks']
+		] as const
+	).map(([id, label]) => ({
+		id: `${id}_frame_work` as const,
+		label: `Frame work after: ${label}`,
+		description:
+			'Main-thread work of the frame that follows the interaction: from the start of an animation frame callback requested after it through its rendering and the tasks queued behind it. No wait for the frame, no compositor time.'
+	}))
 ];
 
 export type SuiteResult = {
@@ -307,11 +361,54 @@ async function quiesce() {
 	await new Promise((resolve) => setTimeout(resolve, 20));
 }
 
-/** Measure `op` plus the framework's DOM update, in ms. */
+/**
+ * The main-thread work of the next frame, in ms: from the start of an
+ * animation frame callback requested now to the first task after the
+ * frame's rendering, and on through the tasks queued behind that one.
+ * Style, layout, the main thread's part of painting, the resize observers'
+ * callbacks (inside the rendering) and the intersection observers' (tasks it
+ * queues) run in that span. It holds neither the wait for the frame nor
+ * what the compositor does. Null where no frame comes (frames are paused).
+ */
+function frame_work(): Promise<number | null> {
+	return new Promise((resolve) => {
+		const id = requestAnimationFrame(() => {
+			clearTimeout(timer);
+			const start = performance.now();
+			next_task()
+				.then(next_task)
+				.then(() => resolve(performance.now() - start));
+		});
+		const timer = setTimeout(() => {
+			cancelAnimationFrame(id);
+			resolve(null);
+		}, 50);
+	});
+}
+
+/** Resolves after one task, so handlers queued as tasks (selectionchange) have run. */
+function next_task(): Promise<void> {
+	return new Promise((resolve) => {
+		const channel = new MessageChannel();
+		channel.port1.onmessage = () => resolve();
+		channel.port2.postMessage(null);
+	});
+}
+
+/**
+ * Measures `op` as `scripts/bench/suite.js` does: it starts right after a
+ * frame, runs `op`, flushes the framework, lets one task pass (the binding
+ * hears of a DOM selection change in one), flushes again and forces layout.
+ */
 async function measure(harness: PerfHarness, op: () => void): Promise<number> {
+	await next_frame();
+	await next_task();
 	const t0 = performance.now();
 	op();
 	await harness.settle();
+	await next_task();
+	await harness.settle();
+	void harness.wrapper().getBoundingClientRect();
 	return performance.now() - t0;
 }
 
@@ -353,11 +450,16 @@ export async function run_suite(
 	const record = (id: BenchId, value: number) => {
 		(samples[id] ??= []).push(Math.round(value * 1000) / 1000);
 	};
+	const record_frame_work = async (id: FrameWorkId) => {
+		const work = await frame_work();
+		if (work !== null) record(id, work);
+	};
 
 	// Initial render
 	const doc = generate_perf_document(node_count);
 	const t0 = performance.now();
 	await harness.mount(doc);
+	void harness.wrapper().getBoundingClientRect();
 	const mount_ms = performance.now() - t0;
 	if (enabled.has('mount')) record('mount', mount_ms);
 	const dom_elements = harness.wrapper().querySelectorAll('*').length;
@@ -438,7 +540,10 @@ export async function run_suite(
 		await quiesce();
 	}
 
-	// Scroll frame times
+	// Scrolling: the main-thread work one scroll step causes, over two frames,
+	// without the idle time between them. Each frame is timed from its scroll
+	// event (or its animation frame callback) until the second task after its
+	// rendering, where the observers' callbacks and the re-render they cause run.
 	if (enabled.has('scroll')) {
 		const root = document.scrollingElement ?? document.documentElement;
 		root.scrollTop = 0;
@@ -447,20 +552,31 @@ export async function run_suite(
 		if (max_scroll <= 0) {
 			warnings.push('scroll: the document is not taller than the viewport');
 		} else {
-			const duration = 1500;
-			let previous: number | null = null;
-			const start = performance.now();
-			await new Promise<void>((resolve) => {
-				function step(now: number) {
-					if (previous !== null) record('scroll', now - previous);
-					previous = now;
-					const progress = Math.min((now - start) / duration, 1);
-					root.scrollTop = progress * max_scroll;
-					if (progress < 1) requestAnimationFrame(step);
-					else resolve();
+			let scroll_event_at: number | null = null;
+			const on_scroll = () => (scroll_event_at ??= performance.now());
+			window.addEventListener('scroll', on_scroll, { capture: true });
+			const frame = (action: () => void) =>
+				new Promise<number>((resolve) => {
+					requestAnimationFrame(() => {
+						const in_frame = performance.now();
+						const start = Math.min(in_frame, scroll_event_at ?? in_frame);
+						action();
+						next_task()
+							.then(next_task)
+							.then(() => resolve(performance.now() - start));
+					});
+				});
+			try {
+				for (let i = 1; i <= 30; i++) {
+					scroll_event_at = null;
+					const first = await frame(() => (root.scrollTop = (i / 30) * max_scroll));
+					scroll_event_at = null;
+					const second = await frame(() => {});
+					record('scroll', first + second);
 				}
-				requestAnimationFrame(step);
-			});
+			} finally {
+				window.removeEventListener('scroll', on_scroll, { capture: true });
+			}
 		}
 		root.scrollTop = 0;
 		await quiesce();
@@ -516,6 +632,176 @@ export async function run_suite(
 		if (session.get(path).nodes.length !== length) {
 			warnings.push('undo: the deleted nodes were not restored');
 		}
+		await quiesce();
+	}
+
+	// The selection benchmarks run in the middle of the document, where
+	// every block before and after the selection is one that must stay untouched
+	const body = body_path(session);
+	const middle = () => Math.floor(session.get(body).nodes.length / 2);
+	const text_index_from = (start: number): number => {
+		const nodes: string[] = session.get(body).nodes;
+		for (let i = start; i < nodes.length; i++) {
+			if (session.kind(session.get(nodes[i])) === 'text') return i;
+		}
+		throw new Error('No text node after the middle of the document body');
+	};
+	// Caret moves and selections that grow across blocks. All change the
+	// native selection, as an arrow key, shift+arrow and a drag do, and time
+	// the binding's reaction to its selectionchange.
+	// The same steps run a second time for the frame work that follows each
+	// (`suffix`): a pass of its own, so a timing's samples are what they are
+	// without it.
+	const across = async (suffix: '' | '_frame_work') => {
+		type AcrossId = 'caret_across' | 'extend_selection' | 'drag_select';
+		const timed = (id: AcrossId) => enabled.has(`${id}${suffix}`);
+		if (!timed('caret_across') && !timed('extend_selection') && !timed('drag_select')) return;
+		const sample = async (id: AcrossId, ms: number) => {
+			if (suffix) await record_frame_work(`${id}${suffix}`);
+			else record(id, ms);
+		};
+		// A text block in the middle and the ten text blocks after it
+		const blocks: number[] = [];
+		for (let index = text_index_from(middle()); blocks.length < 11;) {
+			blocks.push(index);
+			if (blocks.length < 11) index = text_index_from(index + 1);
+		}
+		// Where the binding renders a caret in each block: the DOM positions a
+		// drag would pass over. The first block comes last, so it ends in view.
+		const positions: Array<[Node, number]> = [];
+		for (const index of [...blocks.slice(1), blocks[0]]) {
+			session.selection = {
+				type: 'text',
+				path: [...body, index, 'content'],
+				anchor_offset: 3,
+				focus_offset: 3
+			};
+			await harness.settle();
+			await next_task();
+			await harness.settle();
+			const selection = window.getSelection();
+			if (!selection?.anchorNode || !harness.wrapper().contains(selection.anchorNode)) {
+				throw new Error('The DOM selection was not in the text after settle()');
+			}
+			positions.push([selection.anchorNode, selection.anchorOffset]);
+		}
+		const [anchor_node, anchor_offset] = positions.pop()!;
+		await quiesce();
+		await quiesce();
+		const place_caret = async () => {
+			window
+				.getSelection()!
+				.setBaseAndExtent(anchor_node, anchor_offset, anchor_node, anchor_offset);
+			await next_task();
+			await harness.settle();
+			await quiesce();
+		};
+		const selection_json = () => JSON.stringify(session.selection);
+
+		// The caret from one block into the next, ten times
+		if (timed('caret_across')) {
+			await place_caret();
+			const paths = new Set([JSON.stringify(session.selection?.path)]);
+			for (const [node, offset] of positions) {
+				await sample(
+					'caret_across',
+					await measure(harness, () =>
+						window.getSelection()!.setBaseAndExtent(node, offset, node, offset)
+					)
+				);
+				paths.add(JSON.stringify(session.selection?.path));
+			}
+			if (paths.size !== 11) {
+				warnings.push('caret_across: the caret did not follow the DOM selection into each block');
+			}
+			await quiesce();
+		}
+
+		// Shift+arrow down until the selection changed ten times: it leaves the
+		// text and grows by blocks. A step inside one block changes nothing in
+		// the session and is not counted.
+		if (timed('extend_selection')) {
+			await place_caret();
+			let changed = 0;
+			for (let i = 0; i < 40 && changed < 10; i++) {
+				const before = selection_json();
+				const ms = await measure(harness, () =>
+					window.getSelection()!.modify('extend', 'forward', 'line')
+				);
+				if (selection_json() === before) continue;
+				changed += 1;
+				await sample('extend_selection', ms);
+			}
+			if (changed !== 10 || session.selection?.type === 'text') {
+				warnings.push('extend_selection: the selection did not grow across blocks');
+			}
+			await quiesce();
+		}
+
+		// A drag from the first block through the ten after it, one block per
+		// step. A step that changes nothing in the session is not counted.
+		if (timed('drag_select')) {
+			await place_caret();
+			let changed = 0;
+			let through = true;
+			for (const [step_index, [focus_node, focus_offset]] of positions.entries()) {
+				const before = selection_json();
+				const ms = await measure(harness, () =>
+					window
+						.getSelection()!
+						.setBaseAndExtent(anchor_node, anchor_offset, focus_node, focus_offset)
+				);
+				if (selection_json() === before) continue;
+				// The blocks from the first through the one the drag is in
+				const selection = session.selection;
+				through &&=
+					selection?.type === 'node' &&
+					Math.min(selection.anchor_offset, selection.focus_offset) === blocks[0] &&
+					Math.max(selection.anchor_offset, selection.focus_offset) === blocks[step_index + 1] + 1;
+				changed += 1;
+				await sample('drag_select', ms);
+			}
+			if (changed !== 10 || !through) {
+				warnings.push('drag_select: the drag did not select across blocks');
+			}
+			await quiesce();
+		}
+		(document.scrollingElement ?? document.documentElement).scrollTop = 0;
+		await quiesce();
+	};
+	await across('');
+
+	// The frame after a caret move, and after each of the steps above
+	if (enabled.has('caret_frame_work')) {
+		const path = last_text_path(session);
+		for (let offset = 0; offset < 30; offset++) {
+			await measure(harness, () => {
+				session.selection = { type: 'text', path, anchor_offset: offset, focus_offset: offset };
+			});
+			await record_frame_work('caret_frame_work');
+		}
+		await quiesce();
+	}
+	await across('_frame_work');
+
+	// Enter in the middle of the document
+	if (enabled.has('enter_mid')) {
+		const index = text_index_from(middle());
+		const path = [...body, index, 'content'];
+		const length = session.get(path).content.length;
+		session.selection = { type: 'text', path, anchor_offset: length, focus_offset: length };
+		await harness.settle();
+		// The binding scrolls the caret into view in a later task
+		await quiesce();
+		await quiesce();
+		const before = session.get(body).nodes.length;
+		for (let i = 0; i < 20; i++) {
+			record('enter_mid', await measure(harness, () => session.commands.break_text_node.execute()));
+		}
+		if (session.get(body).nodes.length !== before + 20) {
+			warnings.push('enter_mid: break_text_node did not add a node per keystroke');
+		}
+		(document.scrollingElement ?? document.documentElement).scrollTop = 0;
 		await quiesce();
 	}
 
