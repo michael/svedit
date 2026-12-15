@@ -105,7 +105,7 @@ type AnySession = Session<any>;
 // The oracle's own states stop at the first four nested arrays. The playground
 // lines its layouts up one after another, so its states also select into every
 // array of the layouts whose seams move with the selection or run along a row.
-const row_and_seam_layouts = new Set(['deck', 'stack', 'wrap', 'grid', 'chips', 'tabs']);
+const row_and_seam_layouts = new Set(['deck', 'stack', 'wrap', 'grid', 'tabs']);
 
 /** The oracle's states, plus a node selection and a text caret in every array of those layouts. */
 function layout_states(session: AnySession): [string, Selection][] {

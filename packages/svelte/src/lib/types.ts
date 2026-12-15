@@ -138,8 +138,6 @@ export type NodeArrayRenderContext = {
 	 * no array holds the selection
 	 */
 	active: boolean;
-	/** Whether the node array holds its schema's max_items, so its gaps offer no insertion point */
-	full: boolean;
 	/** Whether marks or annotations cover nodes of the node array */
 	has_ranges: boolean;
 	/** The gap component */

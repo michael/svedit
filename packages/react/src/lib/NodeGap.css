@@ -40,16 +40,6 @@
 	background-color: transparent;
 }
 
-/*
- * A full array (schema max_items) has no room, so it offers no
- * insertion point. Decided per gap, because gaps inside a mark wrapper
- * are not the array's direct children. A gap holding a node selection
- * endpoint keeps its box, for the reason above.
- */
-.node-gap.full:not(.selection-endpoint) .svedit-selectable {
-	display: none;
-}
-
 .node-gap:not(.positioned) .svedit-selectable {
 	position: absolute;
 	pointer-events: none;

@@ -25,8 +25,6 @@ export const playground_schema = define_document_schema({
 					'pinboard',
 					'canvas',
 					'table',
-					'chips',
-					'hero',
 					'timeline',
 					'grid',
 					'wrap'
@@ -202,42 +200,7 @@ export const playground_schema = define_document_schema({
 		}
 	},
 
-	// Class 5, fixed arity: at least one chip, at most three.
-	chips: {
-		kind: 'block',
-		properties: {
-			items: {
-				type: 'node_array',
-				node_types: ['chip'],
-				default_node_type: 'chip',
-				min_items: 1,
-				max_items: 3
-			}
-		}
-	},
-	chip: {
-		kind: 'text',
-		properties: {
-			content: { type: 'text', mark_types: [], allow_newlines: false }
-		}
-	},
-	// Class 5, slots: an optional single node and a required single node,
-	// both with the full node array toolkit (select, delete, paste, undo).
-	hero: {
-		kind: 'block',
-		properties: {
-			media: { type: 'node_array', node_types: ['card'], default_node_type: 'card', max_items: 1 },
-			caption: {
-				type: 'node_array',
-				node_types: ['paragraph'],
-				default_node_type: 'paragraph',
-				min_items: 1,
-				max_items: 1
-			}
-		}
-	},
-
-	// Class 6, visually merged sequence: a spine runs through the events.
+	// Class 5, visually merged sequence: a spine runs through the events.
 	timeline: {
 		kind: 'block',
 		properties: {

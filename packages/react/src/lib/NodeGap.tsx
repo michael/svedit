@@ -71,17 +71,13 @@ import './NodeGap.css';
  *
  * If you override this component via `system_components.node_gap`, make
  * sure your custom component also handles read-only mode by rendering a
- * plain `.node-gap` placeholder without editable internals, and honours
- * `full`: a full array (schema max_items) offers no insertion point,
- * except at a gap holding a node selection endpoint.
+ * plain `.node-gap` placeholder without editable internals.
  */
 export type NodeGapProps = {
 	array_path: DocumentPath;
 	offset: number;
 	count: number;
 	empty?: boolean;
-	/** Whether the array holds its schema's max_items, so the gap offers no insertion point */
-	full?: boolean;
 	/** Whether this gap holds the anchor or focus of a node selection in its array */
 	is_selection_endpoint?: boolean;
 };
@@ -103,7 +99,6 @@ export default function NodeGap({
 	offset,
 	count,
 	empty = false,
-	full = false,
 	is_selection_endpoint = false
 }: NodeGapProps) {
 	const svedit = useSveditContext() as SveditRenderContext;
@@ -269,7 +264,6 @@ export default function NodeGap({
 				is_last && 'last',
 				positioned && 'positioned',
 				idle && 'idle',
-				full && 'full',
 				is_selection_endpoint && 'selection-endpoint'
 			)}
 			ref={ref}

@@ -1,18 +1,17 @@
 /**
  * The demo inserters are optional examples of the inserter API. Each one
- * must refuse an insert into a full array (max_items) without touching the
- * transaction, and the demo's insert UI and type cycling must work for
- * types that have no inserter.
+ * must insert a node of its type, and the demo's insert UI and type cycling
+ * must work for types that have no inserter.
  */
 import { describe, it, expect } from 'vitest';
 import { insert_node_of_type, is_node_type_insertable, get_default_node_type } from 'svedit';
-import type { DocumentPath, Selection } from 'svedit';
+import type { DocumentPath } from 'svedit';
 import create_demo_session from '../routes/demo_session.js';
 import { app_config } from '../routes/demo_config.js';
 import { CycleNodeTypeCommand } from '../routes/commands.svelte.js';
 
 type DemoSession = ReturnType<typeof create_demo_session>;
-type ArrayDefinition = Parameters<typeof get_default_node_type>[0] & { max_items?: number };
+type ArrayDefinition = Parameters<typeof get_default_node_type>[0];
 
 /** The first node array in the demo document that allows `node_type`. */
 function find_array_for(session: DemoSession, node_type: string) {
@@ -21,19 +20,11 @@ function find_array_for(session: DemoSession, node_type: string) {
 		for (const [name, definition] of Object.entries(properties)) {
 			const property = definition as { type: string; node_types?: string[] };
 			if (property.type === 'node_array' && property.node_types?.includes(node_type)) {
-				return { path: [node.id, name] as DocumentPath, owner_type: node.type, property: name };
+				return { path: [node.id, name] as DocumentPath };
 			}
 		}
 	}
 	return null;
-}
-
-/** Caps the array's property at its current length, on a copy of the schema. */
-function make_full(session: DemoSession, target: NonNullable<ReturnType<typeof find_array_for>>) {
-	const schema = structuredClone(session.schema);
-	const definition = schema[target.owner_type].properties[target.property] as ArrayDefinition;
-	definition.max_items = session.get(target.path).nodes.length;
-	session.schema = schema;
 }
 
 const inserter_types = Object.keys(app_config.inserters);
@@ -44,7 +35,7 @@ function insert_with_demo_inserter(node_type: string, tr: DemoSession['tr']): un
 }
 
 describe('demo inserters', () => {
-	it.each(inserter_types)('%s inserts a node where there is room', (node_type) => {
+	it.each(inserter_types)('%s inserts a node', (node_type) => {
 		const session = create_demo_session();
 		const target = find_array_for(session, node_type)!;
 		expect(target).not.toBeNull();
@@ -55,33 +46,6 @@ describe('demo inserters', () => {
 		expect(tr.get(target.path).nodes).toHaveLength(length + 1);
 		expect(tr.get([...target.path, 0]).type).toBe(node_type);
 	});
-
-	it.each(inserter_types)(
-		'%s returns false in a full array and leaves selection and document unchanged',
-		(node_type) => {
-			const session = create_demo_session();
-			const target = find_array_for(session, node_type)!;
-			make_full(session, target);
-			const length = session.get(target.path).nodes.length;
-			const tr = session.tr;
-			const selection: Selection = {
-				type: 'node',
-				path: target.path,
-				anchor_offset: length,
-				focus_offset: length
-			};
-			tr.set_selection(selection);
-			const doc_before = structuredClone(tr.doc);
-			expect(insert_with_demo_inserter(node_type, tr)).toBe(false);
-			expect(tr.ops).toEqual([]);
-			expect(tr.selection).toEqual(selection);
-			expect(tr.doc).toEqual(doc_before);
-			// The generic path refuses the same way
-			expect(insert_node_of_type(tr, node_type)).toBe(false);
-			expect(tr.ops).toEqual([]);
-			expect(tr.selection).toEqual(selection);
-		}
-	);
 });
 
 describe('demo without inserters', () => {

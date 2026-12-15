@@ -15,8 +15,7 @@ import {
 	SelectParentCommand,
 	SelectAdjacentFieldCommand,
 	LevelStepCommand,
-	define_keymap,
-	can_insert_nodes
+	define_keymap
 } from '@svedit/react';
 import type { DocumentNode, HtmlPasteConfig } from '@svedit/react';
 import type { AnyComponent } from '@svedit/react';
@@ -234,18 +233,16 @@ export const app_config = {
 	// Custom functions to insert new "blank" nodes and set the selection for
 	// the intended behavior. Inserters are optional: a type without one is
 	// built from its schema defaults (see insert_node_of_type). These are kept
-	// as examples of the API. Each returns false without any change when the
-	// node selection has no room (max_items), so the selection stays put.
+	// as examples of the API.
 	inserters: {
 		paragraph: function (tr, content) {
-			if (!can_insert_nodes(tr)) return false;
 			const new_paragraph: DocumentNode = {
 				id: tr.generate_id(),
 				type: 'paragraph'
 			};
 			if (content !== undefined) new_paragraph.content = content;
 			tr.create(new_paragraph);
-			if (tr.insert_nodes([new_paragraph.id]) === false) return false;
+			tr.insert_nodes([new_paragraph.id]);
 			tr.set_selection({
 				type: 'text',
 				path: [...tr.selection.path, tr.selection.focus_offset - 1, 'content'],
@@ -254,14 +251,13 @@ export const app_config = {
 			});
 		},
 		heading_1: function (tr, content) {
-			if (!can_insert_nodes(tr)) return false;
 			const new_heading_1: DocumentNode = {
 				id: tr.generate_id(),
 				type: 'heading_1'
 			};
 			if (content !== undefined) new_heading_1.content = content;
 			tr.create(new_heading_1);
-			if (tr.insert_nodes([new_heading_1.id]) === false) return false;
+			tr.insert_nodes([new_heading_1.id]);
 			tr.set_selection({
 				type: 'text',
 				path: [...tr.selection.path, tr.selection.focus_offset - 1, 'content'],
@@ -270,14 +266,13 @@ export const app_config = {
 			});
 		},
 		heading_2: function (tr, content) {
-			if (!can_insert_nodes(tr)) return false;
 			const new_heading_2: DocumentNode = {
 				id: tr.generate_id(),
 				type: 'heading_2'
 			};
 			if (content !== undefined) new_heading_2.content = content;
 			tr.create(new_heading_2);
-			if (tr.insert_nodes([new_heading_2.id]) === false) return false;
+			tr.insert_nodes([new_heading_2.id]);
 			tr.set_selection({
 				type: 'text',
 				path: [...tr.selection.path, tr.selection.focus_offset - 1, 'content'],
@@ -286,14 +281,13 @@ export const app_config = {
 			});
 		},
 		heading_3: function (tr, content) {
-			if (!can_insert_nodes(tr)) return false;
 			const new_heading_3: DocumentNode = {
 				id: tr.generate_id(),
 				type: 'heading_3'
 			};
 			if (content !== undefined) new_heading_3.content = content;
 			tr.create(new_heading_3);
-			if (tr.insert_nodes([new_heading_3.id]) === false) return false;
+			tr.insert_nodes([new_heading_3.id]);
 			tr.set_selection({
 				type: 'text',
 				path: [...tr.selection.path, tr.selection.focus_offset - 1, 'content'],
@@ -302,8 +296,6 @@ export const app_config = {
 			});
 		},
 		story: function (tr) {
-			// Checked before the button is created, so a refusal leaves no orphan
-			if (!can_insert_nodes(tr)) return false;
 			const new_button: DocumentNode = {
 				id: tr.generate_id(),
 				type: 'button'
@@ -315,10 +307,9 @@ export const app_config = {
 				buttons: { nodes: [new_button.id], marks: [], annotations: [] }
 			};
 			tr.create(new_story);
-			if (tr.insert_nodes([new_story.id]) === false) return false;
+			tr.insert_nodes([new_story.id]);
 		},
 		list: function (tr) {
-			if (!can_insert_nodes(tr)) return false;
 			const new_list_item: DocumentNode = {
 				id: tr.generate_id(),
 				type: 'list_item'
@@ -331,17 +322,16 @@ export const app_config = {
 				layout: 'decimal-leading-zero'
 			};
 			tr.create(new_list);
-			if (tr.insert_nodes([new_list.id]) === false) return false;
+			tr.insert_nodes([new_list.id]);
 		},
 		list_item: function (tr, content) {
-			if (!can_insert_nodes(tr)) return false;
 			const new_list_item: DocumentNode = {
 				id: tr.generate_id(),
 				type: 'list_item'
 			};
 			if (content !== undefined) new_list_item.content = content;
 			tr.create(new_list_item);
-			if (tr.insert_nodes([new_list_item.id]) === false) return false;
+			tr.insert_nodes([new_list_item.id]);
 			tr.set_selection({
 				type: 'text',
 				path: [...tr.selection.path, tr.selection.focus_offset - 1, 'content'],
@@ -351,7 +341,6 @@ export const app_config = {
 		},
 
 		image_grid: function (tr) {
-			if (!can_insert_nodes(tr)) return false;
 			const new_image_grid_items = [];
 			for (let i = 0; i < 6; i++) {
 				const image_grid_item: DocumentNode = {
@@ -367,16 +356,15 @@ export const app_config = {
 				image_grid_items: { nodes: new_image_grid_items, marks: [], annotations: [] }
 			};
 			tr.create(new_image_grid);
-			if (tr.insert_nodes([new_image_grid.id]) === false) return false;
+			tr.insert_nodes([new_image_grid.id]);
 		},
 		image_grid_item: function (tr) {
-			if (!can_insert_nodes(tr)) return false;
 			const new_image_grid_item: DocumentNode = {
 				id: tr.generate_id(),
 				type: 'image_grid_item'
 			};
 			tr.create(new_image_grid_item);
-			if (tr.insert_nodes([new_image_grid_item.id]) === false) return false;
+			tr.insert_nodes([new_image_grid_item.id]);
 			tr.set_selection({
 				type: 'node',
 				path: [...tr.selection.path],
@@ -385,14 +373,13 @@ export const app_config = {
 			});
 		},
 		button: function (tr, content) {
-			if (!can_insert_nodes(tr)) return false;
 			const new_button: DocumentNode = {
 				id: tr.generate_id(),
 				type: 'button'
 			};
 			if (content !== undefined) new_button.content = content;
 			tr.create(new_button);
-			if (tr.insert_nodes([new_button.id]) === false) return false;
+			tr.insert_nodes([new_button.id]);
 			tr.set_selection({
 				type: 'text',
 				path: [...tr.selection.path, tr.selection.focus_offset - 1, 'content'],
@@ -401,13 +388,12 @@ export const app_config = {
 			});
 		},
 		hero: function (tr) {
-			if (!can_insert_nodes(tr)) return false;
 			const new_hero: DocumentNode = {
 				id: tr.generate_id(),
 				type: 'hero'
 			};
 			tr.create(new_hero);
-			if (tr.insert_nodes([new_hero.id]) === false) return false;
+			tr.insert_nodes([new_hero.id]);
 		}
 	},
 

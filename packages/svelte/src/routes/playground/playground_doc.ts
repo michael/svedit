@@ -210,27 +210,8 @@ table_data.forEach((row, r) => {
 });
 add({ id: 'table_1', type: 'table', rows: arr(table_rows) }, true);
 
-// 5. Chips
-heading('h_chips', '5. Chips: one to three of them');
-add({ id: 'chip_1', type: 'chip', content: t('design') });
-add({ id: 'chip_2', type: 'chip', content: t('svelte') });
-add({ id: 'chips_1', type: 'chips', items: arr(['chip_1', 'chip_2']) }, true);
-
-// 5b. Hero: slots
-heading('h_hero', '5b. Hero: an optional slot and a required one');
-paragraph(
-	'p_hero',
-	'The media slot takes at most one card: full, it has no gaps; emptied, it shows the placeholder. The caption is exactly one paragraph: Enter does nothing, deleting the node is refused, but selecting it and pasting replaces it. The second hero starts empty.',
-	true
-);
-card('card_12', 'Cover', 40);
-paragraph('hero_1_cap', 'A caption that must exist.');
-add({ id: 'hero_1', type: 'hero', media: arr(['card_12']), caption: arr(['hero_1_cap']) }, true);
-paragraph('hero_2_cap', 'This hero has no media yet.');
-add({ id: 'hero_2', type: 'hero', media: arr([]), caption: arr(['hero_2_cap']) }, true);
-
-// 6. Timeline
-heading('h_timeline', '6. Timeline: a merged sequence');
+// 5. Timeline
+heading('h_timeline', '5. Timeline: a merged sequence');
 paragraph(
 	'p_timeline',
 	'A spine runs through the events. The anchor sits on the text column, so gaps and carets stay right of the spine. A positioned wrapper around the array carries the spine and is the containing block of the gap chrome; its padding gives the edge gaps room.',

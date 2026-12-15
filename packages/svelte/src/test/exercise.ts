@@ -239,11 +239,7 @@ export function exercise(title: string, make: () => AnySession, options: Exercis
 					check(container, session, `${label}: node caret`);
 					press(canvas, 'Enter');
 					await flush();
-					// A full array (max_items) refuses the insert; any other must take it
-					const max_items = session.inspect(path).max_items;
-					if (max_items === undefined || length < max_items) {
-						expect(session.history_index, `${label}: Enter inserted a node`).toBe(mark + 1);
-					}
+					expect(session.history_index, `${label}: Enter inserted a node`).toBe(mark + 1);
 					check(container, session, `${label}: Enter`);
 					await undo_to(container, session, mark, label);
 					if (offset < length) {

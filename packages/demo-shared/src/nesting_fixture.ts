@@ -16,8 +16,7 @@ import {
 	LevelStepCommand,
 	define_document_schema,
 	define_keymap,
-	fill_document_defaults,
-	can_insert_nodes
+	fill_document_defaults
 } from '@svedit/core';
 import type {
 	Document,
@@ -137,10 +136,9 @@ export function make_nesting_config(
 		visibility_culling: false,
 		inserters: {
 			nf_text(tr: Transaction, content: unknown = nf_text('')) {
-				if (!can_insert_nodes(tr)) return false;
 				const id = nanoid();
 				tr.create({ id, type: 'nf_text', content });
-				if (tr.insert_nodes([id]) === false) return false;
+				tr.insert_nodes([id]);
 				const after = tr.selection as NodeSelection;
 				tr.set_selection({
 					type: 'text',

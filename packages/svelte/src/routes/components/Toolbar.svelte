@@ -4,10 +4,8 @@
 		node_anchor_name,
 		property_anchor_name,
 		insert_node_of_type,
-		is_node_type_insertable,
-		can_insert_nodes
+		is_node_type_insertable
 	} from 'svedit';
-	import { can_delete_selection } from '@svedit/demo-shared/src/app_utils.js';
 	import Icon from './Icon.svelte';
 	import NodeNavigator from './NodeNavigator.svelte';
 	import type { AppSession } from '../demo_session.js';
@@ -55,26 +53,22 @@
 		);
 	});
 
-	// Inserters are optional: a type without one is built from schema
-	// defaults. A full array (max_items) has no room for it.
+	// Inserters are optional: a type without one is built from schema defaults
 	let can_insert_default = $derived(
 		Boolean(
 			is_node_caret &&
 			default_node_type &&
-			is_node_type_insertable(session.schema, session.config, default_node_type) &&
-			can_insert_nodes(session.tr)
+			is_node_type_insertable(session.schema, session.config, default_node_type)
 		)
 	);
 
-	// An array at its min_items refuses the delete
-	let can_delete = $derived(can_delete_selection(session));
+	let can_delete = $derived(selection_type === 'node' || selection_type === 'property');
 
 	function insert_default_node(event: Event) {
 		event.preventDefault();
 		if (!can_insert_default || !default_node_type) return;
 
 		const tr = session.tr;
-		// A full array (max_items) refuses the insert and nothing is applied
 		if (!insert_node_of_type(tr, default_node_type)) return;
 		session.apply(tr);
 	}

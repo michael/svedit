@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { insert_node_of_type, is_node_type_insertable, can_insert_nodes } from 'svedit';
+	import { insert_node_of_type, is_node_type_insertable } from 'svedit';
 	import type { NodeGapToolsProps } from 'svedit';
 	import { get_svedit_context } from '../svedit_context.js';
 
@@ -32,14 +32,11 @@
 		);
 	});
 
-	// Inserters are optional: a type without one is built from schema
-	// defaults. A full array (max_items) has no room for it; its active
-	// marker still shows, so the button must hide.
+	// Inserters are optional: a type without one is built from schema defaults
 	let can_insert = $derived(
 		Boolean(
 			default_node_type &&
-			is_node_type_insertable(svedit.session.schema, svedit.session.config, default_node_type) &&
-			can_insert_nodes(svedit.session.tr)
+			is_node_type_insertable(svedit.session.schema, svedit.session.config, default_node_type)
 		)
 	);
 
@@ -48,7 +45,6 @@
 		event.preventDefault();
 		if (!can_insert || !default_node_type) return;
 		const tr = svedit.session.tr;
-		// A full array (max_items) refuses the insert and nothing is applied
 		if (!insert_node_of_type(tr, default_node_type)) return;
 		svedit.session.apply(tr);
 	}

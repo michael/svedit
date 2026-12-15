@@ -3,7 +3,7 @@
 	import type { DocumentPath } from 'svedit';
 
 	/**
-	 * Class 6, a visually merged sequence. A spine runs through every event,
+	 * Class 5, a visually merged sequence. A spine runs through every event,
 	 * from the first dot to the last; each event draws its own stretch of it
 	 * (Event.svelte), so it ends on the dots however many events there are.
 	 * Two things keep the gap chrome off the spine: the event's anchor sits

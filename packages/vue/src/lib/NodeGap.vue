@@ -59,23 +59,14 @@ import type { DocumentPath, NodeArrayRenderContext, SveditRenderContext } from '
  *
  * If you override this component via `system_components.node_gap`, make
  * sure your custom component also handles read-only mode by rendering a
- * plain `.node-gap` placeholder without editable internals, and honours
- * `full`: a full array (schema max_items) offers no insertion point,
- * except at a gap holding a node selection endpoint.
+ * plain `.node-gap` placeholder without editable internals.
  */
 const svedit = inject<SveditRenderContext>('svedit')!;
 // The array's node selection, derived once per array and shared by its gaps
 const node_array = inject<NodeArrayRenderContext | undefined>('node_array_meta', undefined);
 const props = withDefaults(
-	defineProps<{
-		array_path: DocumentPath;
-		offset: number;
-		count: number;
-		empty?: boolean;
-		/** Whether the array holds its schema's max_items, so the gap offers no insertion point */
-		full?: boolean;
-	}>(),
-	{ empty: false, full: false }
+	defineProps<{ array_path: DocumentPath; offset: number; count: number; empty?: boolean }>(),
+	{ empty: false }
 );
 const is_editable = computed(() => svedit.editable);
 
@@ -217,7 +208,6 @@ function cycle_z_index(e: MouseEvent) {
 			last: is_last,
 			positioned,
 			idle,
-			full,
 			'selection-endpoint': is_selection_endpoint
 		}"
 		@vue:before-mount="registration.onVnodeBeforeMount"
@@ -275,16 +265,6 @@ function cycle_z_index(e: MouseEvent) {
 .node-gap .svedit-selectable::selection,
 .node-gap .svedit-selectable ::selection {
 	background-color: transparent;
-}
-
-/*
- * A full array (schema max_items) has no room, so it offers no
- * insertion point. Decided per gap, because gaps inside a mark wrapper
- * are not the array's direct children. A gap holding a node selection
- * endpoint keeps its box, for the reason above.
- */
-.node-gap.full:not(.selection-endpoint) .svedit-selectable {
-	display: none;
 }
 
 .node-gap:not(.positioned) .svedit-selectable {

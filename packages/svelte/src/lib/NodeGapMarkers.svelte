@@ -38,15 +38,8 @@
 	 * `system_components.node_gap_tools` component, which inherits --row and
 	 * shows/hides with the caret. The marker has pointer-events: none, so
 	 * interactive tools must set pointer-events: auto themselves.
-	 *
-	 * In a full array (`full`, schema max_items) the markers are hidden,
-	 * except the active one, so the caret stays visible.
 	 */
-	let {
-		path,
-		count,
-		full = false
-	}: { path: DocumentPath; count: number; full?: boolean } = $props();
+	let { path, count }: { path: DocumentPath; count: number } = $props();
 
 	const NO_GAPS: GapMarker[] = [];
 
@@ -174,7 +167,6 @@
 		class:last={gap.is_last}
 		class:pair={gap.has_pair}
 		class:idle={gap.idle}
-		class:full
 		style={`${gap.vars};anchor-name:--gm-${gap.key}${lifts_previous(gap) ? ';--_pf:1' : ''}`}
 		{@attach (el: HTMLElement) => {
 			const array_path = path;
@@ -308,12 +300,6 @@
 		z-index: calc(var(--node-caret-marker-z-index, 2) + var(--svedit-depth));
 		padding: var(--node-caret-marker-padding, 2px);
 		margin: 0 !important; /* prevent unwanted margin from parent elements */
-	}
-
-	/* A full array (schema max_items) offers no insertion point. The active
-	   marker carries the caret, so it stays. */
-	.gap-marker.full:not(.active) {
-		display: none;
 	}
 
 	/* The marker of an idle array's edge gap, hidden with its gap where an

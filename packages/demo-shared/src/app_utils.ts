@@ -1,13 +1,11 @@
-import { get_property_default, get_selection_range } from '@svedit/core';
+import { get_property_default } from '@svedit/core';
 import type {
 	NodeArray,
 	DocumentNode,
 	DocumentPath,
 	DocumentSchema,
 	PropertyDefinition,
-	Selection,
-	Session,
-	Transaction
+	Session
 } from '@svedit/core';
 import type { document_schema } from './demo_schema.js';
 
@@ -322,26 +320,4 @@ export function get_closest_switchable_layout(
 	}
 
 	return null;
-}
-
-/**
- * Whether the toolbar's delete button can act on the current selection: a
- * property selection, or a node selection whose backward delete leaves the
- * array at or above its min_items. A collapsed node caret deletes the node
- * before it.
- */
-export function can_delete_selection(session: {
-	selection: Selection | null;
-	tr: Transaction;
-}): boolean {
-	const selection = session.selection;
-	if (selection?.type === 'property') return true;
-	if (selection?.type !== 'node') return false;
-	const tr = session.tr;
-	const nodes = tr.get(selection.path)?.nodes;
-	if (!Array.isArray(nodes)) return false;
-	const { start_offset, end_offset } = get_selection_range(selection)!;
-	const removed =
-		start_offset === end_offset ? Math.min(start_offset, 1) : end_offset - start_offset;
-	return tr.fits(selection.path, nodes.length - removed);
 }

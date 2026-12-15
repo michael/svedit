@@ -18,7 +18,6 @@ import {
 	serialize_path,
 	calculate_fragment_ranges,
 	copy_name,
-	fits_cardinality,
 	owner_name_of,
 	paths_equal
 } from '@svedit/core';
@@ -385,18 +384,6 @@ export default defineComponent({
 		// NodeGap while the caret is in the placeholder, so its <br> isn't a
 		// second arrow-key stop (issue #260).
 		const is_focused = computed(() => node_selection.value !== null);
-		// Cardinality from the schema (min_items / max_items). A full array has
-		// no room for another node, so its gaps and markers offer no insertion
-		// point; at-min lets consumers style an array that can't lose a node.
-		const definition = computed(() => svedit.session.inspect(rooted.value));
-		const full = computed(() => {
-			const length = node_ids.value.length;
-			return !fits_cardinality(definition.value, length + 1, length);
-		});
-		const at_min = computed(() => {
-			const length = node_ids.value.length;
-			return !fits_cardinality(definition.value, length - 1, length);
-		});
 
 		provide<NodeArrayRenderContext>('node_array_meta', {
 			items,
@@ -459,8 +446,7 @@ export default defineComponent({
 						key: `${gap_key}${key}`,
 						array_path: path.value,
 						offset: index,
-						count,
-						full: full.value
+						count
 					})
 				);
 				const Component = svedit.session.config.node_components[node.type];
@@ -535,8 +521,7 @@ export default defineComponent({
 									array_path: path.value,
 									offset: 0,
 									count: 0,
-									empty: true,
-									full: full.value
+									empty: true
 								})
 							]
 						),
@@ -581,8 +566,7 @@ export default defineComponent({
 						key: `gap:${array_id.value}:`,
 						array_path: path.value,
 						offset: count,
-						count,
-						full: full.value
+						count
 					})
 				);
 			}
@@ -591,8 +575,7 @@ export default defineComponent({
 					h(NodeGapMarkers.value, {
 						key: 'gap-markers',
 						path: path.value,
-						count,
-						full: full.value
+						count
 					})
 				);
 			}
@@ -603,10 +586,7 @@ export default defineComponent({
 					{
 						...rest,
 						...array_registration,
-						class: [
-							css_class,
-							{ focused: is_focused.value, 'is-full': full.value, 'at-min': at_min.value }
-						],
+						class: [css_class, { focused: is_focused.value }],
 						'data-type': 'node_array',
 						'data-array-id': array_id.value,
 						style: `${anchored.value ? `anchor-name: --a-${array_id.value};` : ''}${

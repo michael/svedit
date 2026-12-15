@@ -55,9 +55,6 @@ import './NodeGapMarkers.css';
  * orientation-aware styling and shows/hides together with the caret.
  * The marker has pointer-events: none — interactive tools must set
  * pointer-events: auto themselves.
- *
- * In a full array (`full`, schema max_items) the markers are hidden,
- * except the active one, so the caret stays visible.
  */
 type GapMarker = {
 	key: string;
@@ -77,12 +74,7 @@ type GapMarker = {
 const NO_GAP_CLASSES: Array<string | undefined> = [];
 const NO_SOURCES: Subscribable[] = [];
 
-export type NodeGapMarkersProps = {
-	path: DocumentPath;
-	count: number;
-	/** Whether the array holds its schema's max_items, so its markers offer no insertion point */
-	full?: boolean;
-};
+export type NodeGapMarkersProps = { path: DocumentPath; count: number };
 
 function parse_vars(vars: string): Record<string, string> {
 	const result: Record<string, string> = {};
@@ -94,7 +86,7 @@ function parse_vars(vars: string): Record<string, string> {
 	return result;
 }
 
-export default function NodeGapMarkers({ path, count, full = false }: NodeGapMarkersProps) {
+export default function NodeGapMarkers({ path, count }: NodeGapMarkersProps) {
 	const svedit = useSveditContext() as SveditRenderContext;
 	const registry = svedit.visibility_registry;
 	const path_str = serialize_path(path);
@@ -322,8 +314,7 @@ export default function NodeGapMarkers({ path, count, full = false }: NodeGapMar
 							gap.is_first && 'first',
 							gap.is_last && 'last',
 							gap.has_pair && 'pair',
-							gap.idle && 'idle',
-							full && 'full'
+							gap.idle && 'idle'
 						)}
 						style={
 							lifted_slots?.has(gap.key)

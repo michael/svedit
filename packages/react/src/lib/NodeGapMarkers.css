@@ -108,12 +108,6 @@
 	margin: 0 !important; /* prevent unwanted margin from parent elements */
 }
 
-/* A full array (schema max_items) offers no insertion point. The active
-   marker carries the caret, so it stays. */
-.gap-marker.full:not(.active) {
-	display: none;
-}
-
 /* The marker of an idle array's edge gap, hidden with its gap where an
    enclosing array flows the same way (NodeGap, "Which gaps show"). */
 @container style(--row: 0) and style(--_svedit-in-column: 1) {

@@ -5,10 +5,8 @@ import {
 	node_anchor_name,
 	property_anchor_name,
 	insert_node_of_type,
-	is_node_type_insertable,
-	can_insert_nodes
+	is_node_type_insertable
 } from '@svedit/vue';
-import { can_delete_selection } from '@svedit/demo-shared/src/app_utils.js';
 import Icon from './Icon.vue';
 import NodeNavigator from './NodeNavigator.vue';
 import type { AppSession } from '../demo_session.js';
@@ -54,19 +52,18 @@ const default_node_type = computed(() => {
 	);
 });
 
-// Inserters are optional: a type without one is built from schema
-// defaults. A full array (max_items) has no room for it.
+// Inserters are optional: a type without one is built from schema defaults
 const can_insert_default = computed(() =>
 	Boolean(
 		is_node_caret.value &&
 		default_node_type.value &&
-		is_node_type_insertable(props.session.schema, props.session.config, default_node_type.value) &&
-		can_insert_nodes(props.session.tr)
+		is_node_type_insertable(props.session.schema, props.session.config, default_node_type.value)
 	)
 );
 
-// An array at its min_items refuses the delete
-const can_delete = computed(() => can_delete_selection(props.session));
+const can_delete = computed(
+	() => selection_type.value === 'node' || selection_type.value === 'property'
+);
 
 function insert_default_node(event: Event) {
 	event.preventDefault();
@@ -74,7 +71,6 @@ function insert_default_node(event: Event) {
 	if (!can_insert_default.value || !node_type) return;
 
 	const tr = props.session.tr;
-	// A full array (max_items) refuses the insert and nothing is applied
 	if (!insert_node_of_type(tr, node_type)) return;
 	props.session.apply(tr);
 }
