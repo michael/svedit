@@ -138,7 +138,7 @@ function remove_link(event: Event) {
 	justify-self: anchor-center;
 	margin-bottom: var(--s-2);
 	position-try-fallbacks: flip-block;
-	position-visibility: anchors-visible;
+	position-visibility: anchor-visible;
 	z-index: 60;
 	display: flex;
 	align-items: center;

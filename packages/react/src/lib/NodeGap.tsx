@@ -66,7 +66,7 @@ import './NodeGap.css';
  * `.selection-endpoint` and keeps a 0×0 box. A custom gap that culls must
  * keep that gap rendered too.
  *
- * `position-visibility: anchors-visible` does NOT skip anchor
+ * `position-visibility: anchor-visible` does NOT skip anchor
  * resolution — the browser resolves all anchor() then hides the
  * result. The `.positioned` class toggle is required to prevent
  * O(N) anchor resolution on every layout pass.

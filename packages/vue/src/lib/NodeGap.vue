@@ -66,7 +66,7 @@ import type { DocumentPath, NodeArrayRenderContext, SveditRenderContext } from '
  * class declaratively (instead of imperative classList toggles) means
  * it survives DOM recreation without a document change (e.g. dev-mode HMR).
  *
- * `position-visibility: anchors-visible` does NOT skip anchor
+ * `position-visibility: anchor-visible` does NOT skip anchor
  * resolution — the browser resolves all anchor() then hides the
  * result. The `.positioned` class toggle is required to prevent
  * O(N) anchor resolution on every layout pass.
@@ -669,8 +669,6 @@ function cycle_z_index(e: PointerEvent) {
 	pointer-events: auto;
 	position: absolute;
 	position-anchor: var(--_ref);
-	/* anchors-visible for browsers that don't know the newer name yet */
-	position-visibility: anchors-visible;
 	position-visibility: anchor-visible;
 	/* Deeper arrays on top, so a nested array's gaps stay above the nodes
 	   its outer arrays lift. */

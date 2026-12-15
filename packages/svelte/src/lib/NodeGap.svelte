@@ -682,8 +682,6 @@
 		pointer-events: auto;
 		position: absolute;
 		position-anchor: var(--_ref);
-		/* anchors-visible for browsers that don't know the newer name yet */
-		position-visibility: anchors-visible;
 		position-visibility: anchor-visible;
 		/* Deeper arrays on top, so a nested array's gaps stay above the nodes
 		   its outer arrays lift. */

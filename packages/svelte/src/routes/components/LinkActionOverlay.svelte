@@ -131,8 +131,6 @@
 		justify-self: anchor-center;
 		margin-bottom: var(--s-2);
 		position-try-fallbacks: flip-block;
-		/* anchors-visible for browsers that don't know the newer name yet */
-		position-visibility: anchors-visible;
 		position-visibility: anchor-visible;
 		z-index: 60;
 		display: flex;

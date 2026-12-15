@@ -283,8 +283,6 @@
 		--_hg: calc(min(0px, var(--_rg) - var(--_gm)) / 2);
 		position: absolute;
 		position-anchor: var(--_ref);
-		/* anchors-visible for browsers that don't know the newer name yet */
-		position-visibility: anchors-visible;
 		position-visibility: anchor-visible;
 		pointer-events: none;
 		/* Deeper arrays paint their markers on top of the outer array's. */
