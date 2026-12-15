@@ -19,7 +19,8 @@ import {
 	calculate_fragment_ranges,
 	copy_name,
 	owner_name_of,
-	paths_equal
+	paths_equal,
+	selection_endpoint_keys
 } from '@svedit/core';
 import DefaultNodeGap from './NodeGap.vue';
 import DefaultNodeGapMarkers from './NodeGapMarkers.vue';
@@ -356,22 +357,26 @@ export default defineComponent({
 		const active = computed(
 			() => registry.is_active(array_id.value) || (is_top_level && !registry.has_active_array)
 		);
-		// Per-offset flags for the items: the offsets holding a node selection
-		// endpoint, and the index of the last node. A component checks its own
-		// offset (`has`), so a selection or length change wakes only the gaps
-		// and nodes whose flag flips. Reading node_selection or the length
-		// itself would queue every gap and node of the array, and Vue scans
-		// that queue once per component the following patch updates.
-		const endpoints = shallowReactive(new Set<number>());
+		// Flags for the items: the gaps holding a node selection endpoint, each
+		// by the key of the item after it (EMPTY_KEY for the gap at the end),
+		// and the index of the last node. A component checks its own flag
+		// (`has`), so a selection or length change wakes only the gaps and
+		// nodes whose flag flips. Reading node_selection or the length itself
+		// would queue every gap and node of the array, and Vue scans that
+		// queue once per component the following patch updates.
+		const endpoints = shallowReactive(new Set<string>());
 		const last_index = shallowReactive(new Set<number>());
-		const sync_flags = (flags: Set<number>, next: number[]) => {
-			for (const offset of [...toRaw(flags)]) if (!next.includes(offset)) flags.delete(offset);
-			for (const offset of next) flags.add(offset);
+		const sync_flags = <T,>(flags: Set<T>, next: T[]) => {
+			for (const flag of [...toRaw(flags)]) if (!next.includes(flag)) flags.delete(flag);
+			for (const flag of next) flags.add(flag);
 		};
 		watch(
-			node_selection,
-			(selection) =>
-				sync_flags(endpoints, selection ? [selection.anchor_offset, selection.focus_offset] : []),
+			[node_selection, keys],
+			([selection, item_keys]) => {
+				sync_flags(endpoints, selection_endpoint_keys(selection, item_keys, EMPTY_KEY));
+				// The items inside the selection, which the nodes read by key
+				registry.set_array_selection(items, selection, item_keys);
+			},
 			{ flush: 'pre', immediate: true }
 		);
 		watch(
@@ -418,7 +423,7 @@ export default defineComponent({
 				return active.value;
 			},
 			is_endpoint(offset: number) {
-				return endpoints.has(offset);
+				return endpoints.has(items.keys[offset] ?? EMPTY_KEY);
 			},
 			is_last(node_index: number) {
 				return last_index.has(node_index);

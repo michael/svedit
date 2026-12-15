@@ -73,7 +73,8 @@ import {
 	active_arrays,
 	array_id_of,
 	flow_axis_of,
-	get_selection_pins,
+	get_anchor_pins,
+	selected_keys,
 	selection_array_paths
 } from '@svedit/core';
 import type { DocumentPath, FlowAxis, NameSource, Selection, SelectionPin } from '@svedit/core';
@@ -128,6 +129,8 @@ export class NodeArrayState {
 	keys: readonly string[] = [];
 	/** The near flag of each registered item key */
 	near: Map<string, boolean> = new Map();
+	// The keys of the items inside a node selection in this array, read per key
+	#selected = shallowReactive(new Set<string>());
 	/** The element owning each item key (see track_node) */
 	owners: Map<string, HTMLElement> = new Map();
 	/** Whether the first/last node reached the container edges */
@@ -142,6 +145,26 @@ export class NodeArrayState {
 	set_keys(keys: readonly string[]): void {
 		this.keys = keys;
 		this.#index_of = new Map(keys.map((key, index) => [key, index]));
+	}
+
+	/**
+	 * Takes the node selection in this array (null when there is none) and
+	 * marks the items inside it. A selection that moves wakes the nodes it
+	 * leaves and enters, not every item of the array.
+	 */
+	set_selection(
+		selection: { anchor_offset: number; focus_offset: number } | null,
+		keys: readonly string[]
+	): void {
+		const selected = new Set(selected_keys(selection, keys));
+		for (const key of [...toRaw(this.#selected)])
+			if (!selected.has(key)) this.#selected.delete(key);
+		for (const key of selected) this.#selected.add(key);
+	}
+
+	/** Whether the item lies inside the node selection of this array. */
+	is_selected(key: string): boolean {
+		return this.#selected.has(key);
 	}
 
 	/** The index of an item, -1 if absent. The placeholder is 0 while the array is empty. */
@@ -191,6 +214,8 @@ class VisibilityRegistry {
 
 	#nodes: Map<HTMLElement, NodeRegistration> = new Map();
 	#arrays: Map<Element, NodeArrayState> = new Map();
+	// The array holding the node selection, see set_array_selection
+	#selecting = shallowRef<NodeArrayState | null>(null);
 	// The active arrays, by array id (see activate_selection). Read per id,
 	// so a change wakes only the arrays that turn active or idle.
 	#active: Set<string> = shallowReactive(new Set());
@@ -326,6 +351,7 @@ class VisibilityRegistry {
 
 	/** Stops publishing an array's state, once its NodeArrayProperty unmounted. */
 	release_array(array: NodeArrayState): void {
+		if (this.#selecting.value === array) this.#selecting.value = null;
 		this.#unpublish(array);
 	}
 
@@ -357,14 +383,28 @@ class VisibilityRegistry {
 	 * holds or borders the selection, or ends a node selection (see SelectionPin).
 	 */
 	is_pinned(key: string): boolean {
-		const pin = this.#pins.get(key);
-		return pin !== undefined && pin !== 'selected';
+		return this.#pins.get(key) !== undefined;
 	}
 
-	/** Whether the item (by its key) lies inside a node selection. */
+	/** Whether the item (by its key) is inside a node selection. */
 	is_selected(key: string): boolean {
-		const pin = this.#pins.get(key);
-		return pin === 'selected' || pin === 'selected_end';
+		return this.#selecting.value?.is_selected(key) ?? false;
+	}
+
+	/**
+	 * Takes the node selection in an array (null when there is none). The
+	 * array hands it over itself, so an array that mounts, or renders on the
+	 * server, has its selected nodes and endpoint gaps marked. Only the two
+	 * ends of a node selection are pinned (see SelectionPin); the nodes
+	 * between them are known to their array, which is kept here to ask.
+	 */
+	set_array_selection(
+		array: NodeArrayState,
+		selection: { anchor_offset: number; focus_offset: number } | null,
+		keys: readonly string[]
+	): void {
+		if (selection && this.#selecting.value !== array) this.#selecting.value = array;
+		array.set_selection(selection, keys);
 	}
 
 	/**
@@ -405,7 +445,7 @@ class VisibilityRegistry {
 
 	/** Pins the items holding or containing the selection, see is_pinned. */
 	pin_selection(selection: Selection | null, source: NameSource): void {
-		const pins = get_selection_pins(selection, source);
+		const pins = get_anchor_pins(selection, source);
 		for (const key of [...toRaw(this.#pins).keys()]) {
 			if (!pins.has(key)) this.#pins.delete(key);
 		}
@@ -806,6 +846,11 @@ export type VisibilityRegistryApi = {
 	release_array(array: NodeArrayState): void;
 	is_pinned(key: string): boolean;
 	is_selected(key: string): boolean;
+	set_array_selection(
+		array: NodeArrayState,
+		selection: { anchor_offset: number; focus_offset: number } | null,
+		keys: readonly string[]
+	): void;
 	readonly selection_frames: Set<string>;
 	holds_selection(key: string): boolean;
 	caret_side(key: string): 'before' | 'after' | null;

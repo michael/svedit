@@ -90,4 +90,22 @@ describe('server rendering', () => {
 			['list_item_2', false, true]
 		]);
 	});
+
+	// A node selection is marked in the markup, not in an effect, so the
+	// prerendered page shows it before hydration.
+	it('marks the nodes and the gaps of a node selection', async () => {
+		const session = create_test_session();
+		session.selection = {
+			type: 'node',
+			path: ['page_1', 'body'],
+			anchor_offset: 1,
+			focus_offset: 3
+		};
+		const body = await renderToString(createSSRApp(SveditTest, { session }));
+		const selected = tags_of_type(body, 'node')
+			.filter((tag) => /\sdata-selected[\s=>]/.test(tag))
+			.map((tag) => attr(tag, 'id'));
+		expect(selected).toEqual(['story_1__1', 'list_1']);
+		expect(Array.from(body.matchAll(/class="node-gap [^"]*selection-endpoint/g))).toHaveLength(2);
+	});
 });

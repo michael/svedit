@@ -112,10 +112,10 @@ export default defineComponent({
 		});
 		const is_first = computed(() => node_array_meta && child_index.value === 0);
 		// Marks the node inside a node selection, whose native highlight is
-		// hidden. Read from the node's pin, so a node selection moving in a
-		// large array updates only the nodes entering or leaving it.
+		// hidden. Read from the node's array by key, so a node selection moving
+		// in a large array updates only the nodes entering or leaving it.
 		const selected = computed(
-			() => child_index.value >= 0 && svedit.visibility_registry.is_selected(key.value)
+			() => child_index.value >= 0 && node_array_meta!.items.is_selected(key.value)
 		);
 		// A selected node gets its selection frame while it is named
 		watchEffect((on_cleanup) => {

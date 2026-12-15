@@ -88,6 +88,19 @@
 		const next_keys = keys;
 		untrack(() => items.set_keys(next_keys));
 	});
+	// The gaps that hold the endpoints of a node selection, and the selected
+	// range, by key: a selection that moves re-evaluates the gaps and nodes
+	// it touches, not every item of the array
+	svedit.visibility_registry.set_array_selection(
+		items,
+		untrack(() => node_selection),
+		untrack(() => keys)
+	);
+	$effect.pre(() => {
+		const selection = node_selection;
+		const current_keys = keys;
+		untrack(() => svedit.visibility_registry.set_array_selection(items, selection, current_keys));
+	});
 	// Nodes are grouped by the (mutually exclusive) marks wrapping them
 	let fragments = $derived(calculate_fragment_ranges(count, value.marks));
 	// Every node reads the ranges covering it, so they live in their own

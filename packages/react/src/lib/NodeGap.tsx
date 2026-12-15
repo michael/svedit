@@ -3,10 +3,15 @@ import { useAttach, useLatest } from './attach.js';
 import { NodeArrayMetaContext, useSveditContext } from './context.js';
 import { useSnapshot, shallow_equal } from './reactive.js';
 import { serialize_path, should_position_gap } from '@svedit/core';
-import { keys_source } from './node_visibility.js';
+import { EMPTY_KEY, keys_source } from './node_visibility.js';
 import { class_names } from './react_utils.js';
 import type { CSSProperties, PointerEvent } from 'react';
-import type { DocumentPath, Subscribable, SveditRenderContext } from './types.js';
+import type {
+	DocumentPath,
+	NodeArrayRenderContext,
+	Subscribable,
+	SveditRenderContext
+} from './types.js';
 import './NodeGap.css';
 
 /**
@@ -55,9 +60,11 @@ import './NodeGap.css';
  * A gap holding a node selection endpoint is never culled: the browser
  * moves a selection endpoint out of a display:none element on the next
  * drag or shift+click, which pulls the adjacent node into the selection.
- * NodeArrayProperty derives the endpoints once per array and passes
- * `is_selection_endpoint`; the gap then carries `.selection-endpoint` and
- * keeps a 0×0 box. A custom gap that culls must keep that gap rendered too.
+ * The registry derives the endpoints from the session, by the key of the
+ * item after the gap; the gap reads its own there, and a custom gap is
+ * passed `is_selection_endpoint`. The gap then carries
+ * `.selection-endpoint` and keeps a 0×0 box. A custom gap that culls must
+ * keep that gap rendered too.
  *
  * `position-visibility: anchors-visible` does NOT skip anchor
  * resolution — the browser resolves all anchor() then hides the
@@ -84,6 +91,30 @@ export type NodeGapProps = {
 
 const NO_SOURCES: Subscribable[] = [];
 
+// The key a gap's selection endpoint is known by: that of the node after it
+function endpoint_key(node_array: NodeArrayRenderContext, offset: number, empty: boolean): string {
+	return (empty ? undefined : node_array.keys[offset]) ?? EMPTY_KEY;
+}
+
+/**
+ * Whether the gap at `offset` holds an endpoint of a node selection in its
+ * array, for a custom gap component (see NodeArrayProperty). A selection
+ * that moves wakes the gaps it leaves and enters, and no others.
+ */
+export function useSelectionEndpoint(offset: number, empty: boolean): boolean {
+	const registry = (useSveditContext() as SveditRenderContext).visibility_registry;
+	const node_array = useContext(NodeArrayMetaContext)!;
+	const array_id = node_array.array_id;
+	const key = endpoint_key(node_array, offset, empty);
+	const sources = useMemo(
+		() => [node_array.store, registry.endpoint_source(array_id, key)],
+		[node_array, registry, array_id, key]
+	);
+	return useSnapshot(sources, () =>
+		registry.is_selection_endpoint(node_array.array_id, endpoint_key(node_array, offset, empty))
+	);
+}
+
 function cycle_z_index(event: PointerEvent<HTMLDivElement>) {
 	const el = event.currentTarget;
 	if (el.hasAttribute('data-sent-to-back')) {
@@ -99,7 +130,7 @@ export default function NodeGap({
 	offset,
 	count,
 	empty = false,
-	is_selection_endpoint = false
+	is_selection_endpoint: endpoint_prop
 }: NodeGapProps) {
 	const svedit = useSveditContext() as SveditRenderContext;
 	const registry = svedit.visibility_registry;
@@ -118,43 +149,67 @@ export default function NodeGap({
 	// An edge gap, before the first or after the last node
 	const is_edge = !empty && (is_first || is_last);
 
-	const { is_editable, near, array_id, placeholder_key, next_key, previous_key, before_last } =
-		useSnapshot(
-			[svedit, array_store, node_array.store],
-			() => {
-				const is_editable = svedit.editable;
-				const near =
-					is_editable &&
-					should_position_gap(
-						empty ? 'empty' : is_first ? 'first' : is_last ? 'last' : 'mid',
-						(side) => near_indices.has(side === 'before' ? offset - 1 : offset),
-						() => registry.edge_map.get(path_str)
-					);
-				const keys = node_array.keys;
-				// The node after the gap, none after the last node and in an empty array
-				const next_key: string | undefined = empty ? undefined : keys[offset];
-				// The other names the gap's anchors are made of. Only gaps that
-				// can have a box need them. Leaving them out elsewhere spares
-				// off-screen gaps a render when their neighbors change.
-				let previous_key = '';
-				let before_last: string | null = null;
-				if (near || is_selection_endpoint) {
-					if (!empty && offset > 0) previous_key = String(keys[offset - 1] ?? '');
-					// The last gap also needs the node before the last one, which it must not cover
-					if (is_last && count >= 2) before_last = String(keys.at(-2));
-				}
-				return {
-					is_editable,
-					near,
-					array_id: node_array.array_id,
-					placeholder_key: node_array.placeholder_key,
-					next_key: next_key ?? '',
-					previous_key,
-					before_last
-				};
-			},
-			shallow_equal
-		);
+	// Whether the gap holds an endpoint of a node selection is read in the
+	// gap's one subscription, unless a wrapper passes it
+	const own_array_id = node_array.array_id;
+	const own_key = endpoint_key(node_array, offset, empty);
+	const gap_sources = useMemo(
+		() => [svedit, array_store, node_array.store, registry.endpoint_source(own_array_id, own_key)],
+		[svedit, array_store, node_array, registry, own_array_id, own_key]
+	);
+
+	const {
+		is_editable,
+		near,
+		array_id,
+		placeholder_key,
+		next_key,
+		previous_key,
+		before_last,
+		is_selection_endpoint
+	} = useSnapshot(
+		gap_sources,
+		() => {
+			const is_selection_endpoint =
+				endpoint_prop ??
+				registry.is_selection_endpoint(
+					node_array.array_id,
+					endpoint_key(node_array, offset, empty)
+				);
+			const is_editable = svedit.editable;
+			const near =
+				is_editable &&
+				should_position_gap(
+					empty ? 'empty' : is_first ? 'first' : is_last ? 'last' : 'mid',
+					(side) => near_indices.has(side === 'before' ? offset - 1 : offset),
+					() => registry.edge_map.get(path_str)
+				);
+			const keys = node_array.keys;
+			// The node after the gap, none after the last node and in an empty array
+			const next_key: string | undefined = empty ? undefined : keys[offset];
+			// The other names the gap's anchors are made of. Only gaps that
+			// can have a box need them. Leaving them out elsewhere spares
+			// off-screen gaps a render when their neighbors change.
+			let previous_key = '';
+			let before_last: string | null = null;
+			if (near || is_selection_endpoint) {
+				if (!empty && offset > 0) previous_key = String(keys[offset - 1] ?? '');
+				// The last gap also needs the node before the last one, which it must not cover
+				if (is_last && count >= 2) before_last = String(keys.at(-2));
+			}
+			return {
+				is_editable,
+				near,
+				array_id: node_array.array_id,
+				placeholder_key: node_array.placeholder_key,
+				next_key: next_key ?? '',
+				previous_key,
+				before_last,
+				is_selection_endpoint
+			};
+		},
+		shallow_equal
+	);
 
 	// Which gaps show.
 	//

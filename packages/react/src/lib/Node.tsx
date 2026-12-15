@@ -84,7 +84,7 @@ export default function Node({
 	// Also marks the item that holds the selection at any depth, and the
 	// items on either side of a node caret. One subscription for both, as a
 	// node renders as a whole either way.
-	const { anchored, item_state } = useSnapshot(
+	const { anchored, item_state, selected } = useSnapshot(
 		owner ? [...sources, owner.store] : sources,
 		() => ({
 			anchored:
@@ -98,63 +98,53 @@ export default function Node({
 					? null
 					: registry.holds_selection(key)
 						? ('holds' as const)
-						: registry.caret_side(key)
+						: registry.caret_side(key),
+			// Marks the node inside a node selection, whose native highlight is hidden
+			selected: key !== undefined && registry.is_selected(key)
 		}),
 		shallow_equal
 	);
 
-	const { node, name, is_first, is_last, range_classes, selected, holds_path } = useSvedit(
-		(context) => {
-			const node = context.session.get(path);
-			// The node's name: it names the anchors and the element, and registers
-			// the element for the lookups between the DOM and the document
-			// (DomIndex). No insert elsewhere changes it, which a path does.
-			const name = key ?? node_key_of(context.session, path);
-			// The few nodes outside node arrays (the root, nodes of node
-			// properties) check the selection path instead of a pin
-			const holds_path = key === undefined && selection_holds(context.session.selection, path);
-			const child_index = node_array_meta ? (path.at(-1) as number) : -1;
-			// Marks the node inside a node selection, whose native highlight is
-			// hidden. selection_at only re-evaluates while the selection is in the
-			// node owning this node's array.
-			const node_selection =
-				child_index >= 0 ? context.session.selection_at(path.slice(0, -1)) : null;
-			const selected =
-				node_selection?.type === 'node' &&
-				child_index >= Math.min(node_selection.anchor_offset, node_selection.focus_offset) &&
-				child_index < Math.max(node_selection.anchor_offset, node_selection.focus_offset);
-			const is_first = Boolean(node_array_meta && child_index === 0);
-			const is_last = Boolean(node_array_meta && child_index === node_array_meta.length - 1);
+	const { node, name, is_first, is_last, range_classes, holds_path } = useSvedit((context) => {
+		const node = context.session.get(path);
+		// The node's name: it names the anchors and the element, and registers
+		// the element for the lookups between the DOM and the document
+		// (DomIndex). No insert elsewhere changes it, which a path does.
+		const name = key ?? node_key_of(context.session, path);
+		// The few nodes outside node arrays (the root, nodes of node
+		// properties) check the selection path instead of a pin
+		const holds_path = key === undefined && selection_holds(context.session.selection, path);
+		const child_index = node_array_meta ? (path.at(-1) as number) : -1;
+		const is_first = Boolean(node_array_meta && child_index === 0);
+		const is_last = Boolean(node_array_meta && child_index === node_array_meta.length - 1);
 
-			// Marks and annotations covering this node become classes automatically:
-			// `mark-<type>`/`anno-<type>`, plus `-start`/`-end` variants on the run's
-			// first/last covered node. This allows styling ranges (including
-			// annotations, which never render wrapper components) with pure CSS. For
-			// richer rendering, node components still receive the `mark` and
-			// `annotations` props.
-			let range_classes = '';
-			if (child_index >= 0 && node_array_meta?.annotations_for) {
-				const classes: string[] = [];
-				const add_classes = (
-					range: NodeArrayAttachmentContext | null | undefined,
-					prefix: string
-				) => {
-					const range_type = range?.node?.type;
-					if (!range_type) return;
-					classes.push(`${prefix}-${range_type}`);
-					if (range.is_start) classes.push(`${prefix}-${range_type}-start`);
-					if (range.is_end) classes.push(`${prefix}-${range_type}-end`);
-				};
-				add_classes(node_array_meta.mark_for?.(child_index), 'mark');
-				for (const annotation of node_array_meta.annotations_for(child_index)) {
-					add_classes(annotation, 'anno');
-				}
-				range_classes = classes.join(' ');
+		// Marks and annotations covering this node become classes automatically:
+		// `mark-<type>`/`anno-<type>`, plus `-start`/`-end` variants on the run's
+		// first/last covered node. This allows styling ranges (including
+		// annotations, which never render wrapper components) with pure CSS. For
+		// richer rendering, node components still receive the `mark` and
+		// `annotations` props.
+		let range_classes = '';
+		if (child_index >= 0 && node_array_meta?.annotations_for) {
+			const classes: string[] = [];
+			const add_classes = (
+				range: NodeArrayAttachmentContext | null | undefined,
+				prefix: string
+			) => {
+				const range_type = range?.node?.type;
+				if (!range_type) return;
+				classes.push(`${prefix}-${range_type}`);
+				if (range.is_start) classes.push(`${prefix}-${range_type}-start`);
+				if (range.is_end) classes.push(`${prefix}-${range_type}-end`);
+			};
+			add_classes(node_array_meta.mark_for?.(child_index), 'mark');
+			for (const annotation of node_array_meta.annotations_for(child_index)) {
+				add_classes(annotation, 'anno');
 			}
-			return { node, name, is_first, is_last, range_classes, selected, holds_path };
-		},
-		shallow_equal
-	);
+			range_classes = classes.join(' ');
+		}
+		return { node, name, is_first, is_last, range_classes, holds_path };
+	}, shallow_equal);
 
 	// The properties and node arrays of this node carry their anchor names
 	// along with it, and are named after it. Kept current during render, so

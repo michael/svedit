@@ -11,7 +11,13 @@
  */
 
 import { gap_of } from './dom_index.js';
-import { caret_side, is_form_field_event, node_key_at, node_keys_of } from './utils.js';
+import {
+	array_id_of,
+	caret_side,
+	is_form_field_event,
+	node_key_at,
+	node_keys_of
+} from './utils.js';
 import type { GapPosition } from './dom_index.js';
 import type { DocumentPath, NameSource, Selection } from './types.js';
 
@@ -60,6 +66,27 @@ export function get_selection_pins(
 	selection: Selection | null,
 	source: NameSource
 ): Map<string, SelectionPin> {
+	return selection_pins(selection, source, false);
+}
+
+/**
+ * get_selection_pins without the `selected` items: the items that keep
+ * their anchor names wherever they are. The items between the two ends of
+ * a node selection are left out, so a selection of thousands of nodes
+ * lists four items here; `selected_keys` gives the selected ones.
+ */
+export function get_anchor_pins(
+	selection: Selection | null,
+	source: NameSource
+): Map<string, SelectionPin> {
+	return selection_pins(selection, source, true);
+}
+
+function selection_pins(
+	selection: Selection | null,
+	source: NameSource,
+	anchored_only: boolean
+): Map<string, SelectionPin> {
 	const pins = new Map<string, SelectionPin>();
 	if (!selection) return pins;
 	const path = selection.path;
@@ -74,7 +101,11 @@ export function get_selection_pins(
 			const start = Math.min(selection.anchor_offset, selection.focus_offset);
 			const end = Math.max(selection.anchor_offset, selection.focus_offset);
 			const keys = node_keys_of(source, path);
-			for (let index = Math.max(0, start - 1); index <= end && index < keys.length; index++) {
+			const indexes = anchored_only
+				? new Set([start - 1, start, end - 1, end])
+				: Array.from({ length: end - start + 2 }, (_, offset) => start - 1 + offset);
+			for (const index of indexes) {
+				if (index < 0 || index >= keys.length) continue;
 				const side = start === end ? caret_side(selection, [...path, index]) : null;
 				const pin: SelectionPin =
 					index >= start && index < end
@@ -91,6 +122,73 @@ export function get_selection_pins(
 		// A selection that no longer resolves (e.g. after `session.doc = ...`) pins nothing more
 	}
 	return pins;
+}
+
+/**
+ * The gaps that hold the endpoints of a node selection, each by the key of
+ * the item after it; `end_key` stands for the gap after the last item (and
+ * the gap of an empty array). A gap is known by that key, never by its
+ * offset, so a selection that moves touches the gaps it leaves and enters
+ * and no others.
+ */
+export function selection_endpoint_keys(
+	selection: { anchor_offset: number; focus_offset: number } | null,
+	keys: readonly string[],
+	end_key: string
+): string[] {
+	if (!selection) return [];
+	const anchor = keys[selection.anchor_offset] ?? end_key;
+	const focus = keys[selection.focus_offset] ?? end_key;
+	return anchor === focus ? [anchor] : [anchor, focus];
+}
+
+/** The keys of the items a node selection selects in its array, in document order. */
+export function selected_keys(
+	selection: { anchor_offset: number; focus_offset: number } | null,
+	keys: readonly string[]
+): string[] {
+	if (!selection) return [];
+	return keys.slice(
+		Math.min(selection.anchor_offset, selection.focus_offset),
+		Math.max(selection.anchor_offset, selection.focus_offset)
+	);
+}
+
+/** What a node selection marks, see node_selection_marks. */
+export type NodeSelectionMarks = {
+	/** The id of the array the selection lies in, null without a node selection */
+	array_id: string | null;
+	/** The keys of the selected items */
+	selected: ReadonlySet<string>;
+	/** The gaps of that array holding the selection's endpoints, see selection_endpoint_keys */
+	endpoints: readonly string[];
+};
+
+const NO_MARKS: NodeSelectionMarks = { array_id: null, selected: new Set(), endpoints: [] };
+
+/**
+ * What a node selection marks in the document: the selected items and the
+ * gaps holding its endpoints, by key, and the array they lie in. A pure
+ * function of the selection and the document, so whoever asks, and
+ * whenever, gets what the session says.
+ */
+export function node_selection_marks(
+	selection: Selection | null,
+	source: NameSource,
+	end_key: string
+): NodeSelectionMarks {
+	if (selection?.type !== 'node') return NO_MARKS;
+	try {
+		const keys = node_keys_of(source, selection.path);
+		return {
+			array_id: array_id_of(source, selection.path),
+			selected: new Set(selected_keys(selection, keys)),
+			endpoints: selection_endpoint_keys(selection, keys, end_key)
+		};
+	} catch {
+		// A selection that no longer resolves (e.g. after `session.doc = ...`) marks nothing
+		return NO_MARKS;
+	}
 }
 
 /** Where a gap is in its array: its only one, before the first node, after the last, or between two. */

@@ -14,7 +14,7 @@
 <script lang="ts">
 	import { getContext } from 'svelte';
 	import { should_position_gap } from '@svedit/core';
-	import { EMPTY_KEY } from './node_visibility.svelte.js';
+	import { EMPTY_KEY, ENDPOINT } from './node_visibility.svelte.js';
 	import type {
 		DocumentPath,
 		NodeArrayRenderContext,
@@ -123,10 +123,12 @@
 	// A gap holding a node selection endpoint is never culled: the browser
 	// moves a selection endpoint out of a display:none element on the next
 	// drag or shift+click, which pulls the adjacent node into the selection.
-	let is_selection_endpoint = $derived.by(() => {
-		const selection = node_array.node_selection;
-		return !!selection && (selection.anchor_offset === offset || selection.focus_offset === offset);
-	});
+	// Read as a flag of the item after the gap, so a selection that moves
+	// re-evaluates the gaps it leaves and enters, and no others.
+	let is_selection_endpoint = $derived(
+		((node_array.items.ends.get(empty ? EMPTY_KEY : (item?.key ?? EMPTY_KEY)) ?? 0) & ENDPOINT) !==
+			0
+	);
 	// Only gaps with a box need their anchor references. Leaving them out
 	// elsewhere spares off-screen gaps a style change when indexes shift.
 	let has_box = $derived(positioned || is_selection_endpoint || empty);

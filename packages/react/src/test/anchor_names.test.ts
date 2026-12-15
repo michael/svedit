@@ -12,11 +12,18 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { render } from 'vitest-browser-react';
 import { createElement } from 'react';
+import { hydrateRoot } from 'react-dom/client';
+import { renderToString } from 'react-dom/server';
 import { Session } from '@svedit/core';
 import { document_schema } from '@svedit/demo-shared/src/demo_schema.js';
 import { app_config } from '../routes/demo_config.js';
 import SveditContextProbe from './testing_components/SveditContextProbe.js';
 import SveditTest from './testing_components/SveditTest.js';
+import TogglingStory from './testing_components/TogglingStory.js';
+import PairNode from './testing_components/PairNode.js';
+import SuspendingStory, { gate } from './testing_components/SuspendingStory.js';
+import { pair_schema, pair_document } from '@svedit/demo-shared/src/pair_fixture.js';
+import create_test_session from './create_test_session.js';
 import { settle, make_story_session, find_buttons_array } from './test_utils.js';
 import type { Document } from '../lib/types.js';
 import {
@@ -437,5 +444,236 @@ describe('Anchor names', () => {
 		expect(has_anchor(node_el(container, last))).toBe(true);
 		expect(has_anchor(text_el(container, last))).toBe(true);
 		expect(gap_el(container, last)?.classList.contains('positioned')).toBe(true);
+	});
+});
+
+describe('A node selection over a long array', () => {
+	beforeEach(() => {
+		window.scrollTo(0, 0);
+	});
+
+	it('marks every selected node, and names the near ones and both of its ends', async () => {
+		const LONG = 400;
+		const session = make_paragraph_session(LONG);
+		const { container } = await render(createElement(SveditTest, { session }));
+		await settle_scroll();
+		session.selection = {
+			type: 'node',
+			path: ['page_1', 'body'],
+			anchor_offset: 0,
+			focus_offset: LONG
+		};
+		await settle_scroll();
+		const selected = (index: number) => node_el(container, index)!.hasAttribute('data-selected');
+		// Near or far: a consumer's CSS reads the attribute of a node off screen too
+		for (let index = 0; index < LONG; index++) expect(selected(index), `node ${index}`).toBe(true);
+		// The last node ends the selection, and is named wherever it is
+		expect(far(node_el(container, LONG - 1))).toBe(true);
+		expect(has_anchor(node_el(container, LONG - 1))).toBe(true);
+		// A selected node between the ends is named only near the viewport
+		expect(far(node_el(container, 200))).toBe(true);
+		expect(has_anchor(node_el(container, 200))).toBe(false);
+		// The gaps at both ends keep their box
+		expect(gap_el(container, 0)?.classList.contains('selection-endpoint')).toBe(true);
+		expect(gap_el(container, LONG)?.classList.contains('selection-endpoint')).toBe(true);
+		expect(gap_el(container, 200)?.classList.contains('selection-endpoint')).toBe(false);
+		// A selection that shrinks leaves the nodes it no longer holds
+		session.selection = {
+			type: 'node',
+			path: ['page_1', 'body'],
+			anchor_offset: 201,
+			focus_offset: 203
+		};
+		await settle_scroll();
+		expect(selected(200)).toBe(false);
+		expect(selected(201)).toBe(true);
+		expect(selected(202)).toBe(true);
+		expect(selected(203)).toBe(false);
+		expect(gap_el(container, 0)?.classList.contains('selection-endpoint')).toBe(false);
+		expect(gap_el(container, 201)?.classList.contains('selection-endpoint')).toBe(true);
+		expect(gap_el(container, 203)?.classList.contains('selection-endpoint')).toBe(true);
+		for (let index = 0; index < LONG; index++)
+			expect(selected(index), `node ${index}`).toBe(index === 201 || index === 202);
+		// A selection that leaves the array leaves no node marked
+		session.selection = {
+			type: 'text',
+			path: ['page_1', 'body', 2, 'content'],
+			anchor_offset: 0,
+			focus_offset: 0
+		};
+		await settle_scroll();
+		expect(container.querySelectorAll('[data-selected]').length).toBe(0);
+	});
+});
+
+describe('A node array put back into the page', () => {
+	it('carries the node selection it lies in', async () => {
+		const session = make_story_session(6, {
+			node_components: { ...app_config.node_components, story: TogglingStory }
+		});
+		const { container } = await render(createElement(SveditTest, { session }));
+		await settle();
+		session.selection = {
+			type: 'node',
+			path: ['page_1', 'body', 0, 'buttons'],
+			anchor_offset: 1,
+			focus_offset: 4
+		};
+		await settle();
+		const marks = () => [
+			container.querySelectorAll('[data-type="node"][data-selected]').length,
+			container.querySelectorAll('.node-gap.selection-endpoint').length
+		];
+		expect(marks()).toEqual([3, 2]);
+		const toggle = container.querySelector<HTMLElement>('.toggle')!;
+		toggle.click();
+		await settle();
+		expect(marks()).toEqual([0, 0]);
+		// The selection did not change, so the array is told nothing on its way back
+		toggle.click();
+		await settle();
+		expect(marks()).toEqual([3, 2]);
+	});
+});
+
+describe('A node selection that moves between arrays', () => {
+	const marks = (container: HTMLElement, array_id: string) => [
+		Array.from(
+			container.querySelectorAll(
+				`[data-array-id="${array_id}"] > [data-type="node"][data-selected]`
+			),
+			(el) => el.id
+		),
+		container.querySelectorAll(`[data-array-id="${array_id}"] > .node-gap.selection-endpoint`)
+			.length
+	];
+
+	it('leaves no mark in the other copy of a shared node', async () => {
+		const session = create_test_session();
+		const { container } = await render(createElement(SveditTest, { session }));
+		await settle();
+		// The story is in the body twice, each copy with its own array of one button
+		const select = (copy: number) => {
+			session.selection = {
+				type: 'node',
+				path: ['page_1', 'body', copy, 'buttons'],
+				anchor_offset: 0,
+				focus_offset: 1
+			};
+		};
+		select(1);
+		await settle();
+		expect(marks(container, 'story_1__buttons')).toEqual([[], 0]);
+		expect(marks(container, 'story_1__1__buttons')).toEqual([['button_1__1'], 2]);
+		select(0);
+		await settle();
+		expect(marks(container, 'story_1__buttons')).toEqual([['button_1'], 2]);
+		expect(marks(container, 'story_1__1__buttons')).toEqual([[], 0]);
+		session.selection = {
+			type: 'text',
+			path: ['page_1', 'body', 0, 'title'],
+			anchor_offset: 0,
+			focus_offset: 0
+		};
+		await settle();
+		expect(marks(container, 'story_1__buttons')).toEqual([[], 0]);
+		expect(marks(container, 'story_1__1__buttons')).toEqual([[], 0]);
+	});
+
+	it('leaves no mark in the other array of one node', async () => {
+		const session = new Session(
+			pair_schema,
+			pair_document() as never,
+			{
+				...app_config,
+				node_components: { ...app_config.node_components, pair: PairNode }
+			} as never
+		);
+		const { container } = await render(createElement(SveditTest, { session }));
+		await settle();
+		const select = (property: string) => {
+			session.selection = {
+				type: 'node',
+				path: ['page_1', 'body', 0, property],
+				anchor_offset: 0,
+				focus_offset: 2
+			};
+		};
+		select('second');
+		await settle();
+		expect(marks(container, 'pair_1__first')).toEqual([[], 0]);
+		expect(marks(container, 'pair_1__second')).toEqual([['b_0', 'b_1'], 2]);
+		select('first');
+		await settle();
+		expect(marks(container, 'pair_1__first')).toEqual([['a_0', 'a_1'], 2]);
+		expect(marks(container, 'pair_1__second')).toEqual([[], 0]);
+		session.selection = null;
+		await settle();
+		expect(marks(container, 'pair_1__first')).toEqual([[], 0]);
+		expect(marks(container, 'pair_1__second')).toEqual([[], 0]);
+	});
+});
+
+describe('A node selection read while React renders', () => {
+	const story_selection = {
+		type: 'node' as const,
+		path: ['page_1', 'body', 0, 'buttons'],
+		anchor_offset: 1,
+		focus_offset: 4
+	};
+
+	it('is not kept from a render that suspended', async () => {
+		const session = make_story_session(6, {
+			node_components: { ...app_config.node_components, story: SuspendingStory }
+		});
+		const { container } = await render(createElement(SveditTest, { session }));
+		await settle();
+		session.selection = story_selection;
+		await settle();
+		expect(container.querySelectorAll('[data-type="node"][data-selected]').length).toBe(3);
+		const toggle = container.querySelector<HTMLElement>('.toggle')!;
+		toggle.click();
+		await settle();
+		// The array renders again beside a sibling that suspends, with the
+		// selection still on its buttons, and that render is thrown away
+		let open_gate = () => {};
+		gate.pending = new Promise((resolve) => (open_gate = resolve));
+		toggle.click();
+		await settle();
+		session.selection = null;
+		await settle();
+		gate.pending = null;
+		open_gate();
+		// React holds a retry back for a moment after showing a fallback
+		await settle({ rafs: 3, ms: 800 });
+		expect(find_buttons_array(container)).not.toBeNull();
+		expect(container.querySelectorAll('[data-selected]').length).toBe(0);
+		expect(container.querySelectorAll('.node-gap.selection-endpoint').length).toBe(0);
+	});
+
+	it('hydrates the server markup of a node selection without a mismatch', async () => {
+		const session = make_story_session(6);
+		session.selection = story_selection;
+		const element = createElement(SveditTest, { session });
+		const container = document.createElement('div');
+		document.body.append(container);
+		container.innerHTML = renderToString(element);
+		expect(container.querySelectorAll('[data-type="node"][data-selected]').length).toBe(3);
+		const errors: unknown[][] = [];
+		const console_error = console.error;
+		console.error = (...args: unknown[]) => void errors.push(args);
+		const root = hydrateRoot(container, element, {
+			onRecoverableError: (error) => void errors.push([error])
+		});
+		try {
+			await settle();
+			expect(errors).toEqual([]);
+			expect(container.querySelectorAll('[data-type="node"][data-selected]').length).toBe(3);
+			expect(container.querySelectorAll('.node-gap.selection-endpoint').length).toBe(2);
+		} finally {
+			console.error = console_error;
+			root.unmount();
+			container.remove();
+		}
 	});
 });

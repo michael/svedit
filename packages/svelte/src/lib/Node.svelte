@@ -52,8 +52,10 @@
 	// styles). Inherited, so a component can move the reference box to a
 	// descendant.
 	const anchor_vars = (name: string) => `--node-anchor: --n-${name}; --node-box: --box-${name};`;
-	// Marks the node inside a node selection, whose native highlight is hidden
-	let selected = $derived(!!pin && svedit.visibility_registry.is_selected(pin));
+	// Marks the node inside a node selection, whose native highlight is
+	// hidden. Read from the node's array by key, so a node selection moving
+	// in a large array updates only the nodes entering or leaving it.
+	let selected = $derived(!!pin && node_array!.items.is_selected(pin));
 	// A selected node gets its selection frame while it is named
 	$effect(() => {
 		if (!selected || !anchored) return;

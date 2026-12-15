@@ -158,7 +158,7 @@ export type NodeArrayRenderContext = {
 	 * no array holds the selection
 	 */
 	active: boolean;
-	/** Whether a node selection endpoint lies at an offset (reactive per offset) */
+	/** Whether a node selection endpoint lies at an offset (reactive per gap, kept by the key of the item after it) */
 	is_endpoint: (offset: number) => boolean;
 	/** Whether the node at an index is the last one (reactive per index) */
 	is_last: (node_index: number) => boolean;

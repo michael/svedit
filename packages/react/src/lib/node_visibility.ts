@@ -63,13 +63,21 @@ import {
 	active_arrays,
 	array_id_of,
 	flow_axis_of,
-	get_selection_pins,
+	get_anchor_pins,
+	node_selection_marks,
 	owner_name_of,
 	selection_array_paths
 } from '@svedit/core';
 import { Store } from './reactive.js';
 import type { NodeRenderContext } from './types.js';
-import type { DocumentPath, FlowAxis, NameSource, Selection, SelectionPin } from '@svedit/core';
+import type {
+	DocumentPath,
+	FlowAxis,
+	NameSource,
+	NodeSelectionMarks,
+	Selection,
+	SelectionPin
+} from '@svedit/core';
 import type { Listener, Subscribable } from '@svedit/core';
 
 /** Nodes within this distance (px) of the viewport count as near. */
@@ -213,6 +221,21 @@ export class NodeArrayState {
 	}
 }
 
+/** The context a registry reads the session from, which a new session replaces in place. */
+type MarksSource = {
+	session: NameSource & {
+		selection?: Selection | null;
+		doc?: unknown;
+		subscribe?: (listener: () => void) => () => void;
+	};
+};
+
+// The key a gap's endpoint is told under. Item keys repeat across arrays
+// (EMPTY_KEY), so the array's id is part of it.
+function endpoint_name(array_id: string, key: string): string {
+	return `${array_id} ${key}`;
+}
+
 type NodeRegistration = { array: NodeArrayState | null; key: string; near: boolean };
 
 /**
@@ -240,8 +263,74 @@ class VisibilityRegistry {
 	 */
 	edge_map: Map<string, EdgeState> = new Map();
 
-	/** Notifies the item keys whose pin changed, see is_pinned. */
+	/** Notifies the item keys whose pin changed (see is_pinned), and those a node selection left or entered. */
 	pins = new Store();
+	/**
+	 * Notifies the gaps that took or lost an endpoint of a node selection,
+	 * each by the key `endpoint_source` subscribes it under
+	 */
+	endpoints = new Store();
+
+	// The session whose selection and document say what is marked
+	#source: MarksSource;
+	// The marks of a selection and document, kept while both are the same
+	#marks_of: { selection: unknown; doc: unknown; marks: NodeSelectionMarks } | null = null;
+	// The marks the components were last told of, see sync_selection_marks
+	#told: NodeSelectionMarks | null = null;
+
+	constructor(source: MarksSource) {
+		this.#source = source;
+	}
+
+	/**
+	 * What the node selection marks (see core's node_selection_marks): a pure
+	 * read of the session's selection and document, so a component that asks
+	 * while it mounts, hydrates or renders on the server gets what the
+	 * session says, whatever rendered before.
+	 */
+	#marks(): NodeSelectionMarks {
+		const session = this.#source.session;
+		const selection = session.selection ?? null;
+		const doc = session.doc;
+		const kept = this.#marks_of;
+		if (kept && kept.selection === selection && kept.doc === doc) return kept.marks;
+		const marks = node_selection_marks(selection, session, EMPTY_KEY);
+		this.#marks_of = { selection, doc, marks };
+		return marks;
+	}
+
+	/** Whether the gap before the item `key` of the array holds an endpoint of a node selection. */
+	is_selection_endpoint(array_id: string, key: string): boolean {
+		const marks = this.#marks();
+		return marks.array_id === array_id && marks.endpoints.includes(key);
+	}
+
+	/** What wakes the gap before the item `key` of the array when is_selection_endpoint changes. */
+	endpoint_source(array_id: string, key: string): Subscribable {
+		return keyed_source(this.endpoints, endpoint_name(array_id, key));
+	}
+
+	/**
+	 * Wakes the nodes and gaps whose mark changed since they were last told:
+	 * a selection that moves wakes what it leaves and enters, and nothing
+	 * else. Called when the session changes.
+	 */
+	sync_selection_marks(): void {
+		const marks = this.#marks();
+		const told = this.#told;
+		this.#told = marks;
+		if (!told || told === marks) return;
+		this.pins.batch(() => {
+			for (const key of told.selected) if (!marks.selected.has(key)) this.pins.notify(key);
+			for (const key of marks.selected) if (!told.selected.has(key)) this.pins.notify(key);
+		});
+		this.endpoints.batch(() => {
+			for (const side of [told, marks]) {
+				if (side.array_id === null) continue;
+				for (const key of side.endpoints) this.endpoints.notify(endpoint_name(side.array_id, key));
+			}
+		});
+	}
 
 	// Near indexes and change notifiers per array path, read by gaps and markers
 	#array_indices: Map<string, Set<number>> = new Map();
@@ -381,8 +470,7 @@ class VisibilityRegistry {
 	 * it holds or borders the selection, or ends a node selection (see SelectionPin).
 	 */
 	is_pinned(key: string): boolean {
-		const pin = this.#pinned.get(key);
-		return pin !== undefined && pin !== 'selected';
+		return this.#pinned.has(key);
 	}
 
 	/**
@@ -413,8 +501,7 @@ class VisibilityRegistry {
 
 	/** Whether the item (by its key) is inside a node selection. */
 	is_selected(key: string): boolean {
-		const pin = this.#pinned.get(key);
-		return pin === 'selected' || pin === 'selected_end';
+		return this.#marks().selected.has(key);
 	}
 
 	/**
@@ -448,7 +535,7 @@ class VisibilityRegistry {
 
 	/** Pins the items holding or containing the selection, see is_pinned. */
 	pin_selection(selection: Selection | null, source: NameSource): void {
-		const pins = get_selection_pins(selection, source);
+		const pins = get_anchor_pins(selection, source);
 		const changed: string[] = [];
 		for (const key of this.#pinned.keys()) if (!pins.has(key)) changed.push(key);
 		for (const [key, pin] of pins) if (this.#pinned.get(key) !== pin) changed.push(key);
@@ -882,7 +969,7 @@ class VisibilityRegistry {
  */
 export function useNodeVisibility(
 	svedit: {
-		session: NameSource & {
+		session: MarksSource['session'] & {
 			config?: { view_classes?: boolean; visibility_culling?: boolean };
 		};
 		visibility_registry?: VisibilityRegistryApi;
@@ -891,7 +978,7 @@ export function useNodeVisibility(
 	inputs: { doc: unknown; selection: Selection | null; editable: boolean }
 ): VisibilityRegistryApi {
 	const [registry] = useState(() => {
-		const registry = new VisibilityRegistry();
+		const registry = new VisibilityRegistry(svedit);
 		registry.view_classes = svedit.session?.config?.view_classes !== false;
 		registry.visibility_culling = svedit.session?.config?.visibility_culling !== false;
 		return registry;
@@ -932,6 +1019,14 @@ export function useNodeVisibility(
 		};
 	}, [registry]);
 
+	// The nodes and gaps a node selection marks are told as the session
+	// changes, ahead of the render that writes the DOM selection
+	const session = svedit.session;
+	useEffect(() => {
+		registry.sync_selection_marks();
+		return session.subscribe?.(() => registry.sync_selection_marks());
+	}, [registry, session]);
+
 	// The nodes along the selection can change without the selection (e.g.
 	// `session.doc = ...`). Pinned before paint, so the nodes re-render with
 	// their names in the same frame.
@@ -957,6 +1052,9 @@ export type VisibilityRegistryApi = {
 	get_array_indices(array_path_str: string): Set<number>;
 	get_array_store(array_path_str: string): Store;
 	is_pinned(key: string): boolean;
+	endpoints: Store;
+	is_selection_endpoint(array_id: string, key: string): boolean;
+	endpoint_source(array_id: string, key: string): Subscribable;
 	frames_store: Store;
 	readonly selection_frames: string[];
 	frame_selected(name: string): () => void;
