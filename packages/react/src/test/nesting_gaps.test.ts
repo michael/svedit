@@ -108,6 +108,19 @@ describe('gaps of nested arrays', () => {
 		all_shown('caret in the buttons');
 	});
 
+	it('widens the hit area of a nested edge to cover the gap around it', async () => {
+		const { container } = await setup();
+		// Half of what the band (8px) lacks to the smallest gap between two nodes (16px)
+		const widened = (path: DocumentPath, offset: number) =>
+			getComputedStyle(
+				gap_at(container, path, offset)!.querySelector('.svedit-selectable')!,
+				'::after'
+			).top;
+		expect(widened(LIST, 0), 'before the first list item').toBe('-4px');
+		expect(widened(LIST, 2), 'after the last list item').toBe('-4px');
+		expect(widened(BODY, 0), 'a top-level edge').toBe('0px');
+	});
+
 	it('keeps a nested edge gap to a narrow band, and a top-level edge as it is', async () => {
 		const { session, container } = await setup();
 		const edges = () => ({

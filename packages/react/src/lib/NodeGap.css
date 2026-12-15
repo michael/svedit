@@ -183,14 +183,21 @@
 /* The edge gap of a nested array, where an array around it flows the
    same way (the flags are counted in svedit-nesting.css): it shares its
    seam with a gap of that array. Its hit area and its marker keep to a
-   narrow band at its own node, which leaves the rest of the seam, and
-   the text beside it, to the gap around it, and draws its line no
-   further from its node than that gap's line. Asked of the layout as it
-   is now, so an array that turns from a row into a column at a
-   breakpoint changes sides with it. */
+   narrow band at its own node, which draws its line no further from its
+   node than that gap's line. The hit area is then widened on both sides
+   (--_hw, on its ::after) to the size of the smallest gap between two
+   nodes, so it covers the gap around it: along a shared line only the
+   place along the line decides which array a press takes, not how
+   exactly the press meets the line. Asked of the layout as it is now,
+   so an array that turns from a row into a column at a breakpoint
+   changes sides with it. */
 @container style(--row: 0) and style(--_svedit-in-column: 1) {
 	:where(.node-gap.positioned:is(.gap-before, .last):not(.empty)) {
 		--_eg: var(--node-caret-nested-edge-gap, 8px);
+		--_hw: max(
+			0px,
+			(var(--node-caret-gap-min-size, 16px) - var(--node-caret-nested-edge-gap, 8px)) / 2
+		);
 	}
 	:where(.gap-marker.gap-edge) {
 		--_gm: var(--node-caret-nested-edge-gap, 8px);
@@ -199,6 +206,10 @@
 @container style(--row: 1) and style(--_svedit-in-row: 1) {
 	:where(.node-gap.positioned:is(.gap-before, .last):not(.empty)) {
 		--_eg: var(--node-caret-nested-edge-gap, 8px);
+		--_hw: max(
+			0px,
+			(var(--node-caret-gap-min-size, 16px) - var(--node-caret-nested-edge-gap, 8px)) / 2
+		);
 	}
 	:where(.gap-marker.gap-edge) {
 		--_gm: var(--node-caret-nested-edge-gap, 8px);
@@ -311,6 +322,16 @@
 		calc(var(--_x-t) + var(--_C) * 9999999px)
 	);
 	bottom: min(calc(var(--_s-t) + var(--_R) * 9999999px), calc(var(--_x-b) + var(--_C) * 9999999px));
+}
+
+/* A nested edge's hit area, widened by --_hw along the flow on both
+   sides (see the band of a nested edge above). A box of its own, so
+   the widening follows the hit area wherever the layout has put it.
+   Zero, and so no box beyond the hit area, everywhere else. */
+.node-gap.positioned .svedit-selectable::after {
+	content: '';
+	position: absolute;
+	inset: calc(var(--_hw, 0px) * var(--_C) * -1) calc(var(--_hw, 0px) * var(--_R) * -1);
 }
 
 /* After last node: col extends down, row spans the cross axis. top
