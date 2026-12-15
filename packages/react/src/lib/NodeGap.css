@@ -464,10 +464,10 @@
 	/* Deeper arrays on top, so a nested array's gaps stay above the nodes
 	   its outer arrays lift. */
 	z-index: calc(var(--node-caret-gap-z-index, 1) + var(--svedit-depth));
-	/* The cursor of the editing surface around it: a gap places a caret,
-	   and a row of gaps (tabs, a deck, a grid) would otherwise switch the
-	   cursor every few pixels as the pointer crosses it. */
-	cursor: text;
+	/* The arrow, not the text cursor of the editing surface around it:
+	   gap lines of nested arrays lie a few pixels apart, and the arrow
+	   has a tip to aim with, where the text cursor has no clear point. */
+	cursor: default;
 }
 
 .node-gap.positioned .svedit-selectable[data-sent-to-back] {
