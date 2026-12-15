@@ -359,7 +359,7 @@ Or references:
 - `node`: References a single node (e.g. an image node can reference a global asset node)
 - `node_array`: References a sequence of nodes (e.g. page.body references paragraph and list nodes)
 
-`node_array` properties use `node_types` for the child node types they can contain, plus optional `mark_types` for marks that can wrap ranges of child nodes and optional `annotation_types` for overlay annotations. Optional `min_items` and `max_items` limit how many nodes the array holds (see [Cardinality](#cardinality)).
+`node_array` properties use `node_types` for the child node types they can contain, plus optional `mark_types` for marks that can wrap ranges of child nodes and optional `annotation_types` for overlay annotations.
 
 `node_types` (of a `node` or a `node_array` property) may only list types that are placed as nodes: document, block and text types. Mark and annotation types are applied over ranges and belong in `mark_types` or `annotation_types`; `validate_document_schema` throws when `node_types` lists one.
 
@@ -453,54 +453,6 @@ const document_schema = {
 Mark types are defined as nodes with `kind: 'mark'`, annotation types as nodes with `kind: 'annotation'`. Simple marks like `strong` and `emphasis` have no properties, while marks like `link` can carry data (e.g. `href`). Each `text` or `node_array` property specifies which types are allowed via `mark_types` and `annotation_types` — this lets you control formatting per property (e.g. allow bold and links in body text, but only emphasis in titles). `mark_types` may only reference `kind: 'mark'` node types and `annotation_types` only `kind: 'annotation'` node types.
 
 Wrap the schema in `define_document_schema(...)` to get a schema-typed `Session<typeof document_schema>`, so `session.get(path)` results can be annotated with your own node types (see the `Nodes` helper type in the shared `demo_schema.ts`).
-
-### Cardinality
-
-A `node_array` property can limit how many nodes it holds with `min_items` and `max_items`:
-
-```js
-hero: {
-	kind: 'block',
-	properties: {
-		// An optional slot: empty or one node
-		media: { type: 'node_array', node_types: ['image', 'video'], max_items: 1 },
-		// A required slot: exactly one node
-		caption: { type: 'node_array', node_types: ['paragraph'], min_items: 1, max_items: 1 },
-		// One to three chips
-		chips: { type: 'node_array', node_types: ['chip'], default_node_type: 'chip', min_items: 1, max_items: 3 }
-	}
-}
-```
-
-Every editing operation checks the array's resulting length before it changes anything, and refuses when the result would break the limits:
-
-- `tr.delete_selection()` does not delete nodes below `min_items`. Backspace and Forward Delete at a text node boundary do not join text nodes in an array at its minimum, and the caret stays where it is.
-- `tr.insert_nodes()` returns `false` and leaves the transaction (document and `tr.selection`) unchanged when the array would exceed `max_items`. A replace (inserting over selected nodes) is judged on its net result, so the only node of a `min_items: 1, max_items: 1` slot can be swapped. A refused insert leaves the nodes you created for it in the transaction, so check for room first with `can_insert_nodes(tr)` and check the result before you go on, for example before setting a selection in an inserter.
-- `break_text_node` and `join_text_node` return `false` before they split or merge; `insert_default_node` returns `false` without running the inserter.
-- `BreakTextNodeCommand` and `InsertDefaultNodeCommand` are disabled in a full array.
-- A node paste that does not fit falls back to the next ancestor insert caret, as it does for a node type the array does not allow. When no ancestor fits, nothing is pasted and no history entry is added.
-- A pasted node brings its own node arrays, and they must keep to their limits in the target schema too. A node whose nested arrays don't fit is not pasted (the ancestor carets are tried the same way).
-- Schema defaults leave node arrays empty, so a type with a `min_items` above 0 (such as `hero` above, through its `caption`) needs an inserter in `config.inserters`. `get_default_construction_error` reports it (and so does `check_config_completeness` when the type is the default node type of an array), and `insert_node_of_type` throws without one.
-- `tr.fits(path, length)` answers whether the node array at `path` may change to `length` nodes; `fits_cardinality(definition, length, current_length)` does the same for a property definition such as `session.inspect(path)`.
-
-The limits are not checked when a document is loaded, and `tr.set(path, { nodes })` bypasses them: only the editing operations above enforce them. An array that is already out of range can still be edited towards its limits: a change is refused only when it breaks a limit and moves no closer to it, so an empty array with `min_items: 2` can be filled one node at a time, and an array of five nodes with `max_items: 3` can be deleted down to three.
-
-#### Cardinality in the view
-
-A full node array (it holds `max_items` nodes) offers no insertion point: its node gaps have no hit area and its gap markers are hidden, so a click or arrow key can't put a node caret where nothing can be inserted. The one exception is a gap that holds a node selection endpoint (a node caret, or the start or end of a node selection, for example after Escape selected the array's nodes): it keeps its box so the browser never moves the selection out of it, and its marker keeps showing the caret.
-
-The node array element carries two classes you can style:
-
-- `is-full` while the array holds `max_items` nodes (or more)
-- `at-min` while it holds `min_items` nodes (or fewer), so it can't lose a node
-
-```css
-.chips.at-min .chip-remove {
-	display: none;
-}
-```
-
-Custom gap components get the same information: `system_components.node_gap` and `system_components.node_gap_markers` receive a `full` prop (`true` while the array is full). A custom gap should render no hit area when `full` is set, unless it holds a node selection endpoint; the default `NodeGap` does this with the `.full` class and the rule `.node-gap.full:not(.selection-endpoint) .svedit-selectable { display: none; }`. The default `NodeGapMarkers` hides every marker of a full array except the active one, which carries the caret.
 
 ## Document
 
@@ -738,11 +690,9 @@ const session_config = {
 	// schema defaults are not enough
 	inserters: {
 		paragraph: (tr, content = { content: '', marks: [], annotations: [] }) => {
-			// Refuse without creating a node when the array is full (max_items)
-			if (!can_insert_nodes(tr)) return false;
 			const paragraph_id = tr.generate_id();
 			tr.create({ id: paragraph_id, type: 'paragraph', content });
-			if (tr.insert_nodes([paragraph_id]) === false) return false;
+			tr.insert_nodes([paragraph_id]);
 			// insert_nodes leaves a node selection after the new node: put the caret into it
 			tr.set_selection({
 				type: 'text',
@@ -771,10 +721,10 @@ const session_config = {
 
     `.svedit` is `position: relative`, so it is the containing block of everything rendered inside it, your overlays included. Absolutely positioned overlays resolve percentage insets and `position-try` / `position-area` fallbacks against the editor's box, not the viewport, and in a scrolling pane they scroll with the content. `.svedit` does not create a stacking context, so an overlay's `z-index` still competes with the rest of your page. Use `position: fixed` for an overlay that should be placed relative to the viewport.
 
-  - `node_gap`, `node_gap_markers`, `node_selection_markers` — Override the default system components if you need custom visuals for node gaps or selection indicators. See also [Mastering contenteditable](#mastering-contenteditable). Both gap components receive a `full` prop while the array is full (see [Cardinality in the view](#cardinality-in-the-view)). A gap that holds an endpoint of a node selection carries the class `selection-endpoint` and keeps a 0×0 box even while culled, because the browser moves a selection endpoint out of a `display: none` element on the next drag or shift+click. A custom `node_gap` that culls must keep such a gap rendered (a 0×0 box is enough). In Svelte and Vue a custom gap finds the array's node selection in the `node_array_meta` context (`node_selection`); React passes `is_selection_endpoint` as a prop. A custom gap or marker also registers its element with the editor, the way the default components do (`register_gap` and `register_marker` on the editor context's `dom_index`): the selection mapping finds a gap through that registration, and by the classes `node-gap` and `gap-marker`.
+  - `node_gap`, `node_gap_markers`, `node_selection_markers` — Override the default system components if you need custom visuals for node gaps or selection indicators. See also [Mastering contenteditable](#mastering-contenteditable). A gap that holds an endpoint of a node selection carries the class `selection-endpoint` and keeps a 0×0 box even while culled, because the browser moves a selection endpoint out of a `display: none` element on the next drag or shift+click. A custom `node_gap` that culls must keep such a gap rendered (a 0×0 box is enough). In Svelte and Vue a custom gap finds the array's node selection in the `node_array_meta` context (`node_selection`); React passes `is_selection_endpoint` as a prop. A custom gap or marker also registers its element with the editor, the way the default components do (`register_gap` and `register_marker` on the editor context's `dom_index`): the selection mapping finds a gap through that registration, and by the classes `node-gap` and `gap-marker`.
   - `node_gap_tools` — A component rendered inside the active node gap marker, next to the caret. Use it for gap-scoped tools like an insert button: it inherits the `--row` orientation variable from the node array, and it appears and disappears together with the caret. Receives `{ path, offset, is_first, is_last }` (see the `NodeGapToolsProps` type). The marker has `pointer-events: none`, so interactive tools must set `pointer-events: auto`. See `GapInsertTool` in the demos.
 
-- **`inserters`** - Optional functions that create blank nodes of a type and set up the selection. A type without an inserter is built from its schema defaults (`insert_node_of_type`): a text node gets the caret at its start, any other node is left selected. Write an inserter only when defaults are not enough, for example to seed a container with a first child or to put the caret somewhere else. An inserter is called with `(tr, content?)` at a node selection; it may return `false` to refuse, and should then leave the transaction unchanged (check `can_insert_nodes(tr)` before creating nodes, and the result of `tr.insert_nodes`). `insert_default_node`, `break_text_node` and `insert_node_of_type` all go through it. Without an inserter, `break_text_node` splits only into a text node: if the array's default type is not a text node, the break returns `false`, because the text after the caret would have nowhere to go. A type that schema defaults can't build (for example a `node` property or a `datetime` without a `default`) needs an inserter; inserting it without one throws an error naming `config.inserters['<type>']`, before anything changes. Use `is_node_type_insertable(schema, config, type)` to show insert UI only for types that can be inserted, and [`check_config_completeness`](#checking-a-config-for-completeness) to find types that need one.
+- **`inserters`** - Optional functions that create blank nodes of a type and set up the selection. A type without an inserter is built from its schema defaults (`insert_node_of_type`): a text node gets the caret at its start, any other node is left selected. Write an inserter only when defaults are not enough, for example to seed a container with a first child or to put the caret somewhere else. An inserter is called with `(tr, content?)` at a node selection; it may return `false` to refuse, and should then leave the transaction unchanged. `insert_default_node`, `break_text_node` and `insert_node_of_type` all go through it. Without an inserter, `break_text_node` splits only into a text node: if the array's default type is not a text node, the break returns `false`, because the text after the caret would have nowhere to go. A type that schema defaults can't build (for example a `node` property or a `datetime` without a `default`) needs an inserter; inserting it without one throws an error naming `config.inserters['<type>']`, before anything changes. Use `is_node_type_insertable(schema, config, type)` to show insert UI only for types that can be inserted, and [`check_config_completeness`](#checking-a-config-for-completeness) to find types that need one.
 - **`create_commands_and_keymap`** - Factory function that creates commands and keybindings for an editor instance
 - **`handle_media_paste(session, pasted_media)`** - Optional handler for pasted files. You can upload/process files, replace an existing media property, or return a node payload to insert new content. (`handle_image_paste` is still accepted as a legacy alias.)
 - **`handle_property_deletion(tr, path)`** - Optional handler called when deleting/cutting a property selection. Use it to define app-specific reset behavior on the transaction (for example clearing an image property or resetting a referenced media node).
@@ -821,7 +771,7 @@ expect(check_config_completeness(document_schema, app_config)).toEqual([]);
 Related helpers:
 
 - `validate_config_components(schema, config)` - The check the `Session` runs itself (an annotation type must not have a component); throws.
-- `is_node_type_insertable(schema, config, type)` - True when the config has an inserter for the type or schema defaults build a valid node of it. Room in a particular array is a separate check (`can_insert_nodes`).
+- `is_node_type_insertable(schema, config, type)` - True when the config has an inserter for the type or schema defaults build a valid node of it.
 - `get_default_construction_error(schema, type)` - Why schema defaults can't build a valid node of the type, or `null` when they can.
 
 ### Adding a node type
@@ -831,7 +781,7 @@ A new node type touches the schema, one component per binding you ship, and only
 1. **Schema.** Add the type with its `kind` (see [Choosing between `text` and `block`](#choosing-between-text-and-block)) and properties. Give properties an explicit `default` where the built-in one would be invalid.
 2. **Placement.** Add the type to the `node_types` of every node array (or `node` property) that may hold it. Set `default_node_type` there if Enter should create it.
 3. **Component.** Write a node component that wraps its content in `<Node>` (see [Node components](#node-components)) and register it in `config.node_components`.
-4. **Inserter, only if needed.** Without one, the node is built from schema defaults. Add `config.inserters[type]` when it needs a first child, a different selection, or a property that has no usable default. Check for room with `can_insert_nodes(tr)` and return `false` when there is none.
+4. **Inserter, only if needed.** Without one, the node is built from schema defaults. Add `config.inserters[type]` when it needs a first child, a different selection, or a property that has no usable default.
 5. **Optional extras.** An `html_paste` mapping for pasted HTML, an `html_exporters` entry for copied rich text, and commands or keymap entries in `create_commands_and_keymap`.
 6. **Check.** `check_config_completeness(schema, config)` returns no warnings once the type renders, is reachable and can be inserted.
 
@@ -1421,16 +1371,15 @@ Svedit provides several core transforms in [`packages/core/src/lib/transforms.ts
 
 - `break_text_node(tr)` - Split a text node at the caret position
 - `join_text_node(tr)` - Join current text node with the previous one
-- `insert_default_node(tr)` - Insert the node array's default node type at a collapsed node caret. Returns `false` when the array has no default node type (several `node_types` and no `default_node_type`) or no room
-- `insert_node_of_type(tr, type, content?)` - Insert a node of `type` at the current node selection, replacing selected nodes, through the type's inserter or from schema defaults. Returns `false` without any change when the selection is not a node selection, the array does not allow the type or is full (`max_items`)
+- `insert_default_node(tr)` - Insert the node array's default node type at a collapsed node caret. Returns `false` when the array has no default node type (several `node_types` and no `default_node_type`)
+- `insert_node_of_type(tr, type, content?)` - Insert a node of `type` at the current node selection, replacing selected nodes, through the type's inserter or from schema defaults. Returns `false` without any change when the selection is not a node selection or the array does not allow the type
 - `insert_default_node_before(tr)` - Insert the node array's default node before the node that owns the text selection (a paragraph, a list item, or a story whose title holds the caret), without splitting or changing that node
 - `type_into_new_node(tr)` - At a collapsed node caret, insert the array's default node and put the text caret at the start of its first text property, ready for `tr.insert_text()`. Returns `false` when no such node fits there or it has no text property; discard the transaction then
 - `exit_break(tr)` - Leave nested content: insert the default node of the outermost node array on the selection path right after the node holding the selection there (a paragraph after the list from inside a list item, after the story from its title or a button), and move the caret into it. Text is not split
-- `can_insert_nodes(tr, count?)` - Whether the current node selection can take `count` (default 1) new nodes under the array's `max_items` / `min_items`. An inserter that creates nodes should call it first, so a refusal creates no orphan nodes
 - `get_exit_break_caret(target, selection)` / `get_node_insert_caret_before(target, selection)` - The node carets `exit_break` and `insert_default_node_before` insert at, or `null`; `target` is a `Session` or a `Transaction`
 - `set_properties(tr, path, properties)` - Set several properties of a node at once (a helper that returns nothing)
 
-`exit_break` and `insert_default_node_before` return `false` without any change, and leave the selection where it was, when there is no target node array, the array has no default node type, or it is full.
+`exit_break` and `insert_default_node_before` return `false` without any change, and leave the selection where it was, when there is no target node array or the array has no default node type.
 
 ### Composability
 
@@ -1453,7 +1402,7 @@ You're encouraged to write custom transforms for your application's specific nee
 function insert_heading(tr) {
 	const selection = tr.selection;
 
-	if (selection?.type !== 'node' || !can_insert_nodes(tr)) return false;
+	if (selection?.type !== 'node') return false;
 
 	// Create and insert a heading node
 	const heading_id = tr.generate_id();
@@ -1462,8 +1411,9 @@ function insert_heading(tr) {
 		type: 'heading',
 		content: { content: '', marks: [], annotations: [] }
 	});
-	// Refused when the node array is full (max_items)
-	return tr.insert_nodes([heading_id]) !== false;
+	tr.insert_nodes([heading_id]);
+
+	return true;
 }
 ```
 
@@ -1492,8 +1442,7 @@ tr.create({
 // Delete a node (cascades to unreferenced child nodes)
 tr.delete('paragraph_26');
 
-// Insert nodes at current node selection (returns false and changes nothing
-// when the node array would exceed max_items)
+// Insert nodes at current node selection
 tr.insert_nodes(['paragraph_1', 'list_1']);
 
 // Build a subgraph from existing nodes (generates new IDs)
