@@ -145,9 +145,20 @@ export function is_in_reveal_band(el: Element | null | undefined): boolean {
  * start in view.
  */
 function minimal_delta(start: number, end: number, min: number, max: number): number {
-	if (start < min) return start - min;
-	if (end > max) return Math.min(end - max, start - min);
-	return 0;
+	if (start < min) return whole_pixels(start - min);
+	if (end <= max) return 0;
+	// A span longer than the band: rounding up would push its start out
+	if (start - min < end - max) return Math.floor(start - min + 0.01);
+	return whole_pixels(end - max);
+}
+
+/**
+ * A scroll rounded away from zero to whole pixels: Safari scrolls by whole
+ * pixels and drops the fraction, which left a caret half a pixel outside
+ * the band. A hundredth of a pixel is taken for rounding noise, not a scroll.
+ */
+function whole_pixels(delta: number): number {
+	return delta > 0 ? Math.ceil(delta - 0.01) : Math.floor(delta + 0.01);
 }
 
 /**
