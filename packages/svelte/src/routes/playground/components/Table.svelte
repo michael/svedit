@@ -66,6 +66,13 @@
 		.svedit.editable .pg-table-frame::after {
 			left: calc(anchor(right) + 5px);
 		}
+		/* Right to left, the start side is on the right: the same lines, mirrored */
+		.svedit.editable .pg-table-frame:dir(rtl)::before {
+			left: calc(anchor(right) + 6.5px);
+		}
+		.svedit.editable .pg-table-frame:dir(rtl)::after {
+			left: calc(anchor(left) - 6px);
+		}
 		.pg-table {
 			--row: 0;
 			display: grid;

@@ -3102,9 +3102,10 @@ React and Vue have the same capture over the demo document (`pnpm --filter @sved
 
 ### Playground and labs
 
-Three Svelte routes exist for working on the gap chrome. They are not part of the React and Vue demos:
+Four Svelte routes exist for working on the gap chrome. They are not part of the React and Vue demos:
 
 - `/playground`: one block per kind of layout that strains the gap model (tabs, decks, a carousel, a table, a pinboard, a canvas, nested sections, wrapping rows). Add `?nocull` to position every gap on the page at once, which is slow and meant for measuring. The demo at `/` takes `?nocull` too.
+- `/playground/ar`: the same playground in Arabic, right to left, with the wrapping rows' directions swapped.
 - `/lab/nesting`: sections nested six deep with no padding, where the gaps of several levels meet on one line.
 - `/perftest/lab`: one large generated document for timing a single interaction, see [`MEASURING.md`](packages/demo-shared/src/perftest/MEASURING.md).
 

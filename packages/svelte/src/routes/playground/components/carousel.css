@@ -44,3 +44,10 @@
 	content: '→' / 'Next';
 	right: 0.25rem;
 }
+/* Right to left, the next slide is on the left */
+.pg-carousel:dir(rtl)::scroll-button(left) {
+	content: '←' / 'Next';
+}
+.pg-carousel:dir(rtl)::scroll-button(right) {
+	content: '→' / 'Previous';
+}

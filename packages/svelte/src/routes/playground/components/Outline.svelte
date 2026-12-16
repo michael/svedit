@@ -50,7 +50,10 @@
 			margin-inline-start: calc(var(--pg-indent) / 2);
 			background: linear-gradient(var(--border), var(--border)) no-repeat;
 			background-size: 1px 100%;
-			background-position: calc((var(--node-caret-symbol-size, 5px) - 1px) / 2) 0;
+			background-position: left calc((var(--node-caret-symbol-size, 5px) - 1px) / 2) top 0;
+		}
+		.pg-outline-children > .pg-outline > .pg-outline-children:dir(rtl) {
+			background-position: right calc((var(--node-caret-symbol-size, 5px) - 1px) / 2) top 0;
 		}
 		.pg-outline-children .pg-outline-children > .node-paragraph {
 			padding-inline-start: calc(var(--pg-indent) / 2);

@@ -29,5 +29,8 @@
 		.pg-stack > .pg-card[data-holds-selection] {
 			translate: 0.5rem 0;
 		}
+		.pg-stack > .pg-card[data-holds-selection]:dir(rtl) {
+			translate: -0.5rem 0;
+		}
 	}
 </style>

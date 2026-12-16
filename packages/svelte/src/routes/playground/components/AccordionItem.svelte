@@ -53,8 +53,9 @@
 			width: 0.4em;
 			height: 0.4em;
 			margin-inline-end: var(--s-1);
-			border-inline-end: 1.5px solid currentColor;
-			border-block-end: 1.5px solid currentColor;
+			/* Physical sides: a drawn shape, the same in both directions */
+			border-right: 1.5px solid currentColor;
+			border-bottom: 1.5px solid currentColor;
 			opacity: 0.55;
 			translate: 0 -0.12em;
 			rotate: 45deg;

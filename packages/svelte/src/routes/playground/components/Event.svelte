@@ -42,6 +42,13 @@
 			background-position: left var(--_spine-x) bottom 0;
 			background-size: var(--pg-spine-width) calc(100% - var(--_dot-y));
 		}
+		/* Right to left, the date column and the spine are on the right */
+		.pg-event:dir(rtl) {
+			background-position: right var(--_spine-x) top 0;
+		}
+		.pg-event:dir(rtl):nth-child(1 of [data-type='node']) {
+			background-position: right var(--_spine-x) bottom 0;
+		}
 		.pg-event:nth-last-child(1 of [data-type='node']) {
 			background-size: var(--pg-spine-width) var(--_dot-y);
 		}

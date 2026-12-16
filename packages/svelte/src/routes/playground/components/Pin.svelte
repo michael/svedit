@@ -29,10 +29,10 @@
 		start_drag(
 			event,
 			(dx, dy) => {
-				const x = Math.min(
-					columns,
-					Math.max(1, Math.ceil((origin_x + dx - rect.left) / (rect.width / columns)))
-				);
+				const from_left = Math.ceil((origin_x + dx - rect.left) / (rect.width / columns));
+				// Grid columns count from the inline start, the right edge in rtl
+				const column = style.direction === 'rtl' ? columns + 1 - from_left : from_left;
+				const x = Math.min(columns, Math.max(1, column));
 				const y = Math.min(
 					rows,
 					Math.max(1, Math.ceil((origin_y + dy - rect.top) / (rect.height / rows)))
