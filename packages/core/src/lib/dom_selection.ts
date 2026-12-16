@@ -713,6 +713,46 @@ function field_selection(
 }
 
 /**
+ * Whether a node caret is at the first (`direction` 'previous') or last
+ * ('next') caret stop of the canvas: no field and no other node gap lies
+ * before or after its gap. ArrowUp and ArrowDown have nowhere to go there.
+ * Chrome and Safari keep the caret; Firefox moves it to the start or end of
+ * the line, which from a gap is a position in the node next to it or one no
+ * selection maps to, so a binding stops the key there.
+ */
+export function is_node_caret_at_canvas_edge<S extends DocumentSchema>(
+	session: Session<S>,
+	canvas_el: HTMLElement,
+	direction: 'next' | 'previous'
+): boolean {
+	const selection = session.selection;
+	if (selection?.type !== 'node' || selection.anchor_offset !== selection.focus_offset) {
+		return false;
+	}
+	const gap = dom_index_of(canvas_el)?.gap_at(selection.path, selection.anchor_offset);
+	if (!gap) return false;
+	const is_stop = (el: Element) =>
+		el.matches(`${FIELD}, .node-gap`) &&
+		el.closest('.svedit-canvas') === canvas_el &&
+		el.getAttribute('contenteditable') !== 'false';
+	// Walks from the canvas's start or end and stops at the first stop, so
+	// a keystroke does not visit the whole document
+	const walker = document.createTreeWalker(canvas_el, NodeFilter.SHOW_ELEMENT);
+	let el: Node | null;
+	if (direction === 'previous') {
+		el = walker.nextNode();
+		while (el && !is_stop(el as Element)) el = walker.nextNode();
+	} else {
+		let last: Element = canvas_el;
+		while (last.lastElementChild) last = last.lastElementChild;
+		walker.currentNode = last;
+		el = last;
+		while (el && el !== canvas_el && !is_stop(el as Element)) el = walker.previousNode();
+	}
+	return el === gap;
+}
+
+/**
  * The selection Tab (`direction` 'next') or Shift+Tab ('previous') moves
  * to: the next or previous field of the canvas in document order, a text
  * property (the caret at its start, or at its end going back), a custom

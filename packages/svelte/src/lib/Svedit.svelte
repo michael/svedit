@@ -9,6 +9,7 @@
 		apply_composition,
 		apply_input,
 		park_dom_selection,
+		is_node_caret_at_canvas_edge,
 		DomIndex,
 		hold_dev_reloads,
 		node_region_selection
@@ -323,6 +324,18 @@
 		}
 	}
 
+	// ArrowUp or ArrowDown at the first or last caret stop keeps the node
+	// caret, which Firefox would move to the start or end of the line
+	function onkeydown(event: KeyboardEvent) {
+		if (!editable || !canvas_el || is_composing) return;
+		// A key from a nested editor's canvas belongs to that editor
+		if ((event.target as Element).closest('.svedit-canvas') !== canvas_el) return;
+		if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+		if (event.altKey || event.ctrlKey || event.metaKey) return;
+		const direction = event.key === 'ArrowUp' ? 'previous' : 'next';
+		if (is_node_caret_at_canvas_edge(session, canvas_el, direction)) event.preventDefault();
+	}
+
 	function focus_canvas() {
 		flushSync(() => (canvas_focused = true));
 		// The selection is rendered after the focus change. Until then the
@@ -397,6 +410,7 @@
 		{onbeforeinput}
 		{oncompositionstart}
 		{oncompositionend}
+		{onkeydown}
 		onfocus={handle_canvas_focus}
 		onblur={handle_canvas_blur}
 		{onpointerdown}

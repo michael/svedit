@@ -23,6 +23,7 @@ import {
 	selections_equal,
 	apply_composition,
 	apply_input,
+	is_node_caret_at_canvas_edge,
 	paths_equal,
 	DomIndex,
 	hold_dev_reloads,
@@ -411,6 +412,20 @@ function onpointercancel(event: PointerEvent) {
 	if (press?.pointer_id === event.pointerId) press = null;
 }
 
+// ArrowUp or ArrowDown at the first or last caret stop keeps the node
+// caret, which Firefox would move to the start or end of the line
+function onkeydown(event: KeyboardEvent) {
+	if (!editable.value || !canvas_el.value || is_composing.value) return;
+	// A key from a nested editor's canvas belongs to that editor
+	if ((event.target as Element).closest('.svedit-canvas') !== canvas_el.value) return;
+	if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+	if (event.altKey || event.ctrlKey || event.metaKey) return;
+	const direction = event.key === 'ArrowUp' ? 'previous' : 'next';
+	if (is_node_caret_at_canvas_edge(props.session, canvas_el.value, direction)) {
+		event.preventDefault();
+	}
+}
+
 // Cancels the native caret placement and focus change of that press
 function onmousedown(event: MouseEvent) {
 	const tap = press;
@@ -525,6 +540,7 @@ onBeforeUnmount(() => {
 			@beforeinput="onbeforeinput"
 			@compositionstart="oncompositionstart"
 			@compositionend="oncompositionend"
+			@keydown="onkeydown"
 			@focus="handle_canvas_focus"
 			@blur="handle_canvas_blur"
 			@pointerdown="onpointerdown"

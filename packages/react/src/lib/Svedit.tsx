@@ -27,6 +27,7 @@ import {
 	selections_equal,
 	apply_composition,
 	apply_input,
+	is_node_caret_at_canvas_edge,
 	DomIndex,
 	hold_dev_reloads,
 	node_region_selection
@@ -50,7 +51,7 @@ import type {
 	SveditProps
 } from './types.js';
 import type { Keymap } from '@svedit/core';
-import type { FocusEvent, MouseEvent, PointerEvent } from 'react';
+import type { FocusEvent, KeyboardEvent, MouseEvent, PointerEvent } from 'react';
 
 type Locals = {
 	before_composition_selection: TextSelection | null;
@@ -607,6 +608,17 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 	const on_pointer_cancel = (event: PointerEvent<HTMLDivElement>) => {
 		if (locals.press?.pointer_id === event.pointerId) locals.press = null;
 	};
+	// ArrowUp or ArrowDown at the first or last caret stop keeps the node
+	// caret, which Firefox would move to the start or end of the line
+	const on_key_down = (event: KeyboardEvent<HTMLDivElement>) => {
+		if (!state.editable || !state.canvas_el || state.is_composing) return;
+		// A key from a nested editor's canvas belongs to that editor
+		if ((event.target as Element).closest('.svedit-canvas') !== state.canvas_el) return;
+		if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+		if (event.altKey || event.ctrlKey || event.metaKey) return;
+		const direction = event.key === 'ArrowUp' ? 'previous' : 'next';
+		if (is_node_caret_at_canvas_edge(session, state.canvas_el, direction)) event.preventDefault();
+	};
 	// Cancels the native caret placement and focus change of that press
 	const on_mouse_down = (event: MouseEvent<HTMLDivElement>) => {
 		const tap = locals.press;
@@ -650,6 +662,7 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 					spellCheck={spellcheck}
 					onFocus={on_focus}
 					onBlur={on_blur}
+					onKeyDown={on_key_down}
 					onPointerDown={on_pointer_down}
 					onPointerUp={on_pointer_up}
 					onPointerCancel={on_pointer_cancel}
