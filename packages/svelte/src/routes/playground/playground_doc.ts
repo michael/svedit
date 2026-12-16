@@ -141,7 +141,7 @@ add({ id: 'accordion_1', type: 'accordion', items: arr(['acc_a', 'acc_b']) }, tr
 heading('h_outline', '3c. Outline: five levels deep');
 paragraph(
 	'p_outline',
-	'An outliner: every line has a bullet, and a nested outline hangs under the line before it, one indent in, with a guide line. Every level shows the gaps between its lines; the width of a gap tells which level it inserts into. Press Escape to go a level up. Flush nesting with no styling at all is at /lab/nesting.',
+	'An outliner: every line has a bullet, and a nested outline hangs under the line before it, one indent in, with a guide line. Every level shows the gaps between its lines; the width of a gap tells which level it inserts into. Tab moves a line one level in, Shift+Tab one level out. Press Escape to go a level up. Flush nesting with no styling at all is at /lab/nesting.',
 	true
 );
 paragraph('ol_5_p1', 'Level 5, the innermost line.');

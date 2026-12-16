@@ -16,6 +16,7 @@ import type { Component } from 'svelte';
 import type { DocumentPath, NodeSelection, Transaction } from 'svedit';
 import nanoid from '@svedit/demo-shared/src/nanoid.js';
 import GapInsertTool from '../components/GapInsertTool.svelte';
+import { OutlineIndentCommand } from './outline_commands.js';
 
 import Root from './components/Root.svelte';
 import Text from './components/Text.svelte';
@@ -293,6 +294,8 @@ export const playground_config = {
 			undo: new UndoCommand(ctx),
 			redo: new RedoCommand(ctx),
 			select_parent: new SelectParentCommand(ctx),
+			indent_line: new OutlineIndentCommand('in', ctx),
+			outdent_line: new OutlineIndentCommand('out', ctx),
 			select_next_field: new SelectAdjacentFieldCommand('next', ctx),
 			select_previous_field: new SelectAdjacentFieldCommand('previous', ctx),
 			step_after: new LevelStepCommand('after', ctx),
@@ -307,8 +310,8 @@ export const playground_config = {
 			'meta+z,ctrl+z': [commands.undo],
 			'meta+shift+z,ctrl+shift+z': [commands.redo],
 			escape: [commands.select_parent],
-			tab: [commands.select_next_field],
-			'shift+tab': [commands.select_previous_field],
+			tab: [commands.indent_line, commands.select_next_field],
+			'shift+tab': [commands.outdent_line, commands.select_previous_field],
 			'arrowdown,arrowright': [commands.step_after],
 			'arrowup,arrowleft': [commands.step_before]
 		});
