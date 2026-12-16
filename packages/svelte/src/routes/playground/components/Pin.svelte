@@ -80,10 +80,21 @@
 		}
 		.pg-pin-handle {
 			height: 0.75rem;
-			background: repeating-linear-gradient(
+			/* Five dashes as stops of one plain gradient: Firefox paints no
+			   repeating-linear-gradient whose colour is not opaque. */
+			--_grip: color-mix(in oklch, var(--accent) 40%, transparent);
+			background: linear-gradient(
 				90deg,
-				color-mix(in oklch, var(--accent) 40%, transparent) 0 2px,
-				transparent 2px 5px
+				var(--_grip) 0 2px,
+				transparent 2px 5px,
+				var(--_grip) 5px 7px,
+				transparent 7px 10px,
+				var(--_grip) 10px 12px,
+				transparent 12px 15px,
+				var(--_grip) 15px 17px,
+				transparent 17px 20px,
+				var(--_grip) 20px 22px,
+				transparent 22px
 			);
 			background-size: 24px 3px;
 			background-position: center;

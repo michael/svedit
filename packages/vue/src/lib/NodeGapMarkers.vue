@@ -536,24 +536,27 @@ export default defineComponent({
 	--gap-center: calc(var(--node-caret-symbol-size) / 2 + var(--node-caret-symbol-gap, 4px));
 }
 
-/* Dashed line: horizontal (column) or vertical (row), drawn as a 1px
-   background through the centre of a pseudo-element that fills the
-   marker, inset by --_mi along the line. A marker with no size (a
-   flush edge) then paints nothing. */
+/* Dashed line: horizontal (column) or vertical (row), a pseudo-element
+   1px thick through the centre of the marker, inset by --_mi along the
+   line. A marker with no size (a flush edge) then paints nothing.
+   - The dashes are one 6px tile of a plain gradient, repeated along
+     the line. Firefox paints no repeating-linear-gradient whose
+     colour is not opaque, and the gap colour is not. */
 .gap-marker:not(.active):not(.gap-empty)::before {
 	--_mi: var(--node-caret-marker-inset, 2px);
-	top: calc(var(--_mi) * var(--_R));
-	bottom: calc(var(--_mi) * var(--_R));
-	left: calc(var(--_mi) * var(--_C));
-	right: calc(var(--_mi) * var(--_C));
-	background-image: repeating-linear-gradient(
+	--_lc: max(0px, 50% - 0.5px);
+	top: calc(var(--_mi) * var(--_R) + var(--_lc) * var(--_C));
+	bottom: calc(var(--_mi) * var(--_R) + var(--_lc) * var(--_C));
+	left: calc(var(--_mi) * var(--_C) + var(--_lc) * var(--_R));
+	right: calc(var(--_mi) * var(--_C) + var(--_lc) * var(--_R));
+	background-image: linear-gradient(
 		calc(180deg - var(--_C) * 90deg),
 		var(--node-caret-gap-color, var(--editing-stroke)) 0 3px,
 		transparent 3px 6px
 	);
-	background-size: calc(var(--_C) * 100% + var(--_R) * 1px) calc(var(--_R) * 100% + var(--_C) * 1px);
-	background-position: center;
-	background-repeat: no-repeat;
+	background-size: calc(var(--_C) * 6px + var(--_R) * 100%) calc(var(--_R) * 6px + var(--_C) * 100%);
+	background-position: 0 0;
+	background-repeat: repeat;
 	mask-image: radial-gradient(
 		circle at center,
 		transparent calc(var(--gap-center) - 0.5px),
@@ -628,7 +631,7 @@ export default defineComponent({
 @container style(--row: 0) {
 	.gap-marker:not(.active):not(.gap-empty) {
 		&::before {
-			background-position: -1px center;
+			background-position: -1px 0;
 			mask-image: linear-gradient(
 				to right,
 				transparent calc(var(--node-caret-symbol-size) + 2px - var(--_mi)),
