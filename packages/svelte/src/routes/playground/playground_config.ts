@@ -1,11 +1,14 @@
 import {
 	SelectAllCommand,
 	InsertDefaultNodeCommand,
+	InsertDefaultNodeBeforeCommand,
+	ExitBreakCommand,
 	AddNewLineCommand,
 	BreakTextNodeCommand,
 	UndoCommand,
 	RedoCommand,
 	SelectParentCommand,
+	SelectAdjacentFieldCommand,
 	LevelStepCommand,
 	define_keymap
 } from 'svedit';
@@ -283,11 +286,15 @@ export const playground_config = {
 		const commands = {
 			select_all: new SelectAllCommand(ctx),
 			insert_default_node: new InsertDefaultNodeCommand(ctx),
+			insert_default_node_before: new InsertDefaultNodeBeforeCommand(ctx),
+			exit_break: new ExitBreakCommand(ctx),
 			add_new_line: new AddNewLineCommand(ctx),
 			break_text_node: new BreakTextNodeCommand(ctx),
 			undo: new UndoCommand(ctx),
 			redo: new RedoCommand(ctx),
 			select_parent: new SelectParentCommand(ctx),
+			select_next_field: new SelectAdjacentFieldCommand('next', ctx),
+			select_previous_field: new SelectAdjacentFieldCommand('previous', ctx),
 			step_after: new LevelStepCommand('after', ctx),
 			step_before: new LevelStepCommand('before', ctx)
 		};
@@ -295,9 +302,13 @@ export const playground_config = {
 			'meta+a,ctrl+a': [commands.select_all],
 			enter: [commands.break_text_node, commands.add_new_line, commands.insert_default_node],
 			'shift+enter': [commands.add_new_line],
+			'meta+enter,ctrl+enter': [commands.exit_break],
+			'meta+shift+enter,ctrl+shift+enter': [commands.insert_default_node_before],
 			'meta+z,ctrl+z': [commands.undo],
 			'meta+shift+z,ctrl+shift+z': [commands.redo],
 			escape: [commands.select_parent],
+			tab: [commands.select_next_field],
+			'shift+tab': [commands.select_previous_field],
 			'arrowdown,arrowright': [commands.step_after],
 			'arrowup,arrowleft': [commands.step_before]
 		});
