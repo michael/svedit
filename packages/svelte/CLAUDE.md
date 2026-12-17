@@ -139,8 +139,8 @@ gap oracle capture (`oracle_capture.svelte.test.ts`) are skipped unless `VITE_EX
 - The geometry a gap and its marker share is declared once, in the style block of `NodeGap.svelte`.
 - Every array shows its gaps; where gaps of nested arrays share a seam they are told apart in CSS ("Where arrays
   nest" in the geometry doc). The same-axis test is counted in
-  `src/lib/styles/svedit-nesting.css`. That file also declares `--node-caret-thickness`, `--node-caret-symbol-mask` and
-  `--node-caret-symbol-size` on `.svedit-canvas`. `pnpm lint:styles` keeps it identical to the React and Vue copies.
+  `src/lib/styles/svedit-nesting.css`. That file also declares `--node-caret-thickness` on
+  `.svedit-canvas`. `pnpm lint:styles` keeps it identical to the React and Vue copies.
 - Routes for working on the chrome, in this demo only: `/playground` (`src/routes/playground`, `?nocull` positions
   every gap), `/lab/nesting` (`src/routes/lab/nesting`) and `/perftest/lab` (`src/routes/perftest/lab`).
 - The geometry tests render the playground's components (`testing_components/LabNestingTest.svelte`). Find elements

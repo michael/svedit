@@ -299,10 +299,6 @@ export default defineComponent({
 	 * Public customization tokens (set on an ancestor or this component):
 	 * --editing-stroke
 	 * --node-caret-gap-color
-	 * --node-caret-symbol-size
-	 * --node-caret-symbol-gap
-	 * --node-caret-symbol-bg
-	 * --node-caret-symbol-mask
 	 * --node-caret-marker-inset
 	 * --node-caret-edge-gap
 	 * --node-caret-gap-min-size
@@ -403,6 +399,15 @@ export default defineComponent({
 	z-index: calc(var(--node-caret-marker-z-index, 2) + var(--svedit-depth));
 	padding: var(--node-caret-marker-padding, 2px);
 	margin: 0 !important; /* prevent unwanted margin from parent elements */
+}
+
+/* The marker with the caret holds the caret and the consumer's gap tools,
+   which reach past the gap over nested content. Inside the marker their
+   own z-index only orders them within its layer, so the marker itself
+   rises to the caret's level, above the gaps and markers of every
+   deeper array. */
+.gap-marker.active {
+	z-index: calc(var(--node-caret-z-index, 20) + var(--svedit-depth));
 }
 
 /* --------------------------------------------------------------------- */
@@ -527,41 +532,76 @@ export default defineComponent({
 }
 
 /* --------------------------------------------------------------------- */
-/* Marker visuals (line + symbol). Hidden when active (caret shows).     */
+/* Marker visuals (the line). Hidden when active (caret shows).          */
 /* --------------------------------------------------------------------- */
 
 .gap-marker:not(.active)::before {
 	content: '';
 	position: absolute;
-	--gap-center: calc(var(--node-caret-symbol-size) / 2 + var(--node-caret-symbol-gap, 4px));
 }
 
 /* Dashed line: horizontal (column) or vertical (row), a pseudo-element
    1px thick through the centre of the marker, inset by --_mi along the
    line. A marker with no size (a flush edge) then paints nothing.
-   - The dashes are one 6px tile of a plain gradient, repeated along
-     the line. Firefox paints no repeating-linear-gradient whose
-     colour is not opaque, and the gap colour is not. */
+   - The dashes are one tile of a plain gradient, repeated along the
+     line. Firefox paints no repeating-linear-gradient whose colour is
+     not opaque, and the gap colour is not.
+   - The pattern tells the levels apart where lines of nested arrays
+     meet: long dashes (9px on, 3px off) on the top-level array, short
+     ones (3px, 3px) one level in, dots (1px, 2px) on every level below
+     that. --_d1 is 1 from the first level in, --_d2 from the second.
+   - The periods (12px, 6px, 3px) all divide 12px, and every line starts
+     with a dash, so lines whose starts lie a multiple of 12px apart
+     (indentation by whole 12px steps) draw their dashes in one grid. */
 .gap-marker:not(.active):not(.gap-empty)::before {
 	--_mi: var(--node-caret-marker-inset, 2px);
 	--_lc: max(0px, 50% - 0.5px);
+	--_d1: clamp(0, var(--svedit-depth), 1);
+	--_d2: clamp(0, var(--svedit-depth) - 1, 1);
+	--_dash: calc(9px - var(--_d1) * 6px - var(--_d2) * 2px);
+	--_period: calc(12px - var(--_d1) * 6px - var(--_d2) * 3px);
+	--_back: transparent;
+	--_skip: 0px;
 	top: calc(var(--_mi) * var(--_R) + var(--_lc) * var(--_C));
 	bottom: calc(var(--_mi) * var(--_R) + var(--_lc) * var(--_C));
 	left: calc(var(--_mi) * var(--_C) + var(--_lc) * var(--_R));
 	right: calc(var(--_mi) * var(--_C) + var(--_lc) * var(--_R));
-	background-image: linear-gradient(
-		calc(180deg - var(--_C) * 90deg),
-		var(--node-caret-gap-color, var(--editing-stroke)) 0 3px,
-		transparent 3px 6px
+	background-image:
+		linear-gradient(var(--_back), var(--_back)),
+		linear-gradient(
+			calc(180deg - var(--_C) * 90deg),
+			var(--node-caret-gap-color, var(--editing-stroke)) 0 var(--_dash),
+			transparent var(--_dash) var(--_period)
+		);
+	background-size:
+		calc(var(--_C) * var(--_skip) + var(--_R) * 100%)
+			calc(var(--_R) * var(--_skip) + var(--_C) * 100%),
+		calc(var(--_C) * var(--_period) + var(--_R) * 100%)
+			calc(var(--_R) * var(--_period) + var(--_C) * 100%);
+	background-position:
+		0 0,
+		0 0;
+	background-repeat: no-repeat, repeat;
+}
+
+/* The edge line of an array nested in one that flows the same way
+   lies on the line of the gap around it where the whitespace is
+   narrow (NodeGap). It paints on top (z-index by depth) over the
+   canvas colour, and leaves out its first 6px: the outer line
+   stops there and this level's line begins after a clear gap at its
+   indentation, instead of the two mixing. Behind a tinted container
+   set --node-caret-canvas-color to its colour. Lines between nodes
+   never lie on an outer line and stay unbacked, which keeps them
+   clean on nodes that overlap. */
+.gap-marker:not(.active).gap-edge::before {
+	--_nested: calc(var(--_C) * var(--_svedit-in-column) + var(--_R) * var(--_svedit-in-row));
+	--_back: color-mix(
+		in srgb,
+		var(--node-caret-canvas-color, Canvas) calc(var(--_nested) * 100%),
+		transparent
 	);
-	background-size: calc(var(--_C) * 6px + var(--_R) * 100%) calc(var(--_R) * 6px + var(--_C) * 100%);
-	background-position: 0 0;
-	background-repeat: repeat;
-	mask-image: radial-gradient(
-		circle at center,
-		transparent calc(var(--gap-center) - 0.5px),
-		black var(--gap-center)
-	);
+	--_skip: calc(var(--_nested) * 6px);
+	background-color: var(--_back);
 }
 
 /* Empty array marker (dashed outline for discoverability). */
@@ -574,81 +614,13 @@ export default defineComponent({
 	border-radius: var(--node-caret-empty-border-radius, 3px);
 }
 
-/* The insertion symbol: one mask image (--node-caret-symbol-mask, a
-   plus by default, see svedit-nesting.css), scaled to the box. The
-   size is explicit because an SVG with only a viewBox has none of
-   its own. Centred by insets, not by translate(-50%, -50%): half of
-   an odd box is half a pixel, which puts the 1px strokes across two
-   pixels each. */
-.gap-marker:not(.active)::after {
-	content: '';
-	position: absolute;
-	width: var(--node-caret-symbol-size);
-	height: var(--node-caret-symbol-size);
-	top: calc(50% - var(--node-caret-symbol-size) / 2);
-	left: calc(50% - var(--node-caret-symbol-size) / 2);
-	/* Opaque by default: the gap colour mixed into the canvas colour, so
-	   a dash of another line behind the symbol does not darken it. A
-	   patch in the canvas colour behind the symbol would hide the dash
-	   too, but shows as a dot on a tinted node. 57% gives the default
-	   stroke, a quarter opaque, the colour it has on the canvas. */
-	background: var(
-		--node-caret-symbol-bg,
-		oklch(
-			from
-				color-mix(
-					in oklch,
-					var(--node-caret-gap-color, var(--editing-stroke)) 57%,
-					var(--node-caret-canvas-color, Canvas)
-				)
-				l c h / 1
-		)
-	);
-	mask-image: var(--node-caret-symbol-mask);
-	mask-size: 100% 100%;
-	mask-repeat: no-repeat;
-	mask-position: center;
-}
-
-/* Column flow: the symbol stands at the start of the line, and the
-   dashes begin after it.
-   - Why the start: lines of arrays nested in each other start at their
-     own indentation, so the start is where a level's line and its hit
-     area begin, and each level shows its own symbol there. The middle
-     of the line would need one centre shared by all levels, which CSS
-     cannot give without measuring (an anchor per marker, a size
-     container or script); the end moves with any padding of a nested
-     container.
-   - Rows keep the symbol in the middle: their lines are short and
-     seldom nest along the same axis.
-   - The dashes are moved one pixel towards the start: an outer line
-     that passes the symbol of a deeper level, a whole number of dash
-     lengths (6px) in, then has a whole dash behind that symbol's bar,
-     not half of one beside it. Content that indents by whole dash
-     lengths gets even dashes where lines lie on each other.
-   - A gradient has no logical direction, so a right-to-left line is
-     cut from its other end. */
+/* A gradient has no logical direction, so a right-to-left column line
+   draws its pattern, and its start gap, from its other end. */
 @container style(--row: 0) {
-	.gap-marker:not(.active):not(.gap-empty) {
-		&::before {
-			background-position: -1px 0;
-			mask-image: linear-gradient(
-				to right,
-				transparent calc(var(--node-caret-symbol-size) + 2px - var(--_mi)),
-				black 0
-			);
-		}
-		&:dir(rtl)::before {
-			mask-image: linear-gradient(
-				to left,
-				transparent calc(var(--node-caret-symbol-size) + 2px - var(--_mi)),
-				black 0
-			);
-		}
-		&::after {
-			left: auto;
-			inset-inline-start: 0;
-		}
+	.gap-marker:not(.active):not(.gap-empty):dir(rtl)::before {
+		background-position:
+			100% 0,
+			0 0;
 	}
 }
 

@@ -17,7 +17,7 @@ Svedit reads every editing affordance of a node array back out of the layout: wh
 Each insertion point of an array is two elements:
 
 - A **gap** (`NodeGap.svelte`): a `.node-gap` wrapper with `display: contents` and, inside it, the `.svedit-selectable` hit area holding one `<br>`. It sits in DOM order between the nodes, so the browser's caret can stop in it and a drag can select across nodes. A click or an arrow key that lands in it becomes a node caret.
-- A **marker** (`NodeGapMarkers.svelte`): a `.gap-marker` with `contenteditable="false"` and `pointer-events: none`, rendered after the array's last gap. It paints the dashed line and the plus, and holds the node caret (`NodeCaret.svelte`) and the consumer's `node_gap_tools` while its gap has the caret.
+- A **marker** (`NodeGapMarkers.svelte`): a `.gap-marker` with `contenteditable="false"` and `pointer-events: none`, rendered after the array's last gap. It paints the dashed line and holds the node caret (`NodeCaret.svelte`) and the consumer's `node_gap_tools` while its gap has the caret.
 
 They are two boxes on purpose. Where they coincide (a column gap, a row gap between two nodes on one line) one box would do. At a row wrap, after the last node of a row and at a clamped edge the marker is narrower than the hit area or sits elsewhere, and a pseudo-element of the gap cannot measure that: an element can only anchor to a descendant of its containing block.
 
@@ -84,14 +84,17 @@ A gap has a box only while it is **positioned**. `NodeGap.svelte` decides it per
 
 A gap that holds an endpoint of a node selection always keeps a box, 0×0 if need be. The browser moves a selection endpoint out of a `display: none` element on the next drag or shift+click.
 
+Fewer levels means fewer seams. Decorations of a paragraph (list items, quotes, accordion items) belong straight in the surrounding array, without a wrapper node; only a group with properties of its own gets one ("Flat items or a wrapper" in the README).
+
 ### Where arrays nest: one line per seam
 
 Two arrays that flow along the same axis put gaps on the same seam: the gap after the last node of a nested column and the gap after the node that holds that column. Both show. They are told apart by where their lines start, which is the indentation the layout already has:
 
 - **A press takes the deepest gap under it.** Hit areas stack by depth, and a gap starts at its array's own edge. So a press lands in the array whose line starts nearest before it: left of a nested list's indentation only the outer gap is there, right of it the list's own.
 - **A nested edge keeps to a narrow band.** The edge gap of an array nested in one that flows the same way reaches `--node-caret-nested-edge-gap` (8px) past its node, for its hit area and its marker alike. The rest of the seam, and the text beside it, belong to the gap around it. In whitespace of 8px its line and that gap's line lie on each other; in wider whitespace it stays 4px from its node, the other in the middle. Its hit area is widened on both sides to the size of the smallest gap between two nodes (16px), so it covers the enclosing array's gap on that seam: along a shared line only the place along the line decides which array a press takes.
-- **The symbol stands at the start of a column's line.** Lines of nested arrays start at their own indentation, so the start is where a level's line and its hit area begin, and each level shows its own symbol there; the dashes begin after it. The start is the start in the writing direction: the right end in a right-to-left layout. A row's line keeps its symbol in the middle. Centring the symbols of all levels on one point would need measuring (an anchor per marker, a size container or script), and a symbol at the line's end moves with the padding of a nested container.
-- **The symbol is opaque.** Its colour is the gap colour mixed into the canvas colour (`--node-caret-canvas-color`, `Canvas` by default), so a dash of an outer line behind it does not darken it. The dash pattern is moved one pixel towards the start, so a line that passes a deeper symbol a whole number of dash lengths (6px) in has a whole dash behind that symbol's bar. Content that indents nested arrays by whole pixels and whole dash lengths gets even dashes where lines lie on each other (the playground's outline does).
+- **Each level has its own dash pattern.** Long dashes (9px on, 3px off) on the top-level array, short ones (3px, 3px) one level in, dots (1px, 2px) on every level below that, by `--svedit-depth`. Three patterns, so each stays recognisable; levels from the second one in share the dots. The periods (12px, 6px, 3px) all divide 12px and every line starts with a dash, so content that indents nested arrays by whole 12px steps gets one grid of dashes (the playground's outline does).
+- **Where lines lie on each other, the deeper one covers the outer one.** A nested edge line paints over the canvas colour (`--node-caret-canvas-color`, `Canvas` by default), on top by depth, and leaves out its first 6px, so a seam shows the outer level's pattern up to where the deeper level begins, a clear 6px gap at that indentation, then the deeper level's pattern, without the two mixing. Only edge lines of arrays nested in one that flows the same way are backed: they are the only lines that lie on an outer line. Behind a tinted container, set `--node-caret-canvas-color` to its colour.
+- **There is no insertion symbol**: a click on a gap places the node caret and inserts nothing, and a plus would promise an insert. A node gap tool offers the insert.
 - **Pressing again steps out.** A press sends its hit area to the back (`data-sent-to-back`), so a second press on the same spot reaches the gap below, and after the outermost one the deepest again. That lasts while the pointer stays within 4px of the press; a press anywhere else starts at the deepest gap again.
 - **The arrow keys** step one level where levels meet (`LevelStepCommand` in core). The demos and the playground bind it in their keymaps; the editor does not bind it itself. **Escape** selects the parent (`SelectParentCommand`).
 
@@ -135,38 +138,34 @@ A consumer may set these. All are read by the gap, marker and caret styles.
 
 Declared once, on `.svedit-canvas`, in `svedit-nesting.css` (layer `svedit-defaults`). The components read them without a fallback, so the value exists in one place. A consumer overrides them on `.svedit-canvas` or below; a value on an ancestor of the canvas does not get through.
 
-| Token                      | Default | Meaning                                 |
-| -------------------------- | ------- | --------------------------------------- |
-| `--node-caret-thickness`   | 1px     | thickness of the node caret             |
-| `--node-caret-symbol-mask` | a plus  | the insertion symbol, as one mask image |
-| `--node-caret-symbol-size` | 5px     | size the mask is drawn at               |
+| Token                    | Default | Meaning                     |
+| ------------------------ | ------- | --------------------------- |
+| `--node-caret-thickness` | 1px     | thickness of the node caret |
 
 Read with a fallback where they are used, so they can be set on any ancestor of the array:
 
-| Token                                                   | Default                | Meaning                                                                   |
-| ------------------------------------------------------- | ---------------------- | ------------------------------------------------------------------------- |
-| `--row`                                                 | 0 on the canvas        | 1 for a row, 0 for a column                                               |
-| `--node-caret-edge-gap`                                 | 24px                   | how far an edge hit area reaches past its node                            |
-| `--node-caret-gap-min-size`                             | 16px                   | minimum size of a hit area and a marker along the flow                    |
-| `--node-caret-nested-edge-gap`                          | 8px                    | how far a nested array's edge gap and marker reach past its node          |
-| `--node-caret-canvas-color`                             | Canvas                 | colour the default symbol colour is mixed into: the page behind the nodes |
-| `--node-caret-boundary`, `-x`, `-y`                     | containing block       | anchor name of the element edge gaps clamp to                             |
-| `--node-caret-extent`                                   | the reference node     | anchor name of the element gaps span across the flow                      |
-| `--node-caret-gap-z-index`                              | 1                      | stacking level of hit areas, plus the depth                               |
-| `--node-caret-marker-z-index`                           | 2                      | stacking level of markers, plus the depth                                 |
-| `--node-caret-gap-color`                                | `--editing-stroke`     | colour of the dashed line and the symbol                                  |
-| `--node-caret-symbol-gap`                               | 4px                    | clear space around the symbol on the line                                 |
-| `--node-caret-symbol-bg`                                | the gap colour, opaque | colour of the symbol                                                      |
-| `--node-caret-marker-inset`                             | 2px                    | inset of the line along its length                                        |
-| `--node-caret-marker-padding`                           | 2px                    | padding of a marker                                                       |
-| `--node-caret-empty-border`, `-radius`                  | 1px dashed, 3px        | outline of the empty-array marker                                         |
-| `--node-caret-bg`                                       | `--editing`            | colour of the node caret                                                  |
-| `--node-caret-shadow`, `--node-caret-border`            | none                   | halo or border of the node caret                                          |
-| `--node-caret-radius`                                   | 1px                    | corner radius of the node caret                                           |
-| `--node-caret-inset`                                    | the marker inset       | inset of the node caret along its length                                  |
-| `--node-caret-z-index`                                  | 20                     | stacking level of the caret inside its marker                             |
-| `--node-caret-blink-duration`, `--node-caret-animation` | 1.1s                   | the blink                                                                 |
-| `--node-caret-row-inline-position`                      | 50%                    | where the caret stands across a row marker                                |
+| Token                                                   | Default            | Meaning                                                          |
+| ------------------------------------------------------- | ------------------ | ---------------------------------------------------------------- |
+| `--row`                                                 | 0 on the canvas    | 1 for a row, 0 for a column                                      |
+| `--node-caret-edge-gap`                                 | 24px               | how far an edge hit area reaches past its node                   |
+| `--node-caret-gap-min-size`                             | 16px               | minimum size of a hit area and a marker along the flow           |
+| `--node-caret-nested-edge-gap`                          | 8px                | how far a nested array's edge gap and marker reach past its node |
+| `--node-caret-canvas-color`                             | Canvas             | the page behind the nodes, behind the start gap of a nested line |
+| `--node-caret-boundary`, `-x`, `-y`                     | containing block   | anchor name of the element edge gaps clamp to                    |
+| `--node-caret-extent`                                   | the reference node | anchor name of the element gaps span across the flow             |
+| `--node-caret-gap-z-index`                              | 1                  | stacking level of hit areas, plus the depth                      |
+| `--node-caret-marker-z-index`                           | 2                  | stacking level of markers, plus the depth                        |
+| `--node-caret-gap-color`                                | `--editing-stroke` | colour of the dashed line                                        |
+| `--node-caret-marker-inset`                             | 2px                | inset of the line along its length                               |
+| `--node-caret-marker-padding`                           | 2px                | padding of a marker                                              |
+| `--node-caret-empty-border`, `-radius`                  | 1px dashed, 3px    | outline of the empty-array marker                                |
+| `--node-caret-bg`                                       | `--editing`        | colour of the node caret                                         |
+| `--node-caret-shadow`, `--node-caret-border`            | none               | halo or border of the node caret                                 |
+| `--node-caret-radius`                                   | 1px                | corner radius of the node caret                                  |
+| `--node-caret-inset`                                    | the marker inset   | inset of the node caret along its length                         |
+| `--node-caret-z-index`                                  | 20                 | stacking level of the caret inside its marker                    |
+| `--node-caret-blink-duration`, `--node-caret-animation` | 1.1s               | the blink                                                        |
+| `--node-caret-row-inline-position`                      | 50%                | where the caret stands across a row marker                       |
 
 Read-only: `--svedit-depth`.
 
@@ -184,7 +183,7 @@ The view never carries an index. A path holds indexes, and an index changes for 
 
 - **Node arrays and nodes are not positioned.** The chrome inside an array is absolutely positioned against an ancestor and anchored to the array and its nodes, and an element can only anchor to descendants of its containing block. Nodes are `position: static !important`. Arrays are static with zero specificity: a consumer who positions an array makes it the chrome's containing block, and its edge gaps then cannot reach outside it. A component that needs a positioned box positions a wrapper (README, "Migration: positioned node arrays").
 - **No chrome is `position: fixed`.** WebKit repositions fixed anchored boxes after a scroll, on the main thread, so they trail the scroll and come out stretched. Everything is `position: absolute`.
-- **The marker box is the line.** A marker's own box is placed by anchors. Its pseudo-elements (the dashed line, the symbol) and the caret are placed inside it with lengths and percentages only, never with an `anchor()` of their own. The dashed line is a background, not a border, so a marker with no size paints nothing.
+- **The marker box is the line.** A marker's own box is placed by anchors. Its pseudo-element (the dashed line) and the caret are placed inside it with lengths and percentages only, never with an `anchor()` of their own. The dashed line is a background, not a border, so a marker with no size paints nothing.
 - **A marker anchors to nodes, never to its gap.** Chained anchoring (marker to hit area to node) fails in some layouts.
 - **Anchors are named by name, never by path.** Rewriting an inherited custom property on every node after an insert made the browser restyle everything inside those nodes: 160 to 300 ms per Enter at 2,000 blocks.
 - **Anchor names only near the viewport.** Each layout pass costs about 1.5 ms per 1,000 elements that carry an `anchor-name` in Chromium, whether or not a name was rewritten. Nodes, properties and arrays carry their names only while near the viewport, while they hold, contain or surround the selection, or as one of the first two nodes of an anchored array. A far node sets `--node-anchor: none`, so it never takes its parent's name.
@@ -221,7 +220,7 @@ Run these in order. The first that fails is the cheapest to read.
 
 4. **`pnpm test`.** The geometry tests in each binding (`gap_geometry`, `gap_extent`, `gap_visibility`, `interior_gaps`, `nesting_gaps`, `seam_press` (React and Vue; in Svelte these are in `nesting_gaps`), `selection_lift`, `single_column_wrap`, `level_steps`) pin behaviour. The Svelte tests run on the playground's components. The React and Vue tests run on a shared fixture, `packages/demo-shared/src/nesting_fixture.ts` with `nesting_fixture.css`, for which each binding brings the node components (`NestingFixture` under `src/test/testing_components`). The framework-free rule is tested in `packages/core/src/test/level_steps.test.ts` and `node_names.test.ts`.
 5. **By eye**, in the Svelte demo's routes:
-   - `/playground`: one block per kind of layout that strains the model: tabs (a split node), a deck and a stack (overlap), a carousel, an accordion (hidden nested arrays), sections nested without padding, a pinboard and a canvas (placement by coordinates, gaps off), a table (nested arrays, `--node-caret-extent`), a timeline (a moved reference box inside a positioned wrapper), a grid and wrapping rows, including right-to-left and reversed ones. `?nocull` positions every gap on the page at once, which is slow and meant for measuring. In dev the session is on `window.__playground_session`.
+   - `/playground`: one block per kind of layout that strains the model: tabs (a split node), a deck and a stack (overlap), a carousel, accordion items placed straight in the body (hidden nested arrays, no wrapper), sections nested without padding, a pinboard and a canvas (placement by coordinates, gaps off), a table (nested arrays, `--node-caret-extent`), a timeline (a moved reference box inside a positioned wrapper), a grid and wrapping rows, including right-to-left and reversed ones. `?nocull` positions every gap on the page at once, which is slow and meant for measuring. In dev the session is on `window.__playground_session`.
    - `/playground/ar`: the same blocks in Arabic, right to left. The wrapping rows swap their direction, so most run right to left and two run left to right.
    - `/lab/nesting`: six sections, each the last child of the one outside it, with no padding, so six levels end on one line. Culling is off there.
    - `/perftest/lab`: one large generated document with benchmark hooks on `window.__bench` and `window.__perf`.

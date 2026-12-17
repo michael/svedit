@@ -27,8 +27,8 @@
 	   into every row), so the caret spans the whole table (its node box,
 	   passed down by Table.svelte). Stretched over the table too, the
 	   resting marks of all rows would stack on one line, so at rest every
-	   row draws its own part of a seam between two cells, with no symbol
-	   but the first row's. The lines at the table's two sides are drawn
+	   row draws its own part of a seam between two cells. The lines at
+	   the table's two sides are drawn
 	   once by the table (Table.svelte): a row's part ends at its cells,
 	   and the row gaps would break the line. */
 		.pg-row-cells .gap-marker.active {
@@ -36,12 +36,6 @@
 		}
 		.pg-row-cells .gap-marker.gap-mid:not(.active) {
 			--node-caret-marker-inset: 0px;
-		}
-		.pg-row:not(:nth-child(1 of [data-type='node']))
-			.pg-row-cells
-			.gap-marker.gap-mid:not(.active) {
-			--node-caret-symbol-size: 0px;
-			--node-caret-symbol-gap: 0px;
 		}
 		.pg-row-cells .gap-marker.gap-edge:not(.active) {
 			display: none;

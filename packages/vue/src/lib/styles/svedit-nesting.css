@@ -95,23 +95,5 @@
 	 */
 	:where(.svedit-canvas) {
 		--node-caret-thickness: 1px;
-		/*
-		 * The insertion glyph, as one mask.
-		 *
-		 * An SVG rather than stacked gradients: one decoded, cached image instead
-		 * of a gradient layer per stroke, and the shape is a token a consumer can
-		 * replace rather than geometry built in the marker's stylesheet.
-		 *
-		 * A plus, on every device: it is quiet enough for a mark that sits
-		 * beside every gap in the document, and symmetric, so it needs no
-		 * variant for row flow.
-		 *
-		 * One path with two overlapping subpaths: a mask is coverage, not paint,
-		 * so the centre is covered once and there is no darker node where the
-		 * strokes cross. A 5x5 grid with 1px strokes on whole coordinates, drawn
-		 * at 5px, so every stroke lands on a whole pixel.
-		 */
-		--node-caret-symbol-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 5 5'%3E%3Cpath d='M0 2h5v1H0zM2 0h1v5H2z'/%3E%3C/svg%3E");
-		--node-caret-symbol-size: 5px;
 	}
 }
