@@ -20,7 +20,7 @@ import { playground_schema } from '../routes/playground/playground_schema.js';
 import LabNestingTest from './testing_components/LabNestingTest.svelte';
 import { settle, t, arr } from './test_utils.js';
 
-/** A page with three tabs and an accordion of three items, as in the playground. */
+/** A page with three tabs and three accordion items, placed in the body as in the playground. */
 function make_reveal_session() {
 	const nodes: Record<string, DocumentNode> = {};
 	const add = (node: DocumentNode) => {
@@ -46,7 +46,7 @@ function make_reveal_session() {
 	const body = [
 		add({ id: 'p_1', type: 'paragraph', content: t('Before.') }),
 		add({ id: 'tabs_1', type: 'tabs', items: arr(tabs) }),
-		add({ id: 'accordion_1', type: 'accordion', items: arr(items) })
+		...items
 	];
 	add({ id: 'page_1', type: 'playground', body: arr(body) });
 	const doc: Document = { document_id: 'page_1', nodes };
@@ -58,7 +58,7 @@ function make_reveal_session() {
 
 describe('revealing the child that holds the selection', () => {
 	const tabs_path: DocumentPath = ['page_1', 'body', 1, 'items'];
-	const items_path: DocumentPath = ['page_1', 'body', 2, 'items'];
+	const body_path: DocumentPath = ['page_1', 'body'];
 
 	// Tabs and accordion items are <details>: a closed one hides its content
 	// with content-visibility, which checkVisibility sees on the way up.
@@ -162,7 +162,13 @@ describe('revealing the child that holds the selection', () => {
 		const { container } = await render(LabNestingTest, { session });
 		await settle();
 		const select = async (anchor_offset: number, focus_offset: number) => {
-			session.selection = { type: 'node', path: items_path, anchor_offset, focus_offset };
+			// The items follow the paragraph and the tabs in the body
+			session.selection = {
+				type: 'node',
+				path: body_path,
+				anchor_offset: anchor_offset + 2,
+				focus_offset: focus_offset + 2
+			};
 			await settle();
 			return open_items(container);
 		};

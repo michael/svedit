@@ -46,6 +46,7 @@ export { KeyMapper, define_keymap } from './KeyMapper.js';
 
 // Transforms and utilities
 export * from './transforms.js';
+export * from './next_on_enter.js';
 export * from './utils.js';
 
 // Clipboard and DOM selection mapping, for framework bindings

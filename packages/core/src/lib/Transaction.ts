@@ -14,6 +14,7 @@ import {
 	utf16_to_char_offset_up
 } from './utils.js';
 import { join_text_node } from './transforms.js';
+import { backspace_to_default } from './next_on_enter.js';
 import {
 	resolve,
 	property_type,
@@ -605,6 +606,9 @@ export default class Transaction {
 			} else if (direction === 'forward' && end < length) {
 				end++;
 			} else if (direction === 'backward') {
+				// A continuing node (config.next_on_enter) turns into a paragraph
+				// first; only a plain one joins its predecessor
+				if (backspace_to_default(this)) return this;
 				join_text_node(this);
 				return this;
 			} else {

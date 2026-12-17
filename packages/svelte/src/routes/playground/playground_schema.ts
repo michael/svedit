@@ -15,11 +15,12 @@ export const playground_schema = define_document_schema({
 				node_types: [
 					'paragraph',
 					'heading',
+					'list_item',
 					'tabs',
 					'deck',
 					'stack',
 					'carousel',
-					'accordion',
+					'accordion_item',
 					'section',
 					'outline',
 					'pinboard',
@@ -40,6 +41,14 @@ export const playground_schema = define_document_schema({
 		}
 	},
 	heading: {
+		kind: 'text',
+		properties: {
+			content: { type: 'text', mark_types: [], allow_newlines: false }
+		}
+	},
+	// A paragraph with a bullet. Items sit in the body directly, like the
+	// accordion items: a run of them is the list.
+	list_item: {
 		kind: 'text',
 		properties: {
 			content: { type: 'text', mark_types: [], allow_newlines: false }
@@ -102,16 +111,8 @@ export const playground_schema = define_document_schema({
 	},
 
 	// Class 3, hidden nested arrays: the answer is collapsed until revealed.
-	accordion: {
-		kind: 'block',
-		properties: {
-			items: {
-				type: 'node_array',
-				node_types: ['accordion_item'],
-				default_node_type: 'accordion_item'
-			}
-		}
-	},
+	// Items sit in the body directly, with no accordion around them: a
+	// wrapper would add an array, and its edge gaps, for no content.
 	accordion_item: {
 		kind: 'block',
 		properties: {

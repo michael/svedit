@@ -39,6 +39,21 @@ paragraph(
 	true
 );
 
+// Enter rules (config.next_on_enter)
+heading('h_enter', 'Enter: what comes next');
+paragraph(
+	'p_enter',
+	'Enter after a heading starts a paragraph. In a list item or an accordion question it starts another one, and Enter again in the empty one turns it into a paragraph, as does Backspace at its start. Enter on the empty last line of an answer moves that line out, after the item.',
+	true
+);
+for (const [id, content] of [
+	['li_1', 'A list item: press Enter at its end.'],
+	['li_2', 'Press Enter twice to leave the list.'],
+	['li_3', 'Backspace at the start turns an item into a paragraph.']
+]) {
+	add({ id, type: 'list_item', content: t(content) }, true);
+}
+
 // 1. Tabs
 heading('h_tabs', '1. Tabs: a split node');
 paragraph(
@@ -128,14 +143,19 @@ paragraph(
 );
 paragraph('acc_a_p2', 'Open, they work like any stack.');
 paragraph('acc_b_p1', 'Second answer.');
-add({
-	id: 'acc_a',
-	type: 'accordion_item',
-	question: t('What is hidden here?'),
-	answer: arr(['acc_a_p1', 'acc_a_p2'])
-});
-add({ id: 'acc_b', type: 'accordion_item', question: t('And here?'), answer: arr(['acc_b_p1']) });
-add({ id: 'accordion_1', type: 'accordion', items: arr(['acc_a', 'acc_b']) }, true);
+add(
+	{
+		id: 'acc_a',
+		type: 'accordion_item',
+		question: t('What is hidden here?'),
+		answer: arr(['acc_a_p1', 'acc_a_p2'])
+	},
+	true
+);
+add(
+	{ id: 'acc_b', type: 'accordion_item', question: t('And here?'), answer: arr(['acc_b_p1']) },
+	true
+);
 
 // 3c. Outline: deep nesting in an outliner
 heading('h_outline', '3c. Outline: five levels deep');

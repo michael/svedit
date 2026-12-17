@@ -30,8 +30,27 @@
 
 <style>
 	:global {
+		/* Items sit in the body directly: consecutive items close the body's
+		   gap between them and read as one accordion. The stroke between two
+		   items is half a pixel at the end of the first and half at the start
+		   of the second, so it is centred on the seam, where the gap line of
+		   the node gap between them lies. The run's outer edges take a whole
+		   pixel. */
 		.pg-accordion-item {
-			border-block-end: 1px solid var(--border);
+			--_top: 0.5px;
+			--_bottom: 0.5px;
+			background:
+				linear-gradient(var(--border), var(--border)) top / 100% var(--_top) no-repeat,
+				linear-gradient(var(--border), var(--border)) bottom / 100% var(--_bottom) no-repeat;
+		}
+		.pg-accordion-item + .node-gap + .pg-accordion-item {
+			margin-block-start: calc(-1 * var(--pg-body-gap, 0px));
+		}
+		.pg-accordion-item:not(.pg-accordion-item + .node-gap + .pg-accordion-item) {
+			--_top: 1px;
+		}
+		.pg-accordion-item:not(:has(+ .node-gap + .pg-accordion-item)) {
+			--_bottom: 1px;
 		}
 		/* Flex, not list-item: no disclosure marker of the browser's, a
 		   chevron of its own after the question. */

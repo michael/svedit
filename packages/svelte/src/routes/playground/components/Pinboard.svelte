@@ -69,7 +69,7 @@
 	:global {
 		.pg-pinboard-frame {
 			position: relative;
-			border: 1px dashed var(--border);
+			border: 1px solid var(--border);
 			border-radius: var(--s-2);
 		}
 		.pg-pinboard,

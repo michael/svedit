@@ -42,7 +42,7 @@
 			--row: 0;
 			display: block;
 			min-height: 22rem;
-			border: 1px dashed var(--border);
+			border: 1px solid var(--border);
 			border-radius: var(--s-2);
 			background-image: radial-gradient(
 				color-mix(in oklch, var(--foreground) 12%, transparent) 1px,

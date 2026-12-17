@@ -454,6 +454,15 @@ Mark types are defined as nodes with `kind: 'mark'`, annotation types as nodes w
 
 Wrap the schema in `define_document_schema(...)` to get a schema-typed `Session<typeof document_schema>`, so `session.get(path)` results can be annotated with your own node types (see the `Nodes` helper type in the shared `demo_schema.ts`).
 
+### Flat items or a wrapper
+
+Whether a group of nodes gets a node around it is a modelling decision. Ask whether the group has state of its own that people edit:
+
+- **Flat**, for decorations of a paragraph that share its vertical rhythm: list item, quote, accordion item, callout, to-do item. Put the items straight into the surrounding array; a run of them is the list. Each item carries everything it needs, there is no extra level of node gaps, and two runs placed next to each other simply merge.
+- **Wrapper**, for groups with properties of their own: a table (its columns), a grid (its column count), a section (its background), tabs or a carousel (which one shows), a deck. The positions before the wrapper and before its first item are different places, so both keep their gap.
+
+For flat items, [`next_on_enter`](#config) makes Enter continue the run and leave it again.
+
 ## Document
 
 A document is a plain JavaScript object (POJO) with a `document_id` (the entry point) and a `nodes` object containing all content nodes. The format is the same in all three bindings, so documents can be shared between a Svelte, a React and a Vue application.
@@ -725,6 +734,7 @@ const session_config = {
   - `node_gap_tools` — A component rendered inside the active node gap marker, next to the caret. Use it for gap-scoped tools like an insert button: it inherits the `--row` orientation variable from the node array, and it appears and disappears together with the caret. Receives `{ path, offset, is_first, is_last }` (see the `NodeGapToolsProps` type). The marker has `pointer-events: none`, so interactive tools must set `pointer-events: auto`. See `GapInsertTool` in the demos.
 
 - **`inserters`** - Optional functions that create blank nodes of a type and set up the selection. A type without an inserter is built from its schema defaults (`insert_node_of_type`): a text node gets the caret at its start, any other node is left selected. Write an inserter only when defaults are not enough, for example to seed a container with a first child or to put the caret somewhere else. An inserter is called with `(tr, content?)` at a node selection; it may return `false` to refuse, and should then leave the transaction unchanged. `insert_default_node`, `break_text_node` and `insert_node_of_type` all go through it. Without an inserter, `break_text_node` splits only into a text node: if the array's default type is not a text node, the break returns `false`, because the text after the caret would have nowhere to go. A type that schema defaults can't build (for example a `node` property or a `datetime` without a `default`) needs an inserter; inserting it without one throws an error naming `config.inserters['<type>']`, before anything changes. Use `is_node_type_insertable(schema, config, type)` to show insert UI only for types that can be inserted, and [`check_config_completeness`](#checking-a-config-for-completeness) to find types that need one.
+- **`next_on_enter`** - Optional map of the node type Enter creates after a node of each listed type, for example `{ heading: 'paragraph', list_item: 'list_item', accordion_item: 'accordion_item' }`. It applies while the text caret is in a listed node's first text property, and at a node caret right after a listed node, where Enter starts the mapped type as if pressed at that node's end. At the end of the text, Enter starts a node of the mapped type after it; in the middle, the text after the caret moves into that new node (so splitting a heading gives a heading and a paragraph); at the start of a filled node, the new node goes before it and the caret stays with the text. A type mapped to itself **continues**: Enter in an empty one turns it into the array's default type in place (unless that is its own type, then Enter adds another), and so does Backspace at its start, which keeps the text and moves what the node holds in its arrays (an accordion's answer) out after it. On the empty last line of an array inside a listed node (an answer's last paragraph), Enter moves that line out, right after the node, whatever the line's type. Only text counts as content: a continuing node that turns into the default type keeps its text, not other values such as an image. Every step is its own undo step. Bind `NextOnEnterCommand` first in the Enter chain; types not listed keep the other Enter commands. See [Flat items or a wrapper](#flat-items-or-a-wrapper).
 - **`create_commands_and_keymap`** - Factory function that creates commands and keybindings for an editor instance
 - **`handle_media_paste(session, pasted_media)`** - Optional handler for pasted files. You can upload/process files, replace an existing media property, or return a node payload to insert new content. (`handle_image_paste` is still accepted as a legacy alias.)
 - **`handle_property_deletion(tr, path)`** - Optional handler called when deleting/cutting a property selection. Use it to define app-specific reset behavior on the transaction (for example clearing an image property or resetting a referenced media node).
@@ -1369,7 +1379,7 @@ if (success) {
 
 Svedit provides several core transforms in [`packages/core/src/lib/transforms.ts`](packages/core/src/lib/transforms.ts):
 
-- `break_text_node(tr)` - Split a text node at the caret position
+- `break_text_node(tr)` - Split a text node at the caret position; the text after the caret goes into a new node of the array's default type. At the start of a filled node, the new empty node goes before it instead and the node keeps its type and text
 - `join_text_node(tr)` - Join current text node with the previous one
 - `insert_default_node(tr)` - Insert the node array's default node type at a collapsed node caret. Returns `false` when the array has no default node type (several `node_types` and no `default_node_type`)
 - `insert_node_of_type(tr, type, content?)` - Insert a node of `type` at the current node selection, replacing selected nodes, through the type's inserter or from schema defaults. Returns `false` without any change when the selection is not a node selection, the array does not allow the type, a custom inserter returns `false`, or `content` is given for a non-text node built from defaults (it would be lost). Throws before any change when there is no inserter and schema defaults can't build the type
@@ -1377,6 +1387,8 @@ Svedit provides several core transforms in [`packages/core/src/lib/transforms.ts
 - `type_into_new_node(tr)` - At a collapsed node caret, insert the array's default node and put the text caret at the start of its first text property, ready for `tr.insert_text()`. Returns `false` when no such node fits there or it has no text property; discard the transaction then
 - `exit_break(tr)` - Leave nested content: insert the default node of the outermost node array on the selection path right after the node holding the selection there (a paragraph after the list from inside a list item, after the story from its title or a button), and move the caret into it. Text is not split
 - `get_exit_break_caret(target, selection)` / `get_node_insert_caret_before(target, selection)` - The node carets `exit_break` and `insert_default_node_before` insert at, or `null`; `target` is a `Session` or a `Transaction`
+- `next_on_enter(tr)` / `resolve_next_on_enter(target)` - Enter under `config.next_on_enter`, and what it would do (`exit`, `convert`, `before` or `after`) or `null` where the map does not apply; `target` is a `Session` or a `Transaction`
+- `backspace_to_default(tr)` - Turn a continuing node (one `config.next_on_enter` maps to itself) into the array's default type when the caret is at its start; `delete_selection` calls it before joining
 - `set_properties(tr, path, properties)` - Set several properties of a node at once (a helper that returns nothing)
 
 `exit_break` and `insert_default_node_before` return `false` without any change, and leave the selection where it was, when there is no target node array or the array has no default node type.
@@ -1582,6 +1594,7 @@ Svedit provides several [core commands](packages/core/src/lib/Command.ts) out of
 - `ToggleAnnotationCommand` - Toggle annotations on text or node-array selections
 - `AddNewLineCommand` - Insert newline character in text
 - `BreakTextNodeCommand` - Split text node at caret
+- `NextOnEnterCommand` - Enter under `config.next_on_enter`: continue a run of list items, leave it, start a paragraph after a heading. Disabled where the map does not apply
 - `SelectAllCommand` - Progressively expand selection
 - `InsertDefaultNodeCommand` - Insert a new node at caret
 - `InsertDefaultNodeBeforeCommand` - Insert a new node before the node holding the text caret
@@ -2771,12 +2784,11 @@ Set it on the node array (or on the node that owns it, with a class selector). `
 
 **`--node-caret-gap-z-index`** and **`--node-caret-marker-z-index`** — The stacking level of the gap hit areas (default 1) and of the markers (default 2). Svedit adds the array's `--svedit-depth` to both, so the gaps of a nested array lie above those of the arrays around it. A node that lifts itself above its siblings (the focused card of a fanned deck) has to stay below the gap hit areas of its array, or the gap on its seam cannot be clicked. Raise the two tokens on that array if the node needs more room.
 
-**`--node-caret-thickness`**, **`--node-caret-symbol-mask`** and **`--node-caret-symbol-size`** — The thickness of the node caret (1px), the insertion symbol on a gap's dashed line as a mask image (a plus), and the symbol's size (5px). Svedit declares these three on `.svedit-canvas` (in the `svedit-defaults` cascade layer), so a value set on `:root` or any other ancestor of the canvas does not reach the gaps. Override them on `.svedit-canvas` or below:
+**`--node-caret-thickness`** — The thickness of the node caret (1px). Svedit declares it on `.svedit-canvas` (in the `svedit-defaults` cascade layer), so a value set on `:root` or any other ancestor of the canvas does not reach the gaps. Override it on `.svedit-canvas` or below:
 
 ```css
 .svedit-canvas {
 	--node-caret-thickness: 2px;
-	--node-caret-symbol-size: 7px;
 }
 ```
 
@@ -2825,7 +2837,8 @@ Deeply nested structures put the gaps of many node arrays on one screen. A conta
 - **Every gap always shows.** An insertion point is there wherever the selection is, in nested arrays too, so the chrome does not come and go with the caret.
 - **A click takes the deepest level under it.** Each gap starts at its own array's edge, so a click lands in the level whose line starts nearest before it: left of a nested list's indentation it is the outer array, right of it the list. An indentation or a padding on a nested container is what lets a click choose.
 - **A nested edge keeps to a narrow band.** Where an enclosing array flows the same way, an edge gap reaches only `--node-caret-nested-edge-gap` (8px) past its node, which leaves the rest of the seam to the gap of the array around it. A row of buttons inside a column is not such an edge and keeps its size. Which way an array flows is read from `--row` in CSS, so a layout that turns from a row into a column at a breakpoint changes sides with it. Its hit area is widened on both sides to the size of the smallest gap between two nodes (16px), so it covers the enclosing array's gap on that seam: along a shared line only the place along the line decides which array a press takes.
-- **The symbol stands at the start of the line.** On a horizontal line the insertion symbol is the first thing of the line, where that level's line and its hit area begin, so each level shows its own. It is opaque: the gap colour mixed into the canvas colour. Set `--node-caret-canvas-color` if the page behind your nodes is not the system canvas colour, or `--node-caret-symbol-bg` to choose the colour yourself.
+- **Each level has its own dash pattern.** Long dashes on the top-level array, short ones one level in, dots on every level below that. Where an edge line of a nested array lies on the line of the gap around it, it covers that line from where its level begins, in the canvas colour, and starts after a clear 6px gap, so each level's indentation shows on the seam. If a nested array sits on a tinted container, set `--node-caret-canvas-color` to that colour. Indent nested arrays by whole 12px steps and the dashes of all levels line up.
+- **There is no insertion symbol.** A click on a gap places the node caret and inserts nothing, so the line carries no plus that would promise an insert; a node gap tool (such as an insert button) is the place for that.
 - **Clicking again steps one level out.** A second click on the same spot reaches the gap below. Escape selects the parent (`SelectParentCommand`). The arrow keys walk the positions where levels meet, one level per press, when you bind `LevelStepCommand` as the demos do (see [Built-in document commands](#built-in-document-commands)).
 - **An empty array always shows its placeholder**, since that is its only way in.
 
@@ -2979,9 +2992,10 @@ Earlier versions of the demos put `position: relative` on a node array whose emp
 - **No paths in the DOM.** `data-path`, `data-gap-array-path` and `data-gap-offset` are removed without a deprecation period, and so are the path-based anchor names (`--<serialized path>`). Rewriting them on every element after an insert is what made editing at the top of a large document slow. Use `context.path_of(element)` and `context.element_at(path)` (see [DOM access in commands](#dom-access-in-commands)) instead of reading or querying the attributes, and the helpers under [Anchor names](#anchor-names) for anchor names.
 - **Custom gap components register their element.** A custom `node_gap` or `node_gap_markers` component that rendered `data-gap-array-path` and `data-gap-offset` now calls `register_gap` or `register_marker` on the editor context's `dom_index` (see `system_components` under [Config](#config)). Without that the editor cannot place a node caret in it.
 - **`warn_duplicate_paths` is removed** from the core exports. The editor itself warns when one path is rendered twice.
-- **The node caret and the insertion symbol.** The node caret is 1px thick and has no halo (set `--node-caret-shadow` to bring one back). The plus on a gap's dashed line is a 5px mask image, `--node-caret-symbol-mask`, where it was two gradients. `--node-caret-symbol-stroke` is removed: to change the stroke, set `--node-caret-symbol-mask` to an image of your own.
-- **Caret tokens are declared on the canvas.** `--node-caret-thickness`, `--node-caret-symbol-mask` and `--node-caret-symbol-size` are declared on `.svedit-canvas`. A value set on `:root` no longer reaches the canvas: override them on `.svedit-canvas` (see [Node array CSS tokens](#node-array-css-tokens)).
-- **Nested edge gaps keep to a narrow band, and the insertion symbol moved.** The gaps before the first and after the last node of an array nested in an array that flows the same way reach 8px past their node (`--node-caret-nested-edge-gap`) where they reached `--node-caret-edge-gap`. On a horizontal gap line the plus stands at the line's start where it stood in the middle, and it is drawn in an opaque colour (see [Nested arrays while editing](#nested-arrays-while-editing)).
+- **The node caret.** The node caret is 1px thick and has no halo (set `--node-caret-shadow` to bring one back).
+- **The caret thickness is declared on the canvas.** `--node-caret-thickness` is declared on `.svedit-canvas`. A value set on `:root` no longer reaches the canvas: override it on `.svedit-canvas` (see [Node array CSS tokens](#node-array-css-tokens)).
+- **Nested edge gaps keep to a narrow band.** The gaps before the first and after the last node of an array nested in an array that flows the same way reach 8px past their node (`--node-caret-nested-edge-gap`) where they reached `--node-caret-edge-gap` (see [Nested arrays while editing](#nested-arrays-while-editing)).
+- **The insertion symbol is removed, and each level has a dash pattern.** The plus on a gap's dashed line is gone, with its tokens `--node-caret-symbol-mask`, `--node-caret-symbol-size`, `--node-caret-symbol-gap`, `--node-caret-symbol-bg` and `--node-caret-symbol-stroke`: a click places the node caret and inserts nothing, and a node gap tool offers the insert. Gap lines take one of three dash patterns by nesting depth: long dashes on the top-level array, short ones one level in, dots below that.
 - **Pressing a gap again steps one level out.** A second press on the same spot reaches the gap of the next array out, where it used to take turns between all overlapping gaps for as long as the page lived.
 - **The cursor over a gap is the text cursor.** It was the pointer.
 - **A hidden first child in node arrays.** While editing, a node array near the viewport or around the selection renders `<div class="svedit-array-flow">` as its first child (see [Node array CSS tokens](#node-array-css-tokens)).

@@ -31,6 +31,19 @@ export type SessionConfig = DynamicRecord & {
 	 * Defaults to true; false lets every update through.
 	 */
 	hold_dev_reloads?: boolean;
+	/**
+	 * The node type Enter creates after a node of each listed type, for
+	 * example `{ heading: 'paragraph', list_item: 'list_item' }`. A type
+	 * mapped to itself continues: Enter in an empty one turns it into the
+	 * array's default type, and so does Backspace at its start. Bind
+	 * `NextOnEnterCommand` first for Enter. On the empty last line of an
+	 * array inside a listed node (an answer's last paragraph), Enter moves
+	 * the line out after that node, whatever the line's type. Everywhere
+	 * else, types not listed keep the keymap's other Enter commands. Only
+	 * text counts as content: an empty continuing node loses its other
+	 * values (an image) when it turns into the default type.
+	 */
+	next_on_enter?: Record<string, string>;
 };
 export type CommandRegistry = DynamicRecord;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any

@@ -15,11 +15,10 @@ import SveditTestWithKeymap from './testing_components/SveditTestWithKeymap.svel
 import { arr, settle, t } from './test_utils.js';
 
 /**
- *   body       [p_top, sec_a, p_end, acc]
+ *   body       [p_top, sec_a, p_end, item]
  *   sec_a      [p_a1, sec_b]
  *   sec_b      [p_b1, p_b2]
- *   acc        [item]      an accordion item: a question, then its answer
- *   item       answer [p_ans]
+ *   item       an accordion item: a question, then its answer [p_ans]
  */
 function make_session() {
 	const nodes: Record<string, DocumentNode> = {};
@@ -36,8 +35,7 @@ function make_session() {
 		question: t('Question'),
 		answer: arr([p('p_ans')])
 	});
-	const acc = add({ id: 'acc', type: 'accordion', items: arr([item]) });
-	add({ id: 'page_1', type: 'playground', body: arr([p('p_top'), sec_a, p('p_end'), acc]) });
+	add({ id: 'page_1', type: 'playground', body: arr([p('p_top'), sec_a, p('p_end'), item]) });
 	const doc: Document = { document_id: 'page_1', nodes };
 	return new Session(playground_schema, fill_document_defaults(doc, playground_schema), {
 		...playground_config,
@@ -48,7 +46,7 @@ function make_session() {
 const body: DocumentPath = ['page_1', 'body'];
 const a = [...body, 1, 'children'];
 const b = [...a, 1, 'children'];
-const answer = [...body, 3, 'items', 0, 'answer'];
+const answer = [...body, 3, 'answer'];
 const caret = (path: DocumentPath, offset: number): NodeSelection => ({
 	type: 'node',
 	path,
@@ -93,8 +91,8 @@ describe('the arrow keys walk the positions where levels meet', () => {
 		expect(new LevelStepCommand('before', { session, editable: true }).is_enabled()).toBe(false);
 		// It is where the item ends: out after the item, and back in.
 		session.selection = caret(answer, 1);
-		expect(walk(session, 'after')).toEqual([caret([...body, 3, 'items'], 1), caret(body, 4)]);
-		expect(walk(session, 'before')).toEqual([caret([...body, 3, 'items'], 1), caret(answer, 1)]);
+		expect(walk(session, 'after')).toEqual([caret(body, 4)]);
+		expect(walk(session, 'before')).toEqual([caret(answer, 1)]);
 	});
 
 	it('is what ArrowDown and ArrowUp do at a node caret', async () => {

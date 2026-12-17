@@ -10,6 +10,7 @@ import {
 	SelectParentCommand,
 	SelectAdjacentFieldCommand,
 	LevelStepCommand,
+	NextOnEnterCommand,
 	define_keymap
 } from 'svedit';
 import type { Component } from 'svelte';
@@ -27,7 +28,6 @@ import Card from './components/Card.svelte';
 import Stack from './components/Stack.svelte';
 import Carousel from './components/Carousel.svelte';
 import Slide from './components/Slide.svelte';
-import Accordion from './components/Accordion.svelte';
 import AccordionItem from './components/AccordionItem.svelte';
 import Section from './components/Section.svelte';
 import Outline from './components/Outline.svelte';
@@ -107,6 +107,7 @@ export const playground_config = {
 		playground: Root,
 		paragraph: Text,
 		heading: Text,
+		list_item: Text,
 		tabs: Tabs,
 		tab: Tab,
 		deck: Deck,
@@ -114,7 +115,6 @@ export const playground_config = {
 		stack: Stack,
 		carousel: Carousel,
 		slide: Slide,
-		accordion: Accordion,
 		accordion_item: AccordionItem,
 		section: Section,
 		outline: Outline,
@@ -131,12 +131,23 @@ export const playground_config = {
 		cell: Cell,
 		wrap: Wrap
 	} satisfies Record<string, Component>,
+	// What Enter starts after each type. Listed types that map to themselves
+	// continue: Enter in an empty one, or Backspace at its start, turns it
+	// into a paragraph
+	next_on_enter: {
+		heading: 'paragraph',
+		list_item: 'list_item',
+		accordion_item: 'accordion_item'
+	},
 	inserters: {
 		paragraph(tr: Transaction, content?: unknown) {
 			insert_text_block(tr, 'paragraph', content);
 		},
 		heading(tr: Transaction, content?: unknown) {
 			insert_text_block(tr, 'heading', content);
+		},
+		list_item(tr: Transaction, content?: unknown) {
+			insert_text_block(tr, 'list_item', content);
 		},
 
 		tab(tr: Transaction) {
@@ -168,9 +179,6 @@ export const playground_config = {
 
 		accordion_item(tr: Transaction) {
 			insert_with_caret(tr, accordion_item(tr), 'question');
-		},
-		accordion(tr: Transaction) {
-			insert(tr, { type: 'accordion', items: node_array([make(tr, accordion_item(tr))]) });
 		},
 
 		section(tr: Transaction) {
@@ -286,6 +294,7 @@ export const playground_config = {
 		const ctx = context as ConstructorParameters<typeof SelectAllCommand>[0];
 		const commands = {
 			select_all: new SelectAllCommand(ctx),
+			next_on_enter: new NextOnEnterCommand(ctx),
 			insert_default_node: new InsertDefaultNodeCommand(ctx),
 			insert_default_node_before: new InsertDefaultNodeBeforeCommand(ctx),
 			exit_break: new ExitBreakCommand(ctx),
@@ -303,7 +312,12 @@ export const playground_config = {
 		};
 		const keymap = define_keymap({
 			'meta+a,ctrl+a': [commands.select_all],
-			enter: [commands.break_text_node, commands.add_new_line, commands.insert_default_node],
+			enter: [
+				commands.next_on_enter,
+				commands.break_text_node,
+				commands.add_new_line,
+				commands.insert_default_node
+			],
 			'shift+enter': [commands.add_new_line],
 			'meta+enter,ctrl+enter': [commands.exit_break],
 			'meta+shift+enter,ctrl+shift+enter': [commands.insert_default_node_before],

@@ -104,9 +104,33 @@ export function can_break_text_node(tr: BreakReader): boolean {
 }
 
 /**
+ * The text at `text_path` split at `offset`, without changing the document.
+ * A mark or annotation that lands in both halves gets a copy of its node
+ * for the right half, so each attachment occurrence keeps its own node.
+ */
+export function split_text_at(
+	tr: Transaction,
+	text_path: DocumentPath,
+	offset: number
+): ReturnType<typeof split_text> {
+	const [left_text, right_text] = split_text(tr.get(text_path), offset);
+	const used_attachment_ids = new Set(
+		[...left_text.marks, ...left_text.annotations].map((range) => range.node_id)
+	);
+	for (const range of [...right_text.marks, ...right_text.annotations]) {
+		if (used_attachment_ids.has(range.node_id))
+			range.node_id = tr.build(range.node_id, tr.doc.nodes);
+		else used_attachment_ids.add(range.node_id);
+	}
+	return [left_text, right_text];
+}
+
+/**
  * Split the text node at the caret into two nodes. The second node is the
  * node array's default node type, inserted with `insert_node_of_type` and
- * the text after the caret as its content. Without a custom inserter the
+ * the text after the caret as its content. At the start of a filled node
+ * the new, empty node goes before it instead, and the caret stays in the
+ * node's text. Without a custom inserter the
  * default type must be a text node, otherwise the break returns false.
  */
 export function break_text_node(tr: Transaction): boolean {
@@ -128,20 +152,28 @@ export function break_text_node(tr: Transaction): boolean {
 	const { node, array_path, index, node_type: target_node_type } = resolved;
 	const text_path = tr.selection.path;
 	if (!is_selection_collapsed(tr.selection)) tr.delete_selection();
+	const offset = (tr.selection as { anchor_offset: number }).anchor_offset;
 
-	const [left_text, right_text] = split_text(
-		tr.get(text_path),
-		(tr.selection as { anchor_offset: number }).anchor_offset
-	);
-	// Each attachment occurrence belongs to exactly one range after the split
-	const used_attachment_ids = new Set(
-		[...left_text.marks, ...left_text.annotations].map((range) => range.node_id)
-	);
-	for (const range of [...right_text.marks, ...right_text.annotations]) {
-		if (used_attachment_ids.has(range.node_id))
-			range.node_id = tr.build(range.node_id, tr.doc.nodes);
-		else used_attachment_ids.add(range.node_id);
+	// At the start of a filled node, the new node goes before it and the
+	// node keeps its type and text: Enter at the start of a heading opens
+	// a paragraph above it, never an empty heading over a paragraph
+	if (offset === 0 && tr.get(text_path).content !== '') {
+		const selection = tr.selection;
+		tr.set_selection({ type: 'node', path: array_path, anchor_offset: index, focus_offset: index });
+		if (!insert_node_of_type(tr, target_node_type)) {
+			tr.selection = selection;
+			return false;
+		}
+		tr.set_selection({
+			type: 'text',
+			path: [...array_path, index + 1, 'content'],
+			anchor_offset: 0,
+			focus_offset: 0
+		});
+		return true;
 	}
+
+	const [left_text, right_text] = split_text_at(tr, text_path, offset);
 	tr.set([node.id, 'content'], left_text);
 
 	tr.set_selection({

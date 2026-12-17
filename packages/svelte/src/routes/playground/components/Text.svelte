@@ -6,16 +6,23 @@
 
 	const svedit = getContext<SveditContext>('svedit');
 	let { path }: { path: DocumentPath } = $props();
-	let is_heading = $derived(svedit.session.get(path)?.type === 'heading');
+	let type = $derived(svedit.session.get(path)?.type);
 </script>
 
 <Node {path}>
-	{#if is_heading}
+	{#if type === 'heading'}
 		<TextProperty
 			tag="h2"
 			class="heading2 pg-text"
 			path={[...path, 'content']}
 			placeholder="Heading"
+		/>
+	{:else if type === 'list_item'}
+		<TextProperty
+			tag="p"
+			class="body pg-text pg-list-item"
+			path={[...path, 'content']}
+			placeholder="List item"
 		/>
 	{:else}
 		<TextProperty
@@ -30,5 +37,11 @@
 <style>
 	:global(.pg-text) {
 		margin: 0;
+	}
+
+	:global(.pg-list-item) {
+		display: list-item;
+		list-style: disc outside;
+		margin-inline-start: 1.25em;
 	}
 </style>

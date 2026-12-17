@@ -7,6 +7,7 @@ import {
 	get_exit_break_caret,
 	get_node_insert_caret_before
 } from './transforms.js';
+import { next_on_enter, resolve_next_on_enter } from './next_on_enter.js';
 import {
 	can_switch_mark_type,
 	get_selected_range_types,
@@ -465,6 +466,27 @@ export class SelectAllCommand extends Command {
 				focus_offset: index + 1
 			};
 		}
+	}
+}
+
+/**
+ * Enter under `config.next_on_enter`: a new node of the mapped type after
+ * the one holding the caret (or before it, at its start, or at a node
+ * caret right after a listed node), an empty
+ * continuing node turned into the array's default type, or an empty last node of a
+ * mapped node's array moved out after it (see `resolve_next_on_enter`).
+ * Disabled where the map doesn't apply, so Enter falls through to the
+ * keymap's other commands.
+ */
+export class NextOnEnterCommand extends Command {
+	is_enabled() {
+		const { session, editable } = this.context;
+		return editable && resolve_next_on_enter(session) !== null;
+	}
+
+	execute() {
+		const tr = this.context.session.tr;
+		if (next_on_enter(tr)) this.context.session.apply(tr);
 	}
 }
 

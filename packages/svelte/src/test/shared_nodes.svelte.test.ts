@@ -331,7 +331,7 @@ function mulberry32(seed: number) {
 }
 
 /**
- * A random document over paragraphs, tables, accordions and sections that
+ * A random document over paragraphs, tables, accordion items and sections that
  * shares nodes at every level: body items repeat, sections hold earlier
  * sections and shared paragraphs, accordion answers share paragraphs.
  */
@@ -366,20 +366,13 @@ function random_document(seed: number): Document {
 			)
 		})
 	);
-	const accordions = Array.from({ length: 2 }, (_, ai) =>
+	// Accordion items sit in the body directly, as in the playground
+	const accordion_items = Array.from({ length: 3 }, (_, i) =>
 		add({
-			id: `accordion_${ai}`,
-			type: 'accordion',
-			items: arr(
-				Array.from({ length: count(1, 2) }, (_, i) =>
-					add({
-						id: `a${ai}_item_${i}`,
-						type: 'accordion_item',
-						question: t(`Question ${ai}.${i}`),
-						answer: arr(Array.from({ length: count(1, 3) }, () => pick(paragraphs)))
-					})
-				)
-			)
+			id: `accordion_item_${i}`,
+			type: 'accordion_item',
+			question: t(`Question ${i}`),
+			answer: arr(Array.from({ length: count(1, 3) }, () => pick(paragraphs)))
 		})
 	);
 	// A section holds paragraphs and earlier sections only, so there is no cycle
@@ -390,7 +383,7 @@ function random_document(seed: number): Document {
 		);
 		sections.push(add({ id: `section_${si}`, type: 'section', children: arr(children) }));
 	}
-	const pool = [...paragraphs, ...tables, ...accordions, ...sections];
+	const pool = [...paragraphs, ...tables, ...accordion_items, ...sections];
 	const body = Array.from({ length: count(6, 10) }, () => pick(pool));
 	// At least one repeat at the top level
 	body.push(body[0]);
