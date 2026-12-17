@@ -43,7 +43,7 @@ paragraph(
 heading('h_enter', 'Enter: what comes next');
 paragraph(
 	'p_enter',
-	'Enter after a heading starts a paragraph. In a list item or an accordion question it starts another one, and Enter again in the empty one turns it into a paragraph, as does Backspace at its start. Enter on the empty last line of an answer moves that line out, after the item.',
+	'Enter after a heading starts a paragraph. In a list item it starts another one, and Enter again in the empty one turns it into a paragraph, as does Backspace at its start. At the end of an accordion question Enter goes on to the answer, and on the empty last line of the answer to the next question; at the end of a tab label it goes on to the content of the tab.',
 	true
 );
 for (const [id, content] of [

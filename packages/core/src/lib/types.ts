@@ -36,7 +36,11 @@ export type SessionConfig = DynamicRecord & {
 	 * example `{ heading: 'paragraph', list_item: 'list_item' }`. A type
 	 * mapped to itself continues: Enter in an empty one turns it into the
 	 * array's default type, and so does Backspace at its start. Bind
-	 * `NextOnEnterCommand` first for Enter. On the empty last line of an
+	 * `NextOnEnterCommand` first for Enter. A key may also name a field,
+	 * `'accordion_item.question': 'answer'`: at the end of that field Enter
+	 * moves on to the other field of the same node, and from the empty
+	 * last line of an array entered that way on to the owner's next node.
+	 * On the empty last line of an
 	 * array inside a listed node (an answer's last paragraph), Enter moves
 	 * the line out after that node, whatever the line's type. Everywhere
 	 * else, types not listed keep the keymap's other Enter commands. Only

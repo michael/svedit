@@ -34,6 +34,13 @@ type EnterReader = {
  *   of the mapped type after it
  * - `gap`: at a node caret right after a listed node, a new node of the
  *   mapped type goes there, as if Enter was pressed at that node's end
+ * - `field`: at the end of a listed field (`'accordion_item.question':
+ *   'answer'`), the caret moves on to the field it maps to: the start of
+ *   a text, or the first line of a node array (a new one at the top
+ *   unless the first line is empty)
+ * - `next`: the empty last line of the array a field maps to (the
+ *   answer) leaves it for a new node of the type the owner maps to (the
+ *   next accordion item); the line goes unless it is the only one
  */
 export type EnterPlan =
 	| {
@@ -45,6 +52,16 @@ export type EnterPlan =
 			property: string;
 	  }
 	| { action: 'convert'; array_path: DocumentPath; index: number; node_type: string }
+	| { action: 'field'; node_path: DocumentPath; property: string }
+	| {
+			action: 'next';
+			array_path: DocumentPath;
+			index: number;
+			outer_path: DocumentPath;
+			outer_index: number;
+			node_type: string;
+			remove: boolean;
+	  }
 	| {
 			action: 'before' | 'after' | 'gap';
 			array_path: DocumentPath;
@@ -134,6 +151,8 @@ export function resolve_next_on_enter(reader: EnterReader): EnterPlan | null {
 		if (!node_type || !accepts(reader, gap.path, node_type)) return null;
 		return { action: 'gap', array_path: gap.path, index: gap.anchor_offset, node_type };
 	}
+	const field = resolve_field(reader, map);
+	if (field) return field;
 	const caret = get_caret_node(reader);
 	if (!caret) return null;
 	const { selection, node, array_path, index, property } = caret;
@@ -145,14 +164,33 @@ export function resolve_next_on_enter(reader: EnterReader): EnterPlan | null {
 		const outer_index = owner_path.at(-1);
 		const outer_path = owner_path.slice(0, -1);
 		const count = reader.get(array_path).nodes.length;
+		const owner = reader.get(owner_path);
 		if (
 			index === count - 1 &&
 			typeof outer_index === 'number' &&
 			reader.inspect(outer_path)?.type === 'node_array' &&
-			map[reader.get(owner_path).type] &&
-			accepts_existing(reader, outer_path, node.type)
+			map[owner.type]
 		) {
-			return { action: 'exit', array_path, index, outer_path, outer_index, property };
+			// Entered from one of the owner's fields: on to the owner's next node
+			const entered = Object.entries(map).some(
+				([key, target]) => key.startsWith(`${owner.type}.`) && target === String(array_path.at(-1))
+			);
+			const next_type = map[owner.type];
+			if (entered && accepts(reader, outer_path, next_type)) {
+				if (!get_first_text_property(reader.schema, next_type)) return null;
+				return {
+					action: 'next',
+					array_path,
+					index,
+					outer_path,
+					outer_index,
+					node_type: next_type,
+					remove: count > 1
+				};
+			}
+			if (!entered && accepts_existing(reader, outer_path, node.type)) {
+				return { action: 'exit', array_path, index, outer_path, outer_index, property };
+			}
 		}
 	}
 
@@ -178,6 +216,42 @@ export function resolve_next_on_enter(reader: EnterReader): EnterPlan | null {
 	const remaining = length - (range.end_offset - range.start_offset);
 	const action = range.start_offset === 0 && remaining > 0 ? 'before' : 'after';
 	return { action, array_path, index, node_type };
+}
+
+/**
+ * The `field` step: a collapsed caret at the end of a text field listed
+ * as `'<type>.<field>'`, moving on to another field of the same node.
+ */
+function resolve_field(reader: EnterReader, map: Record<string, string>): EnterPlan | null {
+	const selection = reader.selection;
+	if (selection?.type !== 'text' || !is_selection_collapsed(selection)) return null;
+	const property = String(selection.path.at(-1));
+	const node_path = selection.path.slice(0, -1);
+	const node: DocumentNode = reader.get(node_path);
+	const target = node && map[`${node.type}.${property}`];
+	if (!target) return null;
+	// An empty node of a continuing type leaves the run (Enter twice) instead
+	if (map[node.type] === node.type && is_node_empty(reader, node)) return null;
+	const length = get_char_length(reader.get(selection.path).content);
+	if (selection.anchor_offset !== length) return null;
+	const definition = reader.schema[node.type].properties[target];
+	if (definition?.type === 'text') return { action: 'field', node_path, property: target };
+	if (definition?.type !== 'node_array') return null;
+	const array_path = [...node_path, target];
+	const first_id = node[target]?.nodes?.[0];
+	const first = first_id ? reader.get([first_id]) : null;
+	if (first && is_node_empty(reader, first) && get_first_text_property(reader.schema, first.type)) {
+		return { action: 'field', node_path, property: target };
+	}
+	const default_type = default_type_of(reader, array_path);
+	if (
+		!default_type ||
+		!accepts(reader, array_path, default_type) ||
+		!get_first_text_property(reader.schema, default_type)
+	) {
+		return null;
+	}
+	return { action: 'field', node_path, property: target };
 }
 
 /** Whether the node array takes an existing node of `node_type`. */
@@ -236,8 +310,33 @@ function delete_node(tr: Transaction, array_path: DocumentPath, index: number) {
 export function next_on_enter(tr: Transaction): boolean {
 	const plan = resolve_next_on_enter(tr);
 	if (!plan) return false;
-	const { array_path, index } = plan;
 	const selection = tr.selection as TextSelection;
+
+	if (plan.action === 'field') {
+		const { node_path, property } = plan;
+		const definition = tr.schema[tr.get(node_path).type].properties[property];
+		if (definition.type === 'text') {
+			tr.set_selection(text_caret([...node_path, property], 0));
+			return true;
+		}
+		const field_path = [...node_path, property];
+		const first_id = tr.get(field_path).nodes[0];
+		if (!first_id || !is_node_empty(tr, tr.get([first_id]))) {
+			const default_type = default_type_of(tr, field_path)!;
+			if (!insert_first(tr, field_path, 0, default_type)) return false;
+		}
+		caret_into(tr, [...field_path, 0]);
+		return true;
+	}
+
+	if (plan.action === 'next') {
+		if (!insert_first(tr, plan.outer_path, plan.outer_index + 1, plan.node_type)) return false;
+		if (plan.remove) delete_node(tr, plan.array_path, plan.index);
+		caret_into(tr, [...plan.outer_path, plan.outer_index + 1]);
+		return true;
+	}
+
+	const { array_path, index } = plan;
 
 	if (plan.action === 'gap') {
 		if (!insert_first(tr, array_path, index, plan.node_type)) return false;

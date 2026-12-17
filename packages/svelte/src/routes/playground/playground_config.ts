@@ -137,7 +137,11 @@ export const playground_config = {
 	next_on_enter: {
 		heading: 'paragraph',
 		list_item: 'list_item',
-		accordion_item: 'accordion_item'
+		accordion_item: 'accordion_item',
+		// A field key: Enter at the end of a question goes on to its answer,
+		// at the end of a tab's label to its content
+		'accordion_item.question': 'answer',
+		'tab.label': 'content'
 	},
 	inserters: {
 		paragraph(tr: Transaction, content?: unknown) {

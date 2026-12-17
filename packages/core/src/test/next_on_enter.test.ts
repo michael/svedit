@@ -15,7 +15,7 @@ const schema = define_document_schema({
 		properties: {
 			body: {
 				type: 'node_array',
-				node_types: ['paragraph', 'heading', 'list_item', 'accordion_item'],
+				node_types: ['paragraph', 'heading', 'list_item', 'accordion_item', 'card'],
 				default_node_type: 'paragraph'
 			}
 		}
@@ -30,6 +30,13 @@ const schema = define_document_schema({
 		properties: { content: { type: 'text', allow_newlines: false, mark_types: ['link'] } }
 	},
 	link: { kind: 'mark', properties: { href: { type: 'string' } } },
+	card: {
+		kind: 'block',
+		properties: {
+			title: { type: 'text', allow_newlines: false },
+			description: { type: 'text', allow_newlines: true }
+		}
+	},
 	accordion_item: {
 		kind: 'block',
 		properties: {
@@ -371,5 +378,102 @@ describe('break_text_node at the start of a text', () => {
 			['heading', 'Title']
 		]);
 		expect(session.selection).toEqual(caret(['page_1', 'body', 1, 'content'], 0));
+	});
+});
+
+describe('field keys', () => {
+	const map = {
+		...next_on_enter_map,
+		'accordion_item.question': 'answer',
+		'card.title': 'description'
+	};
+
+	it('moves from a question into the empty first line of its answer', () => {
+		const session = create_session(
+			[{ id: 'a', type: 'accordion_item', question: text('Why?'), answer: array(['e']) }],
+			[{ id: 'e', type: 'paragraph', content: text('') }],
+			map
+		);
+		session.selection = caret(['page_1', 'body', 0, 'question'], 4);
+		enter(session);
+		expect(session.get(['a']).answer.nodes).toEqual(['e']);
+		expect(session.selection).toEqual(caret(['page_1', 'body', 0, 'answer', 0, 'content'], 0));
+	});
+
+	it('opens a new first line when the answer already starts with text', () => {
+		const session = create_session(
+			[{ id: 'a', type: 'accordion_item', question: text('Why?'), answer: array(['p']) }],
+			[{ id: 'p', type: 'paragraph', content: text('Because.') }],
+			map
+		);
+		session.selection = caret(['page_1', 'body', 0, 'question'], 4);
+		enter(session);
+		expect(session.get(['a']).answer.nodes).toEqual(['new_1', 'p']);
+		expect(session.selection).toEqual(caret(['page_1', 'body', 0, 'answer', 0, 'content'], 0));
+	});
+
+	it('moves from a title to the start of a text field', () => {
+		const session = create_session(
+			[{ id: 'c', type: 'card', title: text('Card'), description: text('Body') }],
+			[],
+			map
+		);
+		session.selection = caret(['page_1', 'body', 0, 'title'], 4);
+		enter(session);
+		expect(session.selection).toEqual(caret(['page_1', 'body', 0, 'description'], 0));
+	});
+
+	it('splits as before in the middle of the field', () => {
+		const session = create_session(
+			[{ id: 'a', type: 'accordion_item', question: text('WhyNot'), answer: array([]) }],
+			[],
+			map
+		);
+		session.selection = caret(['page_1', 'body', 0, 'question'], 3);
+		enter(session);
+		expect(body_of(session)).toEqual([
+			['accordion_item', 'Why'],
+			['accordion_item', 'Not']
+		]);
+	});
+
+	it('leaves the answer for the next item from its empty last line', () => {
+		const session = create_session(
+			[{ id: 'a', type: 'accordion_item', question: text('Why?'), answer: array(['p', 'e']) }],
+			[
+				{ id: 'p', type: 'paragraph', content: text('Because.') },
+				{ id: 'e', type: 'paragraph', content: text('') }
+			],
+			map
+		);
+		session.selection = caret(['page_1', 'body', 0, 'answer', 1, 'content'], 0);
+		enter(session);
+		expect(session.get(['a']).answer.nodes).toEqual(['p']);
+		expect(body_of(session)).toEqual([
+			['accordion_item', 'Why?'],
+			['accordion_item', '']
+		]);
+		expect(session.selection).toEqual(caret(['page_1', 'body', 1, 'question'], 0));
+		// Enter again in the empty item gives a paragraph
+		enter(session);
+		expect(body_of(session)).toEqual([
+			['accordion_item', 'Why?'],
+			['paragraph', '']
+		]);
+	});
+
+	it('keeps the only line of an answer when it leaves for the next item', () => {
+		const session = create_session(
+			[{ id: 'a', type: 'accordion_item', question: text('Why?'), answer: array(['e']) }],
+			[{ id: 'e', type: 'paragraph', content: text('') }],
+			map
+		);
+		session.selection = caret(['page_1', 'body', 0, 'answer', 0, 'content'], 0);
+		enter(session);
+		expect(session.get(['a']).answer.nodes).toEqual(['e']);
+		expect(body_of(session)).toEqual([
+			['accordion_item', 'Why?'],
+			['accordion_item', '']
+		]);
 	});
 });
