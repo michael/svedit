@@ -114,7 +114,7 @@ the components and the Svelte side of the reactivity.
 - `Svedit.svelte` - Main editor component with event handling and selection management. The native
   selection is written with the core's `write_selection` and re-rendered whenever the selection or the
   document changes (selections are stored by reference, so a document change alone keeps the object).
-- `NodeArrayProperty.svelte` / `NodeArrayItem.svelte` - Render node arrays keyed by node id, so inserting
+- `NodeArrayProperty.svelte` / `NodeArrayItem.svelte` - Render node arrays keyed by the node's name (`node_key_of`), so inserting
   or deleting a node only re-renders the items next to the change
 - `Node.svelte` - Wrapper component for document nodes that handles node gap placement and viewport culling
 - `TextProperty.svelte` - Handles text rendering and editing with inline annotations

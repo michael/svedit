@@ -15,7 +15,7 @@ const schema = define_document_schema({
 		properties: {
 			body: {
 				type: 'node_array',
-				node_types: ['paragraph', 'heading', 'list_item', 'accordion_item', 'card'],
+				node_types: ['paragraph', 'heading', 'list_item', 'accordion_item', 'card', 'divider'],
 				default_node_type: 'paragraph'
 			}
 		}
@@ -30,6 +30,7 @@ const schema = define_document_schema({
 		properties: { content: { type: 'text', allow_newlines: false, mark_types: ['link'] } }
 	},
 	link: { kind: 'mark', properties: { href: { type: 'string' } } },
+	divider: { kind: 'block', properties: {} },
 	card: {
 		kind: 'block',
 		properties: {
@@ -41,7 +42,11 @@ const schema = define_document_schema({
 		kind: 'block',
 		properties: {
 			question: { type: 'text', allow_newlines: false },
-			answer: { type: 'node_array', node_types: ['paragraph'], default_node_type: 'paragraph' }
+			answer: {
+				type: 'node_array',
+				node_types: ['paragraph', 'divider'],
+				default_node_type: 'paragraph'
+			}
 		}
 	}
 });
@@ -298,6 +303,18 @@ describe('Backspace at the start of a continuing node', () => {
 		expect(session.selection).toEqual(caret(['page_1', 'body', 0, 'content'], 0));
 	});
 
+	it('does not convert a node with text in another field, which would be lost', () => {
+		const session = create_session(
+			[{ id: 'c', type: 'card', title: text('Buy'), description: text('milk') }],
+			[],
+			{ card: 'card' }
+		);
+		session.selection = caret(['page_1', 'body', 0, 'title'], 0);
+		expect(backspace_to_default(session.tr)).toBe(false);
+		backspace(session);
+		expect(session.get(['c'])).toMatchObject({ type: 'card', description: text('milk') });
+	});
+
 	it('leaves a heading to the usual join: it does not continue', () => {
 		const session = create_session([
 			{ id: 'x', type: 'paragraph', content: text('Before') },
@@ -409,6 +426,18 @@ describe('field keys', () => {
 		session.selection = caret(['page_1', 'body', 0, 'question'], 4);
 		enter(session);
 		expect(session.get(['a']).answer.nodes).toEqual(['new_1', 'p']);
+		expect(session.selection).toEqual(caret(['page_1', 'body', 0, 'answer', 0, 'content'], 0));
+	});
+
+	it('opens a new first line when the empty first line has no text', () => {
+		const session = create_session(
+			[{ id: 'a', type: 'accordion_item', question: text('Why?'), answer: array(['d']) }],
+			[{ id: 'd', type: 'divider' }],
+			map
+		);
+		session.selection = caret(['page_1', 'body', 0, 'question'], 4);
+		enter(session);
+		expect(session.get(['a']).answer.nodes).toEqual(['new_1', 'd']);
 		expect(session.selection).toEqual(caret(['page_1', 'body', 0, 'answer', 0, 'content'], 0));
 	});
 

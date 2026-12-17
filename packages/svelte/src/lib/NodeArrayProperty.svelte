@@ -378,6 +378,6 @@
 		inset: 0;
 		min-height: 40px;
 		min-width: 24px;
-		cursor: pointer;
+		cursor: default;
 	}
 </style>

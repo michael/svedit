@@ -334,16 +334,7 @@ export default function NodeGap({
 			data-type={type}
 			style={gap_style}
 		>
-			<div
-				className="svedit-selectable"
-				style={
-					owner !== null
-						? ({ anchorName: `--g-${owner}-${is_first ? 'before' : 'after'}` } as CSSProperties)
-						: undefined
-				}
-				onPointerDown={cycle_z_index}
-				onMouseDown={keep_caret}
-			>
+			<div className="svedit-selectable" onPointerDown={cycle_z_index} onMouseDown={keep_caret}>
 				<br />
 			</div>
 		</div>

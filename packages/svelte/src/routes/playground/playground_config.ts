@@ -312,7 +312,9 @@ export const playground_config = {
 			select_next_field: new SelectAdjacentFieldCommand('next', ctx),
 			select_previous_field: new SelectAdjacentFieldCommand('previous', ctx),
 			step_after: new LevelStepCommand('after', ctx),
-			step_before: new LevelStepCommand('before', ctx)
+			step_before: new LevelStepCommand('before', ctx),
+			step_right: new LevelStepCommand('right', ctx),
+			step_left: new LevelStepCommand('left', ctx)
 		};
 		const keymap = define_keymap({
 			'meta+a,ctrl+a': [commands.select_all],
@@ -330,8 +332,10 @@ export const playground_config = {
 			escape: [commands.select_parent],
 			tab: [commands.indent_line, commands.select_next_field],
 			'shift+tab': [commands.outdent_line, commands.select_previous_field],
-			'arrowdown,arrowright': [commands.step_after],
-			'arrowup,arrowleft': [commands.step_before]
+			arrowdown: [commands.step_after],
+			arrowup: [commands.step_before],
+			arrowright: [commands.step_right],
+			arrowleft: [commands.step_left]
 		});
 		return { commands, keymap };
 	}

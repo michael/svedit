@@ -22,6 +22,7 @@ import {
 } from './utils.js';
 import type Session from './Session.js';
 import { find_adjacent_field } from './dom_selection.js';
+import { dom_index_of } from './dom_index.js';
 import type {
 	DocumentPath,
 	NodeArrayProperty,
@@ -212,13 +213,27 @@ function edge_array(
  * edge, so every step has its reverse and the walk runs through the same
  * positions both ways. Anywhere else the command is disabled and the arrow
  * key keeps its native movement.
+ *
+ * `right` and `left` are for the horizontal arrow keys: they step `after`
+ * and `before` in left-to-right text and the other way round where the
+ * array is laid out right to left, as the native caret moves.
  */
 export class LevelStepCommand extends Command {
-	direction: 'before' | 'after';
+	direction: 'before' | 'after' | 'left' | 'right';
 
-	constructor(direction: 'before' | 'after', context: CommandContext) {
+	constructor(direction: 'before' | 'after' | 'left' | 'right', context: CommandContext) {
 		super(context);
 		this.direction = direction;
+	}
+
+	/** Whether the step goes `after`, with `left` and `right` read in the array's writing direction. */
+	#steps_after(path: DocumentPath): boolean {
+		if (this.direction === 'after' || this.direction === 'before')
+			return this.direction === 'after';
+		const canvas_el = this.context.canvas_el;
+		const element = dom_index_of(canvas_el)?.element_at(path) ?? canvas_el;
+		const rtl = !!element && getComputedStyle(element).direction === 'rtl';
+		return (this.direction === 'right') !== rtl;
 	}
 
 	/** The node caret one level out or in, or null where this does not apply. */
@@ -227,8 +242,8 @@ export class LevelStepCommand extends Command {
 		const selection = session.selection;
 		if (!editable || selection?.type !== 'node') return null;
 		if (selection.anchor_offset !== selection.focus_offset) return null;
-		const after = this.direction === 'after';
 		const path = selection.path;
+		const after = this.#steps_after(path);
 		const offset = selection.anchor_offset;
 		const ids: string[] = session.get(path)?.nodes ?? [];
 		const caret = (at: DocumentPath, index: number): NodeSelection => ({

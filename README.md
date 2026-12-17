@@ -1387,7 +1387,7 @@ Svedit provides several core transforms in [`packages/core/src/lib/transforms.ts
 - `type_into_new_node(tr)` - At a collapsed node caret, insert the array's default node and put the text caret at the start of its first text property, ready for `tr.insert_text()`. Returns `false` when no such node fits there or it has no text property; discard the transaction then
 - `exit_break(tr)` - Leave nested content: insert the default node of the outermost node array on the selection path right after the node holding the selection there (a paragraph after the list from inside a list item, after the story from its title or a button), and move the caret into it. Text is not split
 - `get_exit_break_caret(target, selection)` / `get_node_insert_caret_before(target, selection)` - The node carets `exit_break` and `insert_default_node_before` insert at, or `null`; `target` is a `Session` or a `Transaction`
-- `next_on_enter(tr)` / `resolve_next_on_enter(target)` - Enter under `config.next_on_enter`, and what it would do (`exit`, `convert`, `before` or `after`) or `null` where the map does not apply; `target` is a `Session` or a `Transaction`
+- `next_on_enter(tr)` / `resolve_next_on_enter(target)` - Enter under `config.next_on_enter`, and what it would do (`gap`, `field`, `next`, `exit`, `convert`, `before` or `after`) or `null` where the map does not apply; `target` is a `Session` or a `Transaction`
 - `backspace_to_default(tr)` - Turn a continuing node (one `config.next_on_enter` maps to itself) into the array's default type when the caret is at its start; `delete_selection` calls it before joining
 - `set_properties(tr, path, properties)` - Set several properties of a node at once (a helper that returns nothing)
 
@@ -1589,7 +1589,7 @@ Svedit provides several [core commands](packages/core/src/lib/Command.ts) out of
 - `RedoCommand` - Redo the last undone change
 - `SelectParentCommand` - Select the parent of the current selection, up to the top level, where it clears the selection (repeated Escape). Enabled whenever there is a selection, so Escape reaches an app's own keymap scope only once nothing is selected
 - `SelectAdjacentFieldCommand('next' | 'previous')` - Move to the next or previous field in document order (Tab and Shift+Tab): a text property (caret at its start, or at its end going back), a custom property or an empty node array. Reads the rendered canvas through the context's `canvas_el`; disabled past the first or last field, so the focus moves on as usual
-- `LevelStepCommand('after' | 'before')` - Step a node caret one level out of or into a nested node array, where the two levels meet (the arrow keys). At the last gap of an array that its node ends with, `after` moves to the gap after that node; at a gap before a node that starts with an array, it moves to that array's first gap; `before` is the reverse. Disabled everywhere else, so the arrow key keeps its native movement. Bind it to the arrow keys, as the demos do: where the gaps of two levels would share a line only one level shows its gap, and the native caret skips the other
+- `LevelStepCommand('after' | 'before' | 'right' | 'left')` - Step a node caret one level out of or into a nested node array, where the two levels meet (the arrow keys). At the last gap of an array that its node ends with, `after` moves to the gap after that node; at a gap before a node that starts with an array, it moves to that array's first gap; `before` is the reverse. Disabled everywhere else, so the arrow key keeps its native movement. Bind it to the arrow keys, as the demos do: where the gaps of two levels share a seam, the native caret moves by position and would pass a level by. `right` and `left` step `after` and `before` in left-to-right text and the other way round where the array is laid out right to left
 - `ToggleMarkCommand` - Toggle marks on text or node-array selections
 - `ToggleAnnotationCommand` - Toggle annotations on text or node-array selections
 - `AddNewLineCommand` - Insert newline character in text
@@ -2842,7 +2842,7 @@ Deeply nested structures put the gaps of many node arrays on one screen. A conta
 - **Clicking again steps one level out.** A second click on the same spot reaches the gap below. Escape selects the parent (`SelectParentCommand`). The arrow keys walk the positions where levels meet, one level per press, when you bind `LevelStepCommand` as the demos do (see [Built-in document commands](#built-in-document-commands)).
 - **An empty array always shows its placeholder**, since that is its only way in.
 
-Dashed lines share one colour in every state, `--editing-stroke` (the text colour at 25% by default), and the position holding the node caret takes the editing colour. There is no hover state. The pointer over a gap is the text cursor.
+Dashed lines share one colour in every state, `--editing-stroke` (the text colour at 25% by default), and the position holding the node caret takes the editing colour. There is no hover state. The pointer over a gap is the arrow, as over an empty array's placeholder.
 
 ### Overlapping nodes
 
@@ -2997,7 +2997,7 @@ Earlier versions of the demos put `position: relative` on a node array whose emp
 - **Nested edge gaps keep to a narrow band.** The gaps before the first and after the last node of an array nested in an array that flows the same way reach 8px past their node (`--node-caret-nested-edge-gap`) where they reached `--node-caret-edge-gap` (see [Nested arrays while editing](#nested-arrays-while-editing)).
 - **The insertion symbol is removed, and each level has a dash pattern.** The plus on a gap's dashed line is gone, with its tokens `--node-caret-symbol-mask`, `--node-caret-symbol-size`, `--node-caret-symbol-gap`, `--node-caret-symbol-bg` and `--node-caret-symbol-stroke`: a click places the node caret and inserts nothing, and a node gap tool offers the insert. Gap lines take one of three dash patterns by nesting depth: long dashes on the top-level array, short ones one level in, dots below that.
 - **Pressing a gap again steps one level out.** A second press on the same spot reaches the gap of the next array out, where it used to take turns between all overlapping gaps for as long as the page lived.
-- **The cursor over a gap is the text cursor.** It was the pointer.
+- **The cursor over a gap is the arrow.** It was the pointer, over gaps and over an empty array's placeholder.
 - **A hidden first child in node arrays.** While editing, a node array near the viewport or around the selection renders `<div class="svedit-array-flow">` as its first child (see [Node array CSS tokens](#node-array-css-tokens)).
 - **Splice ops.** History entries and change events can contain `splice` ops. Hosts that read the ops in `session.history` or `on_change` must handle them, or replay them with `apply_ops` (see [Splice ops](#splice-ops)).
 - **Inserters are optional.** `break_text_node` and `insert_default_node` used to throw `No inserter function available for node type '…'` when the target type had no inserter. They now build the node from schema defaults. `insert_default_node` in an array without a default type now returns `false` with a warning instead of throwing.
@@ -3049,7 +3049,7 @@ pnpm lint           # prettier + eslint, all packages, plus pnpm lint:styles, li
 pnpm lint:styles    # fails if a component's styles drifted apart between the bindings
 pnpm lint:css-values # fails on a comment inside a CSS declaration value in a library style
 pnpm lint:row-resets # fails when the column resets of the gap markers' row quantities are wrong
-pnpm test           # the core and the three binding suites in headless Chromium (plus a Svelte server-render test in Node), one package at a time
+pnpm test           # the core and the three binding suites in headless Chromium (plus each binding's server-render test in Node), one package at a time
 pnpm test:headed    # the same with the browser window visible
 pnpm build:lib      # publishable builds into each package's dist/
 pnpm build:site     # the demos, assembled into site/ (see below)

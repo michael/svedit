@@ -153,8 +153,7 @@ const anchors = computed(() => {
 	return {
 		vars: `--_ref:--n-${owner};--_next:--n-${
 			next ?? '__no-anchor'
-		};--_array:--a-${array_id};--_flow:--flow-${array_id}${before_last}`,
-		name: `anchor-name:--g-${owner}-${is_first.value ? 'before' : 'after'}`
+		};--_array:--a-${array_id};--_flow:--flow-${array_id}${before_last}`
 	};
 });
 
@@ -228,12 +227,7 @@ function keep_caret(e: MouseEvent) {
 		:data-type="type"
 		:style="anchors && lifts_previous ? `${anchors.vars};--_pf:1` : anchors?.vars"
 	>
-		<div
-			class="svedit-selectable"
-			:style="anchors?.name"
-			@pointerdown="cycle_z_index"
-			@mousedown="keep_caret"
-		>
+		<div class="svedit-selectable" @pointerdown="cycle_z_index" @mousedown="keep_caret">
 			<br />
 		</div>
 	</div>
@@ -730,8 +724,6 @@ function keep_caret(e: MouseEvent) {
 .node-gap.positioned.gap-after:not(.last) .svedit-selectable {
 	min-height: calc(var(--_gm) * var(--_C));
 	min-width: calc(var(--_gm) * var(--_R));
-	/* min-height: max(calc(var(--_gm) * var(--_C)), calc(anchor-size(var(--_ref) height, 100%) * var(--_R)));
-	min-width: max(calc(var(--_gm) * var(--_R)), calc(anchor-size(var(--_ref) width, 100%) * var(--_C))); */
 }
 
 /* After last node, row: from the node's end to the array's end plus

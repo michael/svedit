@@ -182,8 +182,7 @@ export default function NodeArrayProperty({
 }: NodeArrayPropertyProps) {
 	const svedit = useSveditContext() as SveditRenderContext;
 	const registry = svedit.visibility_registry;
-	// Pre-joined once per path change; reused by every NodeGap's
-	// should_position_gap call to avoid N+1 joins per render.
+	// The array's key in the visibility registry
 	const path_str = serialize_path(path);
 	const owner = useContext(NodeAnchorContext);
 	// The array carries its anchor name along with its owning node, and so

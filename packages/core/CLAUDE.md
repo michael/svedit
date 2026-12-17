@@ -68,8 +68,10 @@ to adjust.
 subgraph on a draft before the swap (including reference cycles, which transactions do not check), keeps the ops
 out of the history and moves the selection with `rebase.ts`. History entries that touched an ingested node are
 dropped with every older one, and undo or redo first checks that an entry's ops still apply and runs the same
-result check as ingest (cycles and orphans included). Keep these checks on the draft: a failed ingest, undo or
-redo must leave the session exactly as it was (property 6).
+result check as ingest (cycles and orphans included). Keep these checks on the draft: a failed ingest must leave
+the session exactly as it was (property 6). A failed undo or redo leaves doc and selection as they were and drops
+the entry it could not apply, with every entry it made unreachable: the older ones for undo, the later ones for
+redo (`#drop_history`, pinned in `replay.test.ts`).
 
 ## Change keys
 

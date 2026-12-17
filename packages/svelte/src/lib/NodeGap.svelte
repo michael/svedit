@@ -181,8 +181,7 @@
 		// The last gap also needs the node before the last one, which it must not cover
 		const before_last = is_last && count >= 2 ? `;--_bl:--n-${items.keys.at(-2)}` : '';
 		return {
-			vars: `--_ref:--n-${owner};--_next:--n-${next ?? '__no-anchor'};--_array:--a-${array_id};--_flow:--flow-${array_id}${before_last}`,
-			name: `--g-${owner}-${offset === 0 ? 'before' : 'after'}`
+			vars: `--_ref:--n-${owner};--_next:--n-${next ?? '__no-anchor'};--_array:--a-${array_id};--_flow:--flow-${array_id}${before_last}`
 		};
 	});
 </script>
@@ -208,12 +207,7 @@
 			)}
 	>
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
-		<div
-			class="svedit-selectable"
-			style={anchors ? `anchor-name:${anchors.name}` : undefined}
-			onpointerdown={cycle_z_index}
-			onmousedown={keep_caret}
-		>
+		<div class="svedit-selectable" onpointerdown={cycle_z_index} onmousedown={keep_caret}>
 			<br />
 		</div>
 	</div>
@@ -738,8 +732,6 @@
 	:global(.node-gap.positioned.gap-after:not(.last) .svedit-selectable) {
 		min-height: calc(var(--_gm) * var(--_C));
 		min-width: calc(var(--_gm) * var(--_R));
-		/* min-height: max(calc(var(--_gm) * var(--_C)), calc(anchor-size(var(--_ref) height, 100%) * var(--_R)));
-		min-width: max(calc(var(--_gm) * var(--_R)), calc(anchor-size(var(--_ref) width, 100%) * var(--_C))); */
 	}
 
 	/* After last node, row: from the node's end to the array's end plus

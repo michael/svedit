@@ -38,8 +38,9 @@ import type { DocumentPath, NodeArrayRenderContext, SveditRenderContext } from '
  * Renders insertion gap markers for a single node_array.
  *
  * Lives inside NodeArrayProperty so it inherits the --row CSS variable.
- * Uses var(--row, 1) with the * 9999999 multiplier trick to switch between
- * column and row positioning/visuals in pure CSS — no container queries.
+ * Switches between column and row positioning/visuals in CSS: by the
+ * --row factors where values add up, and by style queries on --row where a
+ * rule applies to one flow only.
  *
  * Reads visibility state directly from the registry. The reactive set's
  * per-key tracking on `.has()` and iteration means this component only
@@ -122,7 +123,7 @@ export default defineComponent({
 						key: slot_of([], 0),
 						offset: 0,
 						type: 'gap-empty',
-						vars: `--_ct:--g-${placeholder_key.value}-before;--_ref:--n-${placeholder_key.value}${array_vars}`,
+						vars: `--_ref:--n-${placeholder_key.value}${array_vars}`,
 						is_first: true,
 						is_last: true,
 						has_pair: false
@@ -173,17 +174,14 @@ export default defineComponent({
 				const is_last = offset === count;
 
 				// The gap belongs to the first node before it, else to the previous node
-				const g_anchor = is_first ? `--g-${keys[0]}-before` : `--g-${keys[offset - 1]}-after`;
 
 				let type: string, vars: string;
 				if (is_first || is_last) {
 					type = 'gap-edge';
-					vars = `--_ct:${g_anchor};--_ref:${anchor(is_first ? 0 : count - 1)}${array_vars}`;
+					vars = `--_ref:${anchor(is_first ? 0 : count - 1)}${array_vars}`;
 				} else {
 					type = 'gap-mid';
-					vars = `--_ct:${g_anchor};--_ref:${anchor(offset - 1)};--_next:${anchor(
-						offset
-					)}${array_vars}`;
+					vars = `--_ref:${anchor(offset - 1)};--_next:${anchor(offset)}${array_vars}`;
 				}
 
 				result.push({
@@ -299,6 +297,7 @@ export default defineComponent({
 	 * Public customization tokens (set on an ancestor or this component):
 	 * --editing-stroke
 	 * --node-caret-gap-color
+	 * --node-caret-gap-z-index
 	 * --node-caret-marker-inset
 	 * --node-caret-edge-gap
 	 * --node-caret-gap-min-size
@@ -367,7 +366,6 @@ export default defineComponent({
  * nodes, measured once by the array's flow box (--_rg).
  *
  * Anchor CSS custom properties (set via inline style on each element):
- *   --_ct     node gap (.svedit-selectable anchor-name, unused by markers)
  *   --_ref    adjacent node (edge gaps), previous node (mid gaps) or
  *             placeholder (empty arrays)
  *   --_next   next node (mid gaps, row same-line vs wrap detection)
@@ -569,7 +567,7 @@ export default defineComponent({
 	background-image:
 		linear-gradient(var(--_back), var(--_back)),
 		linear-gradient(
-			calc(180deg - var(--_C) * 90deg),
+			calc(180deg - var(--_C) * 90deg + var(--_rtl, 0) * 180deg),
 			var(--node-caret-gap-color, var(--editing-stroke)) 0 var(--_dash),
 			transparent var(--_dash) var(--_period)
 		);
@@ -615,12 +613,14 @@ export default defineComponent({
 }
 
 /* A gradient has no logical direction, so a right-to-left column line
-   draws its pattern, and its start gap, from its other end. */
+   lays its pattern, and its start gap, from its other end, with the
+   dashes turned round: the line starts with a dash at its right. */
 @container style(--row: 0) {
 	.gap-marker:not(.active):not(.gap-empty):dir(rtl)::before {
+		--_rtl: 1;
 		background-position:
 			100% 0,
-			0 0;
+			100% 0;
 	}
 }
 

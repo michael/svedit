@@ -11,8 +11,8 @@ import type { Document, DocumentNode } from 'svedit';
  * section between two runs.
  *
  * Six levels all ending on one line is the worst case for nesting: six
- * insertion positions on one line with no padding between them, of which
- * only the one in the array the selection is in shows at a time.
+ * insertion positions on one line with no padding between them, all
+ * shown, told apart by their dash patterns and pressed one level at a time.
  */
 function t(content: string) {
 	return { content, marks: [], annotations: [] };

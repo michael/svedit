@@ -8,8 +8,9 @@
 	 * them; the array order is bookkeeping. "Insert between pin 2 and pin 3"
 	 * has no meaning, and neither has "append", so every node gap is switched
 	 * off and the component owns insertion: each free cell is a target while
-	 * editing. Moving a pin is a drag on its handle (Pin.svelte). Both are
-	 * transactions on the pin's x/y, nothing else.
+	 * editing, and a click on it (not a press) adds a pin, so a press that
+	 * moves off the cell adds none. Moving a pin is a drag on its handle
+	 * (Pin.svelte). Both are transactions on the pin's x/y, nothing else.
 	 */
 	const COLUMNS = 4;
 	const ROWS = 3;
@@ -55,10 +56,8 @@
 					class="pg-pinboard-target"
 					style="--x: {cell.x}; --y: {cell.y};"
 					aria-label="Add a pin in column {cell.x}, row {cell.y}"
-					onpointerdown={(event) => {
-						event.preventDefault();
-						add_pin(cell.x, cell.y);
-					}}
+					onpointerdown={(event) => event.preventDefault()}
+					onclick={() => add_pin(cell.x, cell.y)}
 				></button>
 			{/each}
 		</div>
@@ -97,13 +96,11 @@
 			grid-column: var(--x);
 			grid-row: var(--y);
 			pointer-events: auto;
-			border: 1px dashed var(--editing-stroke);
+			/* Solid, so a cell is not taken for a node gap */
+			border: 1px solid var(--border);
 			border-radius: var(--s-1);
 			background: transparent;
 			cursor: pointer;
-		}
-		.pg-pinboard-target:hover {
-			background: var(--editing-muted);
 		}
 		.svedit:not(.editable) .pg-pinboard-targets {
 			display: none;

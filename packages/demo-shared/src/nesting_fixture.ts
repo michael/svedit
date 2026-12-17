@@ -159,7 +159,9 @@ export function make_nesting_config(
 				redo: new RedoCommand(ctx),
 				select_parent: new SelectParentCommand(ctx),
 				step_after: new LevelStepCommand('after', ctx),
-				step_before: new LevelStepCommand('before', ctx)
+				step_before: new LevelStepCommand('before', ctx),
+				step_right: new LevelStepCommand('right', ctx),
+				step_left: new LevelStepCommand('left', ctx)
 			};
 			const keymap = define_keymap({
 				'meta+a,ctrl+a': [commands.select_all],
@@ -168,8 +170,10 @@ export function make_nesting_config(
 				'meta+z,ctrl+z': [commands.undo],
 				'meta+shift+z,ctrl+shift+z': [commands.redo],
 				escape: [commands.select_parent],
-				'arrowdown,arrowright': [commands.step_after],
-				'arrowup,arrowleft': [commands.step_before]
+				arrowdown: [commands.step_after],
+				arrowup: [commands.step_before],
+				arrowright: [commands.step_right],
+				arrowleft: [commands.step_left]
 			});
 			return { commands, keymap };
 		}

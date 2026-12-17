@@ -37,7 +37,7 @@ with the conventions for that framework; read the one for the package you are ed
   the column resets of the gap markers' row-only custom properties are incomplete or reset a name a column reads.
 - Binding `types.ts` files hold only component props and the editor context; everything else is `export type * from '@svedit/core'`.
 - Gap chrome (node gaps, markers, the node caret): how it works, its constraints and how to verify a change are in
-  `docs/insertion-geometry.md`. The rule for which nested arrays show their gaps is framework-free
+  `docs/insertion-geometry.md`. Which gaps get a box (near the viewport or around the selection) is framework-free
   (`packages/core/src/lib/nesting.ts`); the nesting facts counted in CSS are in each binding's
   `src/lib/styles/svedit-nesting.css`, a shared stylesheet that `pnpm lint:styles` keeps identical across the three.
 - The playground (`/playground`), the nesting lab (`/lab/nesting`) and the perftest lab (`/perftest/lab`) are routes of

@@ -96,6 +96,20 @@ describe('LevelStepCommand', () => {
 		session.selection = caret(b, 2);
 		expect(walk(session, 'after'), 'out').toEqual([caret(a, 2), caret(body, 2)]);
 		expect(walk(session, 'before'), 'and back in').toEqual([caret(a, 2), caret(b, 2)]);
+	});
+
+	it('reads left and right in the writing direction of the canvas', () => {
+		const session = make_session();
+		const canvas_el = document.createElement('div');
+		document.body.append(canvas_el);
+		const right = new LevelStepCommand('right', { session, editable: true, canvas_el });
+		session.selection = caret(b, 2);
+		right.execute();
+		expect(session.selection, 'right steps after left to right').toEqual(caret(a, 2));
+		canvas_el.dir = 'rtl';
+		right.execute();
+		expect(session.selection, 'and before right to left').toEqual(caret(b, 2));
+		canvas_el.remove();
 		// At sec_b's last gap the node before is a paragraph: the native caret
 		// takes over and goes into its text
 		expect(new LevelStepCommand('before', { session, editable: true }).is_enabled()).toBe(false);

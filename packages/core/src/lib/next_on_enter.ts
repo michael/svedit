@@ -321,7 +321,9 @@ export function next_on_enter(tr: Transaction): boolean {
 		}
 		const field_path = [...node_path, property];
 		const first_id = tr.get(field_path).nodes[0];
-		if (!first_id || !is_node_empty(tr, tr.get([first_id]))) {
+		const first = first_id ? tr.get([first_id]) : null;
+		// An empty first line takes the caret, unless it has no text to hold it
+		if (!first || !is_node_empty(tr, first) || !get_first_text_property(tr.schema, first.type)) {
 			const default_type = default_type_of(tr, field_path)!;
 			if (!insert_first(tr, field_path, 0, default_type)) return false;
 		}
@@ -397,9 +399,10 @@ export function next_on_enter(tr: Transaction): boolean {
  * `config.next_on_enter` maps to itself) turns it into the array's default
  * type and keeps its text, the way Enter in an empty one does. What the
  * node holds in its arrays (an accordion item's answer) moves out after
- * it, so nothing is lost; where the array doesn't take those nodes, the
- * conversion doesn't happen. Returns false without any change where it
- * doesn't apply or an inserter refuses the new node.
+ * it, so nothing is lost; where the array doesn't take those nodes, or
+ * another text field of the node has text, the conversion doesn't happen.
+ * Returns false without any change where it doesn't apply or an inserter
+ * refuses the new node.
  */
 export function backspace_to_default(tr: Transaction): boolean {
 	const map = tr.config?.next_on_enter;
@@ -418,6 +421,8 @@ export function backspace_to_default(tr: Transaction): boolean {
 
 	const children: string[] = [];
 	for (const [name, definition] of Object.entries(tr.schema[node.type].properties)) {
+		// The new node holds one text only
+		if (definition.type === 'text' && name !== property && node[name]?.content) return false;
 		if (definition.type !== 'node_array') continue;
 		for (const id of node[name]?.nodes ?? []) {
 			if (!is_node_empty(tr, tr.get([id]))) children.push(id);

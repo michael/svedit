@@ -52,14 +52,15 @@
 			bottom: anchor(bottom);
 			width: 1px;
 			pointer-events: none;
-			/* One 6px tile of a plain gradient, repeated: Firefox paints no
-			   repeating-linear-gradient whose colour is not opaque. */
+			/* Dots, the pattern of the cells' own lines two levels in: one 3px
+			   tile of a plain gradient, repeated (Firefox paints no
+			   repeating-linear-gradient whose colour is not opaque). */
 			background-image: linear-gradient(
 				180deg,
-				var(--node-caret-gap-color, var(--editing-stroke)) 0 3px,
-				transparent 3px 6px
+				var(--node-caret-gap-color, var(--editing-stroke)) 0 1px,
+				transparent 1px 3px
 			);
-			background-size: 1px 6px;
+			background-size: 1px 3px;
 		}
 		/* On the lines the column caret takes there: the middle of the rows'
 		   edge gaps, which measure from the outer cells. */

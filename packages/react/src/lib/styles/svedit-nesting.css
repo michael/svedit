@@ -1,9 +1,6 @@
 /*
  * Nesting facts, counted in CSS.
  *
- * `--_svedit-outer-row` on a node is the flow (`--row`) of the array the
- * node sits in, kept for the arrays inside the node.
- *
  * `--svedit-depth` is 0 on the document's top-level array and one more on
  * each array nested inside a node. Every array sets it from the value its
  * enclosing node prepared, and every node prepares the next value, so no
@@ -80,7 +77,6 @@
 			var(--_svedit-in-column),
 			min(1 - var(--row, 0), var(--svedit-depth) + 1)
 		);
-		--_svedit-outer-row: var(--row, 0);
 	}
 }
 

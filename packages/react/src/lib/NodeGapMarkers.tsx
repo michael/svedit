@@ -1,12 +1,15 @@
-import { useContext, useMemo } from 'react';
+/* eslint-disable react-hooks/refs -- the markers' ref callbacks are cached per key and read during
+   render on purpose, so React attaches a marker once; their path and offset are read later. */
+import { useContext, useMemo, useRef } from 'react';
 import NodeCaret from './NodeCaret.js';
 import { NodeArrayMetaContext, useSveditContext } from './context.js';
 import { useSvedit } from './hooks.js';
+import { useLatest } from './attach.js';
 import { keys_source } from './node_visibility.js';
 import { shallow_equal, useSnapshot, useVersion } from './reactive.js';
 import { class_names } from './react_utils.js';
 import { serialize_path } from '@svedit/core';
-import type { CSSProperties, ReactNode } from 'react';
+import type { CSSProperties, ReactNode, RefCallback } from 'react';
 import type { DocumentPath, Subscribable, SveditRenderContext } from './types.js';
 import './NodeGapMarkers.css';
 
@@ -41,8 +44,9 @@ import './NodeGapMarkers.css';
  * Renders insertion gap markers for a single node_array.
  *
  * Lives inside NodeArrayProperty so it inherits the --row CSS variable.
- * Uses var(--row, 1) with the * 9999999 multiplier trick to switch between
- * column and row positioning/visuals in pure CSS — no container queries.
+ * Switches between column and row positioning/visuals in CSS: by the
+ * --row factors where values add up, and by style queries on --row where a
+ * rule applies to one flow only.
  *
  * Reads visibility state directly from the registry and subscribes to
  * this array's store only, so the component re-evaluates when THIS
@@ -129,9 +133,7 @@ export default function NodeGapMarkers({ path, count }: NodeGapMarkersProps) {
 					offset: 0,
 					type: 'gap-empty',
 					vars: {
-						...parse_vars(
-							`--_ct:--g-${placeholder_key}-before;--_ref:--n-${placeholder_key}${array_vars}`
-						),
+						...parse_vars(`--_ref:--n-${placeholder_key}${array_vars}`),
 						anchorName: `--gm-${key}`
 					} as CSSProperties,
 					is_first: true,
@@ -186,14 +188,10 @@ export default function NodeGapMarkers({ path, count }: NodeGapMarkersProps) {
 			if (is_first || is_last) {
 				type = 'gap-edge';
 				const adjacent = is_first ? 0 : count - 1;
-				vars = `--_ct:--g-${keys[adjacent]}-${is_first ? 'before' : 'after'};--_ref:${anchor(
-					adjacent
-				)}${array_vars}`;
+				vars = `--_ref:${anchor(adjacent)}${array_vars}`;
 			} else {
 				type = 'gap-mid';
-				vars = `--_ct:--g-${keys[offset - 1]}-after;--_ref:${anchor(offset - 1)};--_next:${anchor(
-					offset
-				)}${array_vars}`;
+				vars = `--_ref:${anchor(offset - 1)};--_next:${anchor(offset)}${array_vars}`;
 			}
 
 			const key = slot_of(offset);
@@ -211,6 +209,33 @@ export default function NodeGapMarkers({ path, count }: NodeGapMarkersProps) {
 		}
 		return result;
 	}, [registry, visible, path_str, count, array_version, keys, array_id, placeholder_key]);
+
+	// A marker registers once per key, like a gap: its path and offset are
+	// read when the index asks, so a render or an index shift leaves the
+	// registration as it is (an inline ref would register it again on every
+	// render)
+	const offsets = useMemo(() => new Map(my_gaps.map((gap) => [gap.key, gap.offset])), [my_gaps]);
+	const latest = useLatest({ path, offsets });
+	const marker_refs = useRef(new Map<string, RefCallback<HTMLDivElement>>());
+	const marker_ref = (key: string) => {
+		const refs = marker_refs.current;
+		let ref = refs.get(key);
+		if (!ref) {
+			ref = (el) =>
+				el
+					? svedit.dom_index.register_marker(
+							el,
+							() => latest.current.path,
+							() => latest.current.offsets.get(key) ?? 0
+						)
+					: undefined;
+			refs.set(key, ref);
+		}
+		return ref;
+	};
+	for (const key of marker_refs.current.keys()) {
+		if (!offsets.has(key)) marker_refs.current.delete(key);
+	}
 
 	// The seam after a lifted node is that node's trailing edge, see
 	// the registry's `lifts_previous`, which the gap asks too.
@@ -282,15 +307,7 @@ export default function NodeGapMarkers({ path, count }: NodeGapMarkersProps) {
 								? ({ ...gap.vars, '--_pf': '1' } as CSSProperties)
 								: gap.vars
 						}
-						ref={(el) =>
-							el
-								? svedit.dom_index.register_marker(
-										el,
-										() => path,
-										() => gap.offset
-									)
-								: undefined
-						}
+						ref={marker_ref(gap.key)}
 						contentEditable={false}
 					>
 						{children}

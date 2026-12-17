@@ -95,13 +95,7 @@
 		});
 		if (count === 0) {
 			return near_indices[0] === 0
-				? [
-						marker(
-							0,
-							'gap-empty',
-							`--_ct:--g-${node_array.placeholder_key}-before;--_ref:--n-${node_array.placeholder_key}`
-						)
-					]
+				? [marker(0, 'gap-empty', `--_ref:--n-${node_array.placeholder_key}`)]
 				: NO_GAPS;
 		}
 
@@ -111,11 +105,7 @@
 
 		const edge_state = node_array.items.edge;
 		const edge = (offset: number, adjacent: number) => {
-			return marker(
-				offset,
-				'gap-edge',
-				`--_ct:--g-${keys[adjacent]}-${offset === 0 ? 'before' : 'after'};--_ref:${anchor(adjacent)}`
-			);
+			return marker(offset, 'gap-edge', `--_ref:${anchor(adjacent)}`);
 		};
 
 		const result: GapMarker[] = [];
@@ -126,11 +116,7 @@
 			const offset = near[index];
 			if (offset !== near[index - 1] + 1) continue;
 			result.push(
-				marker(
-					offset,
-					'gap-mid',
-					`--_ct:--g-${keys[offset - 1]}-after;--_ref:${anchor(offset - 1)};--_next:${anchor(offset)}`
-				)
+				marker(offset, 'gap-mid', `--_ref:${anchor(offset - 1)};--_next:${anchor(offset)}`)
 			);
 		}
 		if (near.at(-1) === count - 1 && edge_state?.last === true) {
@@ -185,6 +171,7 @@
 	 * Public customization tokens (set on an ancestor or this component):
 	 * --editing-stroke
 	 * --node-caret-gap-color
+	 * --node-caret-gap-z-index
 	 * --node-caret-marker-inset
 	 * --node-caret-edge-gap
 	 * --node-caret-gap-min-size
@@ -253,7 +240,6 @@
 	 * nodes, measured once by the array's flow box (--_rg).
 	 *
 	 * Anchor CSS custom properties (set via inline style on each element):
-	 *   --_ct     node gap (.svedit-selectable anchor-name, unused by markers)
 	 *   --_ref    adjacent node (edge gaps), previous node (mid gaps) or
 	 *             placeholder (empty arrays)
 	 *   --_next   next node (mid gaps, row same-line vs wrap detection)
@@ -456,7 +442,7 @@
 			background-image:
 				linear-gradient(var(--_back), var(--_back)),
 				linear-gradient(
-					calc(180deg - var(--_C) * 90deg),
+					calc(180deg - var(--_C) * 90deg + var(--_rtl, 0) * 180deg),
 					var(--node-caret-gap-color, var(--editing-stroke)) 0 var(--_dash),
 					transparent var(--_dash) var(--_period)
 				);
@@ -503,12 +489,14 @@
 	}
 
 	/* A gradient has no logical direction, so a right-to-left column line
-	   draws its pattern, and its start gap, from its other end. */
+	   lays its pattern, and its start gap, from its other end, with the
+	   dashes turned round: the line starts with a dash at its right. */
 	@container style(--row: 0) {
 		.gap-marker:not(.active):not(.gap-empty):dir(rtl)::before {
+			--_rtl: 1;
 			background-position:
 				100% 0,
-				0 0;
+				100% 0;
 		}
 	}
 

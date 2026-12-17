@@ -485,8 +485,6 @@
 .node-gap.positioned.gap-after:not(.last) .svedit-selectable {
 	min-height: calc(var(--_gm) * var(--_C));
 	min-width: calc(var(--_gm) * var(--_R));
-	/* min-height: max(calc(var(--_gm) * var(--_C)), calc(anchor-size(var(--_ref) height, 100%) * var(--_R)));
-	min-width: max(calc(var(--_gm) * var(--_R)), calc(anchor-size(var(--_ref) width, 100%) * var(--_C))); */
 }
 
 /* After last node, row: from the node's end to the array's end plus
