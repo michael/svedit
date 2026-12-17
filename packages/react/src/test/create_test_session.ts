@@ -298,10 +298,18 @@ const session_config = {
 };
 
 /**
- * Tests mutate session.schema at runtime (e.g. adding mark types), so the
- * returned session is widened to an untyped schema.
+ * Tests mutate session.schema and session.config at runtime (e.g. adding
+ * mark types), so the returned session is widened to an untyped schema and
+ * each session gets its own copies: a cloned schema and document, and
+ * shallow copies of the config registries. A mutation in one test never
+ * leaks into the next.
  */
 export default function create_test_session(): Session<any> {
-	const session = new Session(document_schema, doc, session_config);
+	const session = new Session(structuredClone(document_schema), structuredClone(doc), {
+		...session_config,
+		system_components: { ...session_config.system_components },
+		node_components: { ...session_config.node_components },
+		inserters: { ...session_config.inserters }
+	});
 	return session;
 }

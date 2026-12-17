@@ -1,12 +1,16 @@
-import { useMemo } from 'react';
+/* eslint-disable react-hooks/refs -- the markers' ref callbacks are cached per key and read during
+   render on purpose, so React attaches a marker once; their path and offset are read later. */
+import { useContext, useMemo, useRef } from 'react';
 import NodeCaret from './NodeCaret.js';
-import { useSveditContext } from './context.js';
+import { NodeArrayMetaContext, useSveditContext } from './context.js';
 import { useSvedit } from './hooks.js';
-import { shallow_equal, useVersion } from './reactive.js';
+import { useLatest } from './attach.js';
+import { keys_source } from './node_visibility.js';
+import { shallow_equal, useSnapshot, useVersion } from './reactive.js';
 import { class_names } from './react_utils.js';
-import { PATH_SEPARATOR, serialize_path } from '@svedit/core';
-import type { CSSProperties, ReactNode } from 'react';
-import type { DocumentPath, SveditRenderContext } from './types.js';
+import { serialize_path } from '@svedit/core';
+import type { CSSProperties, ReactNode, RefCallback } from 'react';
+import type { DocumentPath, Subscribable, SveditRenderContext } from './types.js';
 import './NodeGapMarkers.css';
 
 /**
@@ -18,16 +22,31 @@ import './NodeGapMarkers.css';
  * │    whitespace above/below (column) or left/right (row) of the  │
  * │    first/last node. They only clamp inward when the consumer   │
  * │    explicitly opts in via --node-caret-boundary(-x/-y).        │
- * │ 2. Markers MUST NEVER overlap nodes. They render strictly in   │
- * │    the whitespace between nodes (mid markers) or outside the   │
- * │    node array bounds (edge markers). Never on top of a node.  │
+ * │ 2. Markers MUST NEVER cover nodes. Mid markers stay in the      │
+ * │    whitespace between nodes, edge markers outside the node      │
+ * │    array bounds. They follow the gaps, with the same intended   │
+ * │    overlaps (markers have pointer-events: none, so these only   │
+ * │    paint):                                                      │
+ * │    - A mid marker whose whitespace is narrower than --_gm is    │
+ * │      centred on it and may overlap each neighbour by up to      │
+ * │      --_gm / 2.                                                 │
+ * │    - An edge marker clamped by --node-caret-boundary closer     │
+ * │      than --_gm to its node reaches into the node by up to      │
+ * │      --_gm.                                                     │
+ * │    - Edge markers of a nested array extend outward (rule 1), so │
+ * │      they may lie over a touching node of the enclosing array.  │
+ * │ 3. Nodes that overlap each other leave no whitespace. The mid   │
+ * │    marker then sits on the seam one sees, with its gap: the     │
+ * │    next node's leading edge, or the previous node's trailing    │
+ * │    edge while that node is lifted (NodeGap, lifts_previous).    │
  * └─────────────────────────────────────────────────────────────────┘
  *
  * Renders insertion gap markers for a single node_array.
  *
  * Lives inside NodeArrayProperty so it inherits the --row CSS variable.
- * Uses var(--row, 1) with the * 9999999 multiplier trick to switch between
- * column and row positioning/visuals in pure CSS — no container queries.
+ * Switches between column and row positioning/visuals in CSS: by the
+ * --row factors where values add up, and by style queries on --row where a
+ * rule applies to one flow only.
  *
  * Reads visibility state directly from the registry and subscribes to
  * this array's store only, so the component re-evaluates when THIS
@@ -49,9 +68,13 @@ type GapMarker = {
 	is_first: boolean;
 	is_last: boolean;
 	has_pair: boolean;
+	/** The nodes before and after a marker between two nodes, by key */
+	previous?: string;
+	next?: string;
 };
 
 const NO_GAP_CLASSES: Array<string | undefined> = [];
+const NO_SOURCES: Subscribable[] = [];
 
 export type NodeGapMarkersProps = { path: DocumentPath; count: number };
 
@@ -71,43 +94,46 @@ export default function NodeGapMarkers({ path, count }: NodeGapMarkersProps) {
 	const path_str = serialize_path(path);
 	const visible = registry.get_array_indices(path_str);
 	const array_version = useVersion(registry.get_array_store(path_str));
+	// The array's id and item keys, as rendered with these markers
+	const node_array = useContext(NodeArrayMetaContext)!;
+	const keys = node_array.keys;
+	const array_id = node_array.array_id;
+	const placeholder_key = node_array.placeholder_key;
 
-	const { NodeGapTools, caret_gap_key } = useSvedit((context) => {
-		const s = context.session.selection;
-		const caret_gap_key =
-			s?.type === 'node' && s.anchor_offset === s.focus_offset
-				? `${serialize_path(s.path)}-gap-${s.anchor_offset}`
-				: null;
+	const { NodeGapTools, caret_offset } = useSvedit((context) => {
+		// Only a node caret in this array marks one of its gaps, so read the
+		// selection while it is in this array: a caret moving elsewhere then
+		// skips the markers of every other array
+		const s = context.session.selection_at(path);
+		const caret_offset =
+			s?.type === 'node' && s.anchor_offset === s.focus_offset ? s.anchor_offset : null;
 		return {
 			NodeGapTools: context.session.config.system_components?.node_gap_tools,
-			caret_gap_key
+			caret_offset
 		};
 	}, shallow_equal);
 
 	const my_gaps = useMemo<GapMarker[]>(() => {
 		void array_version;
 		const edge_state = registry.edge_map.get(path_str);
-		const anchor_prefix = `--${path_str}`;
-		const g_prefix = `--g-${path_str}`;
-		const container_var = `;--_c:${anchor_prefix}`;
+		// A marker is known by the node after its gap, never by its offset, so
+		// an insert elsewhere in the array keeps the markers on screen as they are
+		const slot_of = (offset: number) => `${array_id}-${keys[offset] ?? '__end'}`;
+		const anchor = (index: number) => `--n-${keys[index]}`;
+		const array_vars = `;--_array:--a-${array_id};--_flow:--flow-${array_id}`;
 		const has_pair = count >= 2;
-		const pair_vars = has_pair
-			? `;--_f:${anchor_prefix}${PATH_SEPARATOR}0;--_s:${anchor_prefix}${PATH_SEPARATOR}1`
-			: '';
 
 		const result: GapMarker[] = [];
 
 		if (count === 0) {
 			if (visible.has(0)) {
-				const key = `${path_str}-gap-0`;
+				const key = slot_of(0);
 				result.push({
 					key,
 					offset: 0,
 					type: 'gap-empty',
 					vars: {
-						...parse_vars(
-							`--_ct:${g_prefix}${PATH_SEPARATOR}0-gap-before;--_a:${anchor_prefix}${PATH_SEPARATOR}0${container_var}`
-						),
+						...parse_vars(`--_ref:--n-${placeholder_key}${array_vars}`),
 						anchorName: `--gm-${key}`
 					} as CSSProperties,
 					is_first: true,
@@ -146,7 +172,8 @@ export default function NodeGapMarkers({ path, count }: NodeGapMarkersProps) {
 		// Mid gaps: between consecutive visible nodes. The gap at offset N
 		// sits between node N-1 and node N — emit when both are visible.
 		for (let i = 0; i < sorted.length - 1; i++) {
-			if (sorted[i + 1] === sorted[i] + 1) add_offset(sorted[i + 1]);
+			if (sorted[i + 1] !== sorted[i] + 1) continue;
+			add_offset(sorted[i + 1]);
 		}
 		// Edge gap-after.last: same gate as gap-before but on the trailing edge.
 		if (sorted[sorted.length - 1] === count - 1 && edge_state?.last === true) {
@@ -157,25 +184,17 @@ export default function NodeGapMarkers({ path, count }: NodeGapMarkersProps) {
 			const is_first = offset === 0;
 			const is_last = offset === count;
 
-			const g_anchor = is_first
-				? `${g_prefix}${PATH_SEPARATOR}0-gap-before`
-				: `${g_prefix}${PATH_SEPARATOR}${offset - 1}-gap-after`;
-
 			let type: string, vars: string;
 			if (is_first || is_last) {
 				type = 'gap-edge';
-				const adjacent = is_first
-					? `${anchor_prefix}${PATH_SEPARATOR}0`
-					: `${anchor_prefix}${PATH_SEPARATOR}${count - 1}`;
-				vars = `--_ct:${g_anchor};--_a:${adjacent}${container_var}${pair_vars}`;
+				const adjacent = is_first ? 0 : count - 1;
+				vars = `--_ref:${anchor(adjacent)}${array_vars}`;
 			} else {
 				type = 'gap-mid';
-				const p_anchor = `${anchor_prefix}${PATH_SEPARATOR}${offset - 1}`;
-				const n_anchor = `${anchor_prefix}${PATH_SEPARATOR}${offset}`;
-				vars = `--_ct:${g_anchor};--_p:${p_anchor};--_n:${n_anchor}${container_var}${pair_vars}`;
+				vars = `--_ref:${anchor(offset - 1)};--_next:${anchor(offset)}${array_vars}`;
 			}
 
-			const key = `${path_str}-gap-${offset}`;
+			const key = slot_of(offset);
 			result.push({
 				key,
 				offset,
@@ -183,11 +202,64 @@ export default function NodeGapMarkers({ path, count }: NodeGapMarkersProps) {
 				vars: { ...parse_vars(vars), anchorName: `--gm-${key}` } as CSSProperties,
 				is_first,
 				is_last,
-				has_pair
+				has_pair,
+				previous: type === 'gap-mid' ? keys[offset - 1] : undefined,
+				next: type === 'gap-mid' ? keys[offset] : undefined
 			});
 		}
 		return result;
-	}, [registry, visible, path_str, count, array_version]);
+	}, [registry, visible, path_str, count, array_version, keys, array_id, placeholder_key]);
+
+	// A marker registers once per key, like a gap: its path and offset are
+	// read when the index asks, so a render or an index shift leaves the
+	// registration as it is (an inline ref would register it again on every
+	// render)
+	const offsets = useMemo(() => new Map(my_gaps.map((gap) => [gap.key, gap.offset])), [my_gaps]);
+	const latest = useLatest({ path, offsets });
+	const marker_refs = useRef(new Map<string, RefCallback<HTMLDivElement>>());
+	const marker_ref = (key: string) => {
+		const refs = marker_refs.current;
+		let ref = refs.get(key);
+		if (!ref) {
+			ref = (el) =>
+				el
+					? svedit.dom_index.register_marker(
+							el,
+							() => latest.current.path,
+							() => latest.current.offsets.get(key) ?? 0
+						)
+					: undefined;
+			refs.set(key, ref);
+		}
+		return ref;
+	};
+	for (const key of marker_refs.current.keys()) {
+		if (!offsets.has(key)) marker_refs.current.delete(key);
+	}
+
+	// The seam after a lifted node is that node's trailing edge, see
+	// the registry's `lifts_previous`, which the gap asks too.
+	// Subscribed to the pins of the nodes beside the markers on screen, and
+	// read as the slots of the lifted markers, joined: the markers render
+	// again when that set changes, not whenever the selection moves.
+	const lift_sources = useMemo(() => {
+		const beside = new Set<string>();
+		for (const gap of my_gaps) {
+			if (gap.previous === undefined || gap.next === undefined) continue;
+			beside.add(gap.previous);
+			beside.add(gap.next);
+		}
+		return beside.size ? [keys_source(registry.pins, [...beside])] : NO_SOURCES;
+	}, [registry, my_gaps]);
+	const lifted = useSnapshot(lift_sources, () => {
+		let slots = '';
+		for (const gap of my_gaps) {
+			if (gap.previous === undefined || gap.next === undefined) continue;
+			if (registry.lifts_previous(gap.previous, gap.next)) slots += `${gap.key} `;
+		}
+		return slots;
+	});
+	const lifted_slots = useMemo(() => (lifted ? new Set(lifted.split(' ')) : null), [lifted]);
 
 	// Extra classes from the consumer's node_gap_class, one per gap. Computed
 	// in a selector so session state it reads keeps the classes current.
@@ -200,7 +272,7 @@ export default function NodeGapMarkers({ path, count }: NodeGapMarkersProps) {
 	return (
 		<>
 			{my_gaps.map((gap, index) => {
-				const is_active = gap.key === caret_gap_key;
+				const is_active = gap.offset === caret_offset;
 				// A marker must never be empty: Chrome treats an empty non-editable element as a
 				// caret stop, so ArrowRight in the last gap would move the caret into the node array
 				const children: ReactNode[] = [<span key="anchor" className="gap-marker-anchor" />];
@@ -230,9 +302,12 @@ export default function NodeGapMarkers({ path, count }: NodeGapMarkersProps) {
 							gap.is_last && 'last',
 							gap.has_pair && 'pair'
 						)}
-						style={gap.vars}
-						data-gap-array-path={path_str}
-						data-gap-offset={gap.offset}
+						style={
+							lifted_slots?.has(gap.key)
+								? ({ ...gap.vars, '--_pf': '1' } as CSSProperties)
+								: gap.vars
+						}
+						ref={marker_ref(gap.key)}
 						contentEditable={false}
 					>
 						{children}

@@ -1,9 +1,10 @@
 <script lang="ts">
-import { computed, defineComponent, h } from 'vue';
+import { computed, defineComponent, h, inject } from 'vue';
 import type { PropType } from 'vue';
-import { serialize_path } from '@svedit/core';
+import { owner_name_of } from '@svedit/core';
+import { use_register } from './attach.js';
 import { style_to_string } from './vue_utils.js';
-import type { DocumentPath } from './types.js';
+import type { DocumentPath, NodeAnchorContext, SveditRenderContext } from './types.js';
 
 /**
  * Wraps a non-text property (e.g. an image) and gives it a selectable
@@ -21,19 +22,37 @@ export default defineComponent({
 		tag: { type: String, default: 'div' }
 	},
 	setup(props, { attrs, slots }) {
-		const path_str = computed(() => serialize_path(props.path));
+		const svedit = inject<SveditRenderContext>('svedit')!;
+		// Carries its anchor name along with its node
+		const owner = inject<NodeAnchorContext | undefined>('node_anchor', undefined);
+		const anchored = computed(() => owner?.anchored ?? true);
+		// Named after its node, so its anchor and registration hold when the path shifts
+		const owner_name = computed(() => owner_name_of(svedit.session, props.path, owner));
+		const property = computed(() => String(props.path[props.path.length - 1]));
+		const registration = use_register(
+			() => `${owner_name.value}__${property.value}`,
+			(el) =>
+				svedit.dom_index.register_property(
+					el,
+					'property',
+					owner_name.value,
+					property.value,
+					() => props.path
+				)
+		);
 
 		return () => {
 			const { class: css_class, style, ...rest } = attrs;
 			const extra_style = style_to_string(style);
+			const name = `${owner_name.value}__${property.value}`;
 			return h(
 				props.tag,
 				{
 					...rest,
+					...registration,
 					class: css_class,
 					'data-type': 'property',
-					'data-path': path_str.value,
-					style: `anchor-name: --${path_str.value};${extra_style ? ` ${extra_style}` : ''}`
+					style: `${anchored.value ? `anchor-name: --p-${name};` : ''}${extra_style ? ` ${extra_style}` : ''}`
 				},
 				[
 					h('div', { class: 'property-selectable' }, [

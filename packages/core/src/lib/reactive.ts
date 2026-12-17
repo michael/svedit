@@ -38,14 +38,19 @@ export type Tracker = {
  * forwards the key to the installed tracker and wakes every subscriber.
  */
 export class Store {
-	#listeners: Set<Listener> = new Set();
+	// Created on first use: an app holds thousands of stores (one per node
+	// array, and per node in the React binding), most of them never
+	// subscribed to or tracked.
+	#listeners: Set<Listener> | null = null;
+	// Listeners woken only by changes of one key, see `subscribe_key`
+	#key_listeners: Map<string, Listener | Set<Listener>> | null = null;
 	#version = 0;
 	#batch_depth = 0;
-	#dirty_keys: Set<string> = new Set();
-	#collectors: Set<string>[] = [];
+	#dirty_keys: Set<string> | null = null;
+	#collectors: Set<string>[] | null = null;
 	// The store version at each key's last change, so a derived value can
 	// tell whether the keys it read have changed since it was computed.
-	#key_versions: Map<string, number> = new Map();
+	#key_versions: Map<string, number> | null = null;
 
 	/** Framework bridge, installed by the binding (see `Tracker`). */
 	tracker: Tracker | undefined;
@@ -61,22 +66,56 @@ export class Store {
 
 	/** The store version at the last change of `key` (0 if never changed). */
 	key_version(key: string): number {
-		return this.#key_versions.get(key) ?? 0;
+		return this.#key_versions?.get(key) ?? 0;
 	}
 
 	subscribe = (listener: Listener): (() => void) => {
-		this.#listeners.add(listener);
-		return () => {
-			this.#listeners.delete(listener);
-		};
+		(this.#listeners ??= new Set()).add(listener);
+		return () => this.unsubscribe(listener);
 	};
+
+	/** Undoes `subscribe(listener)`. */
+	unsubscribe(listener: Listener): void {
+		this.#listeners?.delete(listener);
+	}
+
+	/**
+	 * Subscribes `listener` to the changes of `key` only: a flush wakes it
+	 * when `key` is among the changed keys (which it receives, as with
+	 * `subscribe`), and skips it otherwise without calling it. A store with
+	 * many keyed subscribers (one per node array item, say) then costs a
+	 * flush only the listeners of the keys that changed.
+	 */
+	subscribe_key(key: string, listener: Listener): () => void {
+		const key_listeners = (this.#key_listeners ??= new Map());
+		const current = key_listeners.get(key);
+		// Most keys have one listener, held without a set
+		if (current === undefined) key_listeners.set(key, listener);
+		else if (typeof current === 'function') {
+			if (current !== listener) key_listeners.set(key, new Set([current, listener]));
+		} else current.add(listener);
+		return () => this.unsubscribe_key(key, listener);
+	}
+
+	/** Undoes `subscribe_key(key, listener)`. */
+	unsubscribe_key(key: string, listener: Listener): void {
+		const key_listeners = this.#key_listeners;
+		const current = key_listeners?.get(key);
+		if (current === undefined) return;
+		if (typeof current === 'function') {
+			if (current === listener) key_listeners!.delete(key);
+			return;
+		}
+		current.delete(listener);
+		if (current.size === 1) key_listeners!.set(key, current.values().next().value!);
+	}
 
 	/**
 	 * Records a read of `key`: forwards it to the tracker and to every
 	 * `collect()` call currently in progress (used by `derived`).
 	 */
 	track(key: string): void {
-		for (const keys of this.#collectors) keys.add(key);
+		if (this.#collectors) for (const keys of this.#collectors) keys.add(key);
 		this.tracker?.track(key);
 	}
 
@@ -86,11 +125,12 @@ export class Store {
 	 */
 	collect<T>(fn: () => T): { value: T; keys: Set<string> } {
 		const keys: Set<string> = new Set();
-		this.#collectors.push(keys);
+		const collectors = (this.#collectors ??= []);
+		collectors.push(keys);
 		try {
 			return { value: fn(), keys };
 		} finally {
-			this.#collectors.pop();
+			collectors.pop();
 		}
 	}
 
@@ -100,8 +140,8 @@ export class Store {
 	 */
 	notify(key: string = 'value'): void {
 		this.#version += 1;
-		this.#key_versions.set(key, this.#version);
-		this.#dirty_keys.add(key);
+		(this.#key_versions ??= new Map()).set(key, this.#version);
+		(this.#dirty_keys ??= new Set()).add(key);
 		if (this.#batch_depth === 0) this.#flush();
 	}
 
@@ -115,15 +155,27 @@ export class Store {
 			return fn();
 		} finally {
 			this.#batch_depth -= 1;
-			if (this.#batch_depth === 0 && this.#dirty_keys.size > 0) this.#flush();
+			if (this.#batch_depth === 0 && this.#dirty_keys && this.#dirty_keys.size > 0) this.#flush();
 		}
 	}
 
 	#flush(): void {
-		const keys = [...this.#dirty_keys];
-		this.#dirty_keys.clear();
+		const keys = [...this.#dirty_keys!];
+		this.#dirty_keys!.clear();
 		this.tracker?.trigger(keys);
-		for (const listener of [...this.#listeners]) listener(keys);
+		// Every listener due is collected before any is called, so one that
+		// unsubscribes during the flush still runs and one subscribed during it
+		// waits for the next. A set: a listener subscribed to several of the
+		// changed keys, or also to every change, runs once.
+		const due = new Set<Listener>(this.#listeners);
+		if (this.#key_listeners) {
+			for (const key of keys) {
+				const listeners = this.#key_listeners.get(key);
+				if (typeof listeners === 'function') due.add(listeners);
+				else if (listeners) for (const listener of listeners) due.add(listener);
+			}
+		}
+		for (const listener of due) listener(keys);
 	}
 }
 

@@ -2,7 +2,7 @@
 import { computed } from 'vue';
 import type { Directive } from 'vue';
 import Icon from './Icon.vue';
-import { serialize_path } from '@svedit/vue';
+import { property_anchor_name } from '@svedit/vue';
 import type { DocumentPath } from '@svedit/vue';
 import { get_svedit_context } from '../svedit_context.js';
 import { consume_link_autofocus } from '@svedit/demo-shared/src/link_autofocus.js';
@@ -31,7 +31,9 @@ function get_active_link_path(): DocumentPath | null {
 // floating toolbar uses — so toggling a link morphs the toolbar into this
 // popover at the exact same position and size.
 const anchor_name = computed(() =>
-	svedit.session.selection?.type === 'text' ? serialize_path(svedit.session.selection.path) : null
+	svedit.session.selection?.type === 'text'
+		? property_anchor_name(svedit.session, svedit.session.selection.path)
+		: null
 );
 
 // One set per edit session: unchanged values are skipped so Enter
@@ -102,7 +104,7 @@ function remove_link(event: Event) {
 	<div
 		v-if="active_link_path && anchor_name"
 		class="link-popover"
-		:style="`position-anchor: --${anchor_name};`"
+		:style="`position-anchor: ${anchor_name};`"
 		@keydown="handle_keydown"
 	>
 		<input
@@ -136,7 +138,7 @@ function remove_link(event: Event) {
 	justify-self: anchor-center;
 	margin-bottom: var(--s-2);
 	position-try-fallbacks: flip-block;
-	position-visibility: anchors-visible;
+	position-visibility: anchor-visible;
 	z-index: 60;
 	display: flex;
 	align-items: center;

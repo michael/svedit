@@ -66,7 +66,7 @@ console.log(session.to_json());
 
 ## Reactivity
 
-A core `Session` is plain JavaScript: state lives in fields, every write notifies a small `Store` with the keys it changed, and derived values (`selected_node`, `active_mark`, …) are memoized until a key they read changes. Besides one key per field, the session tracks keys per node (the node, its type, the selection inside it, and each slot of its node arrays), so an edit in a large document only wakes the readers of what it changed. Framework packages connect it to their reactivity through a `Tracker` (Svelte and Vue) or by subscribing to the store (React). An integration for another framework does the same: pass `{ tracker }` as the fourth `Session` constructor argument, or call `session.subscribe(listener)`.
+A core `Session` is plain JavaScript: state lives in fields, every write notifies a small `Store` with the keys it changed, and derived values (`selected_node`, `active_mark`, …) are memoized until a key they read changes. Besides one key per field, the session tracks keys per node (the node, its type, the selection inside it, and each slot of its node arrays), so an edit in a large document only wakes the readers of what it changed. Framework packages connect it to their reactivity through a `Tracker` (Svelte and Vue) or by subscribing to the store (React). An integration for another framework does the same: pass `{ tracker }` as the fourth `Session` constructor argument, or call `session.subscribe(listener)`. `session.subscribe` reports which keys changed, for rendering. To observe the operations themselves (for persistence or sync), use `session.on_change(listener)`, which receives `{ ops, inverse_ops, origin }` per committed change.
 
 ## Documentation
 

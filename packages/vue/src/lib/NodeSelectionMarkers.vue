@@ -1,24 +1,12 @@
 <script setup lang="ts">
 import { computed, inject } from 'vue';
-import { serialize_path } from '@svedit/core';
-import type { DocumentPath, SveditContext } from './types.js';
+import { property_anchor_name } from '@svedit/core';
+import type { SveditRenderContext } from './types.js';
 
-const svedit = inject<SveditContext>('svedit')!;
-const selected_node_paths = computed(() => get_selected_node_paths());
-
-function get_selected_node_paths(): DocumentPath[] | undefined {
-	const paths: DocumentPath[] = [];
-	const selection = svedit.session.selection;
-	if (!selection) return;
-	if (selection.type !== 'node' || selection.anchor_offset === selection.focus_offset) return;
-
-	const start = Math.min(selection.anchor_offset, selection.focus_offset);
-	const end = Math.max(selection.anchor_offset, selection.focus_offset);
-	for (let index = start; index < end; index++) {
-		paths.push([...selection.path, index]);
-	}
-	return paths;
-}
+const svedit = inject<SveditRenderContext>('svedit')!;
+// Names of the selected nodes that carry their anchor name: the ones near the
+// viewport and the two ends (see the visibility registry's selection_frames)
+const frames = computed(() => [...svedit.visibility_registry.selection_frames]);
 </script>
 
 <template>
@@ -26,18 +14,16 @@ function get_selected_node_paths(): DocumentPath[] | undefined {
 		v-if="svedit.session.selection?.type === 'property'"
 		class="selected-property-overlay"
 		:class="{ unfocused: !svedit.canvas_focused }"
-		:style="`position-anchor: --${serialize_path(svedit.session.selection.path)};`"
+		:style="`position-anchor: ${property_anchor_name(svedit.session, svedit.session.selection.path)};`"
 	></div>
 
-	<template v-if="selected_node_paths">
-		<div
-			v-for="path in selected_node_paths"
-			:key="serialize_path(path)"
-			class="selected-node-overlay"
-			:class="{ unfocused: !svedit.canvas_focused }"
-			:style="`position-anchor: --${serialize_path(path)};`"
-		></div>
-	</template>
+	<div
+		v-for="name in frames"
+		:key="name"
+		class="selected-node-overlay"
+		:class="{ unfocused: !svedit.canvas_focused }"
+		:style="`position-anchor: --n-${name};`"
+	></div>
 </template>
 
 <style scoped>

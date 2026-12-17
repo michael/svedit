@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
+import { insert_node_of_type, is_node_type_insertable } from '@svedit/vue';
 import type { NodeGapToolsProps } from '@svedit/vue';
 import { get_svedit_context } from '../svedit_context.js';
 
@@ -32,23 +33,28 @@ const default_node_type = computed(() => {
 	);
 });
 
-const inserter = computed(() =>
-	default_node_type.value ? svedit.session.config.inserters?.[default_node_type.value] : null
+// Inserters are optional: a type without one is built from schema defaults
+const can_insert = computed(() =>
+	Boolean(
+		default_node_type.value &&
+		is_node_type_insertable(svedit.session.schema, svedit.session.config, default_node_type.value)
+	)
 );
 
 function insert_default_node(event: Event) {
 	// Keep canvas focus and the gap selection while the button is pressed
 	event.preventDefault();
-	if (!inserter.value) return;
+	const node_type = default_node_type.value;
+	if (!can_insert.value || !node_type) return;
 	const tr = svedit.session.tr;
-	inserter.value(tr);
+	if (!insert_node_of_type(tr, node_type)) return;
 	svedit.session.apply(tr);
 }
 </script>
 
 <template>
 	<button
-		v-if="inserter"
+		v-if="can_insert"
 		class="gap-insert-tool"
 		:class="{ last: is_last }"
 		title="Insert (↵)"

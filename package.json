@@ -1,7 +1,7 @@
 {
 	"name": "svedit-workspace",
 	"private": true,
-	"version": "0.16.3",
+	"version": "0.17.0",
 	"packageManager": "pnpm@12.8.1",
 	"license": "MIT",
 	"type": "module",
@@ -18,14 +18,20 @@
 		"publish:all": "node scripts/npm_readme.mjs restore-all && pnpm -r publish --access public",
 		"version:set": "node scripts/set_version.mjs",
 		"check": "pnpm -r check",
-		"lint": "pnpm -r lint && pnpm lint:styles",
+		"lint": "pnpm -r lint && pnpm lint:styles && pnpm lint:css-values && pnpm lint:row-resets",
 		"lint:styles": "node scripts/check_style_drift.mjs",
+		"lint:css-values": "node scripts/check_css_value_comments.mjs",
+		"lint:row-resets": "node scripts/check_row_only_resets.mjs",
 		"format": "pnpm -r format",
 		"test": "pnpm -r --workspace-concurrency 1 test",
 		"test:headed": "pnpm -r --workspace-concurrency 1 test:headed",
 		"preview": "pnpm preview:site",
 		"preview:site": "node scripts/serve_site.mjs",
-		"perftest": "node scripts/perftest.mjs"
+		"perftest": "node scripts/perftest.mjs",
+		"bench": "node scripts/bench/run.mjs",
+		"bench:record": "node scripts/bench/run.mjs --record",
+		"bench:compare": "node scripts/bench/compare.mjs",
+		"bench:backfill": "node scripts/bench/backfill.mjs"
 	},
 	"engines": {
 		"node": ">=20.19"

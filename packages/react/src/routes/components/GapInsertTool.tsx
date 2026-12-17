@@ -1,4 +1,4 @@
-import { useSvedit } from '@svedit/react';
+import { useSvedit, insert_node_of_type, is_node_type_insertable } from '@svedit/react';
 import type { NodeGapToolsProps } from '@svedit/react';
 import type { MouseEvent } from 'react';
 import { useAppSvedit } from '../svedit_context.js';
@@ -15,8 +15,9 @@ export default function GapInsertTool({ path, is_last }: NodeGapToolsProps) {
 
 	// Default node_type for the node_array this gap belongs to — mirrors the
 	// bottom toolbar's insert tool, but derived from the gap's own path
-	// instead of the current selection.
-	const inserter = useSvedit((context) => {
+	// instead of the current selection. Null unless the type is insertable;
+	// inserters are optional, a type without one is built from schema defaults.
+	const default_node_type = useSvedit((context) => {
 		const session = context.session;
 		const node_array_node = session.get(path.slice(0, -1));
 		const node_array_property = path.at(-1) as string;
@@ -30,19 +31,22 @@ export default function GapInsertTool({ path, is_last }: NodeGapToolsProps) {
 		const default_node_type =
 			property_definition.default_node_type ||
 			(property_definition.node_types?.length === 1 ? property_definition.node_types[0] : null);
-		return default_node_type ? (session.config.inserters?.[default_node_type] ?? null) : null;
+		return default_node_type &&
+			is_node_type_insertable(session.schema, session.config, default_node_type)
+			? default_node_type
+			: null;
 	});
 
 	function insert_default_node(event: MouseEvent) {
 		// Keep canvas focus and the gap selection while the button is pressed
 		event.preventDefault();
-		if (!inserter) return;
+		if (!default_node_type) return;
 		const tr = svedit.session.tr;
-		inserter(tr);
+		if (!insert_node_of_type(tr, default_node_type)) return;
 		svedit.session.apply(tr);
 	}
 
-	if (!inserter) return null;
+	if (!default_node_type) return null;
 
 	return (
 		<button

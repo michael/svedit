@@ -4,13 +4,21 @@ import type { PropType, VNode } from 'vue';
 import {
 	char_slice,
 	get_char_length,
+	owner_name_of,
 	paths_equal,
-	serialize_path,
 	get_selection_range,
 	calculate_fragment_ranges
 } from '@svedit/core';
-import { style_to_string } from './vue_utils.js';
-import type { DocumentPath, Mark, Fragment, SelectionRange, SveditContext } from './types.js';
+import { use_register } from './attach.js';
+import { rooted_path, style_to_string } from './vue_utils.js';
+import type {
+	DocumentPath,
+	Mark,
+	Fragment,
+	NodeAnchorContext,
+	SelectionRange,
+	SveditRenderContext
+} from './types.js';
 
 /**
  * Renders an editable text property with inline marks.
@@ -33,18 +41,36 @@ export default defineComponent({
 		placeholder: { type: String, default: '' }
 	},
 	setup(props, { attrs }) {
-		const svedit = inject<SveditContext>('svedit')!;
+		const svedit = inject<SveditRenderContext>('svedit')!;
 
-		const path_str = computed(() => serialize_path(props.path));
+		// Carries its anchor name along with its node
+		const owner = inject<NodeAnchorContext | undefined>('node_anchor', undefined);
+		const anchored = computed(() => owner?.anchored ?? true);
 
-		const is_focused = computed(() => {
-			return (
-				svedit.session.selection?.type === 'text' &&
-				paths_equal(props.path, svedit.session.selection.path)
-			);
+		// Rooted at the owning node, so index shifts of the owner don't re-read it
+		const rooted = rooted_path(() => props.path, owner);
+		// Named after its node, so its anchor and registration hold when the path shifts
+		const owner_name = computed(() => owner_name_of(svedit.session, props.path, owner));
+		const property = computed(() => String(rooted.value[rooted.value.length - 1]));
+		const registration = use_register(
+			() => `${owner_name.value}__${property.value}`,
+			(el) =>
+				svedit.dom_index.register_property(
+					el,
+					'text',
+					owner_name.value,
+					property.value,
+					() => props.path
+				)
+		);
+		// Only re-evaluates while the selection is in the node owning this text
+		const selection = computed(() => {
+			const current = svedit.session.selection_in(rooted.value.slice(0, -1));
+			return current && paths_equal(current.path, props.path) ? current : null;
 		});
+		const is_focused = computed(() => selection.value?.type === 'text');
 
-		const plain_text = computed(() => svedit.session.get(props.path).content);
+		const plain_text = computed(() => svedit.session.get(rooted.value).content);
 		// A string has zero grapheme clusters iff it has zero code units, so a
 		// plain length check avoids a full Intl.Segmenter pass (this computed
 		// re-runs for every text property on every document change).
@@ -53,12 +79,8 @@ export default defineComponent({
 		);
 
 		const is_collapsed = computed(() => {
-			const selection = svedit.session.selection;
-			return (
-				is_focused.value &&
-				selection?.type === 'text' &&
-				selection.anchor_offset === selection.focus_offset
-			);
+			const current = selection.value;
+			return current?.type === 'text' && current.anchor_offset === current.focus_offset;
 		});
 
 		// Get selection highlight range if it does not touch marks.
@@ -71,15 +93,15 @@ export default defineComponent({
 			if (is_collapsed.value) return null;
 			if (!is_focused.value) return null;
 			if (svedit.session.selected_marks.length > 0) return null;
-			const sel = svedit.session.selection;
+			const sel = selection.value;
 			if (!sel || sel.type !== 'text') return null;
 			return get_selection_range(sel);
 		});
 
 		const fragments = computed(() =>
 			get_fragments(
-				svedit.session.get(props.path).content,
-				svedit.session.get(props.path).marks,
+				svedit.session.get(rooted.value).content,
+				svedit.session.get(rooted.value).marks,
 				selection_highlight_range.value
 			)
 		);
@@ -179,10 +201,12 @@ export default defineComponent({
 				children.push(h('br', { key: 'br' }));
 			}
 
+			const name = `${owner_name.value}__${property.value}`;
 			return h(
 				props.tag,
 				{
 					...rest,
+					...registration,
 					placeholder: props.placeholder,
 					class: [
 						'text svedit-selectable',
@@ -190,8 +214,7 @@ export default defineComponent({
 						{ empty: is_empty.value, focused: is_focused.value }
 					],
 					'data-type': 'text',
-					'data-path': path_str.value,
-					style: `anchor-name: --${path_str.value};${style_to_string(style)}`
+					style: `${anchored.value ? `anchor-name: --p-${name};` : ''}${style_to_string(style)}`
 				},
 				children
 			);

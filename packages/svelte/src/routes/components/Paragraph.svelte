@@ -5,18 +5,28 @@
 	let { path }: { path: DocumentPath } = $props();
 </script>
 
-<Node {path}>
-	<div class="text max-w-screen-lg mx-auto w-full">
-		<TextProperty tag="p" class="body" path={[...path, 'content']} placeholder="Paragraph" />
-	</div>
+<!-- No wrapper around the text property, to keep the number of DOM nodes to a
+     minimum. The node carries the padding and the paragraph the measure, so
+     the padding stays outside the text property's box, which the toolbar and
+     the popovers anchor to (the headings get the same box from their wrapper). -->
+<Node {path} class="paragraph-block">
+	<TextProperty
+		tag="p"
+		class="paragraph-text body"
+		path={[...path, 'content']}
+		placeholder="Paragraph"
+	/>
 </Node>
 
 <style>
-	.text {
-		padding-inline-start: max(var(--s-10), env(safe-area-inset-left, 0px));
-		padding-inline-end: max(var(--s-10), env(safe-area-inset-right, 0px));
-		padding-block-start: max(var(--s-10), env(safe-area-inset-top, 0px));
-		padding-block-end: max(var(--s-10), env(safe-area-inset-bottom, 0px));
+	:global(.paragraph-block) {
 		padding: var(--s-6);
+	}
+	/* The measure of the headings' `max-w-screen-lg` wrapper, less the
+	   padding that wrapper holds inside it. */
+	:global(.paragraph-text) {
+		width: 100%;
+		max-width: calc(1024px - 2 * var(--s-6));
+		margin-inline: auto;
 	}
 </style>

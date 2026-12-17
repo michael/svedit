@@ -311,6 +311,32 @@ describe('reusing an applied transaction', () => {
 		).toThrow('already been applied');
 		expect(session.get(['story_1', 'title']).content).toBe('Applied');
 	});
+
+	it('leaves the history entry unchanged when a later edit throws', () => {
+		// The history entry shares its ops arrays with the transaction, so an
+		// op pushed before the throw used to be replayed by undo.
+		const session = create_test_session();
+		const original = session.get(['story_1', 'title']).content;
+		session.selection = {
+			type: 'text',
+			path: ['story_1', 'title'],
+			anchor_offset: 0,
+			focus_offset: 0
+		};
+		const tr = session.tr;
+		tr.insert_text('X');
+		session.apply(tr);
+		const ops = [...session.history[0].ops];
+		const inverse_ops = [...session.history[0].inverse_ops];
+		expect(() => tr.insert_text('Y')).toThrow('already been applied');
+		expect(() =>
+			tr.set(['story_1', 'title'], { content: 'Sneaky', marks: [], annotations: [] })
+		).toThrow('already been applied');
+		expect(session.history[0].ops).toEqual(ops);
+		expect(session.history[0].inverse_ops).toEqual(inverse_ops);
+		session.undo();
+		expect(session.get(['story_1', 'title']).content).toBe(original);
+	});
 });
 
 describe('text transforms on a top-level text property', () => {
@@ -348,7 +374,7 @@ describe('text transforms on a top-level text property', () => {
 });
 
 describe('break_text_node without an inserter for the new node type', () => {
-	it('throws a clear error and leaves the transaction untouched', () => {
+	function session_with_paragraph(schema_override?: (schema: Record<string, any>) => void) {
 		const session = create_test_session();
 		const tr = session.tr;
 		tr.create({
@@ -360,17 +386,57 @@ describe('break_text_node without an inserter for the new node type', () => {
 		tr.set(['page_1', 'body'], { ...body, nodes: ['paragraph_1', ...body.nodes] });
 		session.apply(tr);
 		session.config = { ...session.config, inserters: {} };
+		if (schema_override) {
+			session.schema = structuredClone(session.schema);
+			schema_override(session.schema);
+		}
 		session.selection = {
 			type: 'text',
 			path: ['page_1', 'body', 0, 'content'],
 			anchor_offset: 5,
 			focus_offset: 5
 		};
+		return session;
+	}
+
+	it('builds the new node from schema defaults and keeps the right half', () => {
+		const session = session_with_paragraph();
 		const break_tr = session.tr;
-		expect(() => break_text_node(break_tr)).toThrow(
-			"No inserter function available for node type 'paragraph'"
-		);
+		expect(break_text_node(break_tr)).toBe(true);
+		session.apply(break_tr);
+		const body = session.get(['page_1', 'body']).nodes;
+		expect(session.get(['page_1', 'body', 0, 'content']).content).toBe('Hello');
+		const second = session.get(body[1]);
+		expect(second.type).toBe('paragraph');
+		expect(second.content.content).toBe(' world');
+		expect(session.selection).toEqual({
+			type: 'text',
+			path: ['page_1', 'body', 1, 'content'],
+			anchor_offset: 0,
+			focus_offset: 0
+		});
+	});
+
+	it('throws a clear error before any change when defaults cannot build the node', () => {
+		const session = session_with_paragraph((schema) => {
+			// A datetime without a default has no valid blank value
+			schema.paragraph.properties.published_at = { type: 'datetime' };
+		});
+		const break_tr = session.tr;
+		expect(() => break_text_node(break_tr)).toThrow("config.inserters['paragraph']");
 		expect(break_tr.ops).toEqual([]);
+	});
+
+	it('returns false without a change when the default type is not a text node', () => {
+		const session = session_with_paragraph((schema) => {
+			schema.page.properties.body.default_node_type = 'list';
+		});
+		const break_tr = session.tr;
+		const selection = break_tr.selection;
+		expect(break_text_node(break_tr)).toBe(false);
+		expect(break_tr.ops).toEqual([]);
+		expect(break_tr.selection).toEqual(selection);
+		expect(break_tr.get(['paragraph_1', 'content']).content).toBe('Hello world');
 	});
 });
 
@@ -381,10 +447,19 @@ describe('batched history entries', () => {
 		const first = session.tr;
 		first.insert_text('a');
 		session.apply(first, { batch: true });
-		const first_op_count = first.ops.length;
+		const first_ops = structuredClone(first.ops);
+		const first_op = first.ops[0];
+		const entry_before = session.history[session.history_index];
+		const entry_ops_before = entry_before.ops;
 		type_char(session, 'b');
-		expect(first.ops.length).toBe(first_op_count);
-		expect(session.history[session.history_index].ops.length).toBe(first_op_count * 2);
+		// Contiguous typing merges into one splice op, in a fresh entry
+		expect(first.ops).toEqual(first_ops);
+		expect(first.ops[0]).toBe(first_op);
+		expect(entry_before.ops).toBe(entry_ops_before);
+		expect(entry_before.ops).toEqual(first_ops);
+		expect(session.history[session.history_index].ops).toEqual([
+			['splice', ['story_1', 'title'], 0, 0, 'ab']
+		]);
 		session.undo();
 		expect(session.get(['story_1', 'title']).content).toBe('First story');
 	});

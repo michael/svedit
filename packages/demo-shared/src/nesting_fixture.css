@@ -1,0 +1,101 @@
+/* A fixed stage, so the fixture lays out the same at every viewport width */
+.nf-stage {
+	width: 560px;
+	margin: 0;
+	padding: 40px 24px;
+	font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+}
+
+.nf-body {
+	--row: 0;
+	display: grid;
+	grid-template-columns: 1fr;
+	row-gap: 24px;
+	padding: 40px 24px;
+}
+.nf-text-content,
+.nf-cell-content,
+.nf-tile-content,
+.nf-card-title,
+.nf-item-question {
+	margin: 0;
+}
+
+/* No padding, border or indent: nothing but the editor's own chrome tells
+   the levels apart. The row gap leaves room for an edge gap between two
+   sections. */
+.nf-section-children {
+	--row: 0;
+	display: grid;
+	row-gap: 28px;
+}
+
+.nf-rows {
+	--row: 0;
+	display: grid;
+	row-gap: 9px;
+	padding: 4px 6px;
+	border: 1px solid currentColor;
+}
+.nf-cells {
+	--row: 1;
+	display: grid;
+	grid-template-columns: repeat(2, 1fr);
+	column-gap: 13px;
+}
+.nf-cell {
+	padding: 4px 6px;
+}
+
+.nf-wrap {
+	--row: 1;
+	display: flex;
+	flex-wrap: wrap;
+	gap: 16px;
+}
+.nf-wrap > .nf-tile {
+	flex: 0 0 calc((100% - (var(--nf-columns) - 1) * 16px) / var(--nf-columns));
+	padding: 24px 16px;
+	border: 1px solid currentColor;
+	border-radius: 4px;
+}
+
+.nf-deck {
+	--row: 1;
+	display: flex;
+	align-items: flex-end;
+	padding: 24px 40px 16px;
+}
+.nf-card {
+	flex: 0 0 auto;
+	width: 144px;
+	aspect-ratio: 3 / 4;
+	padding: 12px;
+	border: 1px solid currentColor;
+	border-radius: 8px;
+	background: Canvas;
+}
+/* The overlap: a margin on the node itself */
+.nf-deck > .nf-card:not(:nth-child(1 of [data-type='node'])) {
+	margin-inline-start: -48px;
+}
+/* The card that holds the selection comes to the front of its siblings */
+.nf-card:is([data-holds-selection], [data-selected]) {
+	z-index: 1;
+	translate: 0 -8px;
+}
+
+.nf-list {
+	--row: 0;
+	display: flex;
+	flex-direction: column;
+}
+.nf-item-question {
+	padding: 12px 8px;
+}
+.nf-item-answer {
+	--row: 0;
+	display: grid;
+	row-gap: 12px;
+	padding: 0 8px 16px;
+}

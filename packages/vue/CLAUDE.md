@@ -21,7 +21,8 @@ the Session subclass with this framework's reactivity, node visibility and eleme
 **Testing:**
 
 - `pnpm test:unit` - Run browser tests with Vitest in watch mode
-- `pnpm test` - Run the browser tests once
+- `pnpm test` - Run the tests once: the browser tests in headless Chromium (vitest project `browser`) and a
+  server-render test in Node (project `ssr`, `src/test/ssr.test.ts`)
 - `pnpm check` - Type-check with vue-tsc
 
 **Testing Guidelines:**
@@ -69,7 +70,7 @@ the Session subclass with this framework's reactivity, node visibility and eleme
 **Component authoring:**
 
 - Components whose DOM is read by the selection mapping (TextProperty, NodeArrayProperty, Node, CustomProperty, NodeGapMarkers, node-array mark wrappers such as Section) are written with render functions, not templates. Vue templates wrap `v-for`, `v-if` and `<slot />` output in fragments whose anchor nodes (empty text nodes, `<!--v-if-->` comments) would otherwise land inside the contenteditable canvas. Keep it that way.
-- Element lifecycle hooks use the `v-attach` directive (`src/lib/attach.ts`), the equivalent of Svelte's `{@attach}`.
+- Element lifecycle hooks use the `v-attach` directive (`src/lib/attach.ts`), the equivalent of Svelte's `{@attach}`. An element registers with the editor's `DomIndex` through `use_register` in the same file, which uses vnode hooks: they run while the element is patched, before the editor renders the selection.
 - Reactive class state (Session, Command) lives in `shallowRef`/`computed` fields exposed through getters. Document and selection values are plain objects, never deep proxies: the Vue `Session` unwraps `reactive()` proxies (deeply, for transaction values and selections) before storing anything.
 - Node components must root at `<Node>` (or declare `mark` and `annotations` props): `NodeArrayProperty` passes both to every child, and on a plain-element root Vue's attribute fallthrough would render them as `mark="[object Object]"`.
 - Inside the canvas, avoid `v-if` on elements of a node's template (`v-show` or a class toggle instead): the `<!--v-if-->` placeholder comment lands in the contenteditable DOM.
@@ -111,7 +112,12 @@ Svedit is a rich content editor template built with Vue 3 that uses a graph-base
 
 - `Svedit.vue` - Main editor component with event handling and selection management
 - `NodeArrayProperty.vue` - Renders containers that hold sequences of nodes
-- `Node.vue` - Wrapper component for document nodes that handles node gap placement and viewport culling
+  (every item re-renders on an index shift; see "Not solved" in `docs/insertion-geometry.md` for the cost and the fix)
+- `Node.vue` - Wrapper component for document nodes that handles node gap placement and viewport culling,
+  and sets the node selection state attributes (`data-selected`, `data-holds-selection`, `data-caret-before`, `data-caret-after`).
+  A node carries its anchor name only while near the viewport, around the selection or as one of the first two
+  nodes of its array; properties and nested node arrays follow their node through the `node_anchor` provide. Keep this
+  contract identical to the Svelte binding's.
 - `TextProperty.vue` - Handles text rendering and editing with inline annotations
 - Node components (`Story`, `List`, etc.) - Render specific content types
 
@@ -130,3 +136,17 @@ Content is defined through schemas that specify:
 2. Changes are made through transactions for undo/redo support
 3. Selection state is synchronized between internal model and DOM
 4. Components render content based on document state and schema definitions
+
+## Gap chrome and nested arrays
+
+- `docs/insertion-geometry.md` (repository root) describes the gap geometry, its constraints and how to verify a
+  change. The gap, marker and caret styles are copies of the Svelte ones; change them in all three bindings
+  (`pnpm lint:styles`).
+- Every array shows its gaps; where gaps of nested arrays share a seam they are told apart in CSS ("Where arrays
+  nest" in `docs/insertion-geometry.md`). The same-axis test is counted in `src/lib/styles/svedit-nesting.css`, a
+  shared stylesheet that `pnpm lint:styles` keeps identical across the bindings.
+- The playground and the labs exist in the Svelte demo only. The tests of nested arrays here run on the shared
+  fixture `packages/demo-shared/src/nesting_fixture.ts` (styles in `nesting_fixture.css`), rendered by
+  `src/test/testing_components/NestingFixture.vue`. `src/test/nesting_session.ts` builds its session.
+- An oracle run labelled `<run>` (`VITE_ORACLE=<run>`, `src/test/oracle_capture.test.ts`) writes `.vitest/oracle/vue/<run>/`, over
+  the demo document, and `<run>-fixture/`, over the documents of the nesting fixture. Compare each with Svelte's with `node scripts/oracle_diff.mjs … --ignore class`.

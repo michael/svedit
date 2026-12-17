@@ -1,4 +1,4 @@
-import { useCallback, useRef, useSyncExternalStore } from 'react';
+import { useRef, useSyncExternalStore } from 'react';
 import { shallow_equal } from '@svedit/core';
 import type { Listener, Subscribable } from '@svedit/core';
 
@@ -8,27 +8,31 @@ export { Store, derived, shallow_equal } from '@svedit/core';
 export type { Listener, Subscribable } from '@svedit/core';
 
 /**
- * Returns the previous array when the new one has the same members, so an
- * inline `[a, b]` argument doesn't resubscribe on every render.
+ * Subscribes `listener` to every store. One store, the common case, needs
+ * no wrapper around its own unsubscribe.
  */
-function useStableStores(stores: Subscribable[]): Subscribable[] {
-	const ref = useRef(stores);
-	// eslint-disable-next-line react-hooks/refs -- identity cache for the subscription list
-	const previous = ref.current;
-	if (previous !== stores && !shallow_equal(previous, stores)) {
-		// eslint-disable-next-line react-hooks/refs -- see above
-		ref.current = stores;
-		return stores;
-	}
-	return previous;
-}
-
 function subscribe_all(stores: Subscribable[], listener: Listener): () => void {
+	if (stores.length === 1) return stores[0].subscribe(listener);
 	const unsubscribes = stores.map((store) => store.subscribe(listener));
 	return () => {
 		for (const unsubscribe of unsubscribes) unsubscribe();
 	};
 }
+
+/**
+ * What one useSnapshot call keeps between renders, in a single ref: a
+ * document renders thousands of them, so every hook and object counts.
+ */
+type SnapshotState<T> = {
+	// The stores subscribed to. An inline `[a, b]` argument with the same
+	// members keeps the previous array, so it doesn't resubscribe on every render.
+	stores: Subscribable[];
+	// Replaced with the stores, which makes useSyncExternalStore resubscribe
+	subscribe: (listener: Listener) => () => void;
+	has_value: boolean;
+	// Only read once has_value is true
+	value: T;
+};
 
 /**
  * Subscribes a component to one or more stores and returns `get_snapshot()`.
@@ -42,19 +46,23 @@ export function useSnapshot<T>(
 	get_snapshot: () => T,
 	is_equal: (a: T, b: T) => boolean = Object.is
 ): T {
-	const cache = useRef<{ has_value: boolean; value: T }>({
-		has_value: false,
-		// Only read once has_value is true
-		value: undefined as T
-	});
-	const stable_stores = useStableStores(stores);
-	const subscribe = useCallback(
-		(listener: Listener) => subscribe_all(stable_stores, listener),
-		[stable_stores]
-	);
+	const ref = useRef<SnapshotState<T> | null>(null);
+	/* eslint-disable react-hooks/refs, react-hooks/immutability -- one mutable holder for the subscription list and the snapshot cache, read and written during render by design */
+	let state = ref.current;
+	if (state === null) {
+		state = ref.current = {
+			stores,
+			subscribe: (listener) => subscribe_all(stores, listener),
+			has_value: false,
+			value: undefined as T
+		};
+	} else if (state.stores !== stores && !shallow_equal(state.stores, stores)) {
+		state.stores = stores;
+		state.subscribe = (listener) => subscribe_all(stores, listener);
+	}
+	const current = state;
 	const get = () => {
 		const next = get_snapshot();
-		const current = cache.current;
 		if (current.has_value && is_equal(current.value, next)) return current.value;
 		// A snapshot that differs from the cached one must at least equal the
 		// next call's result, or React's consistency check after every commit
@@ -68,10 +76,12 @@ export function useSnapshot<T>(
 				'useSnapshot: the selector returns a value that is never equal to itself. Return stable references (session values are copy-on-write) or pass an is_equal that compares the returned value by content.'
 			);
 		}
-		cache.current = { has_value: true, value: next };
+		current.has_value = true;
+		current.value = next;
 		return next;
 	};
-	return useSyncExternalStore(subscribe, get, get);
+	return useSyncExternalStore(current.subscribe, get, get);
+	/* eslint-enable react-hooks/refs, react-hooks/immutability */
 }
 
 /**

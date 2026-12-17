@@ -1,17 +1,19 @@
 /* eslint-disable react-hooks/refs -- the element cache is read and replaced during render on purpose:
    it memoizes child elements across renders so unchanged siblings bail out of reconciliation. */
-import { useMemo, useRef } from 'react';
+import { useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import UnknownNode from './UnknownNode.js';
-import { serialize_path, calculate_fragment_ranges } from '@svedit/core';
-import DefaultNodeGap from './NodeGap.js';
+import { serialize_path, calculate_fragment_ranges, copy_name } from '@svedit/core';
+import DefaultNodeGap, { useSelectionEndpoint } from './NodeGap.js';
+import type { NodeGapProps } from './NodeGap.js';
 import DefaultNodeGapMarkers from './NodeGapMarkers.js';
-import { useAttach } from './attach.js';
-import { NodeArrayMetaContext, useSveditContext } from './context.js';
+import { useAttach, useLatest } from './attach.js';
+import { NodeAnchorContext, NodeArrayMetaContext, useSveditContext } from './context.js';
 import { useSvedit } from './hooks.js';
-import { shallow_equal } from './reactive.js';
+import { EMPTY_KEY, NodeArrayState, useOwnerAnchored, useOwnerName } from './node_visibility.js';
+import { Store, shallow_equal } from './reactive.js';
 import { anchor_style, class_names } from './react_utils.js';
-import type { ReactElement, ReactNode } from 'react';
-import type { Session } from '@svedit/core';
+import type { CSSProperties, ReactElement, ReactNode } from 'react';
+import type { NameSource, Session } from '@svedit/core';
 import type {
 	AnyComponent,
 	NodeArray,
@@ -111,6 +113,28 @@ function attachment_contexts_equal(
 	return a.every((context, index) => attachment_context_equal(context, b[index]));
 }
 
+/**
+ * The item keys of a node array: the nodes' names, which are the id, or
+ * `<id>__<k>` for a node the document references more than once (see
+ * `node_key_of`). While nothing is shared the ids are the keys. Built in one
+ * pass, since counting the earlier references for every item is quadratic
+ * in the array length.
+ */
+export function item_keys(
+	source: NameSource,
+	owner_name: string,
+	property: string,
+	node_ids: readonly NodeId[]
+): readonly string[] {
+	if (!source.shares_nodes) return node_ids;
+	const ordinals = new Map<NodeId, number>();
+	return node_ids.map((id) => {
+		const ordinal = ordinals.get(id) ?? 0;
+		ordinals.set(id, ordinal + 1);
+		return copy_name(id, source.copy_number(owner_name, property, id, ordinal));
+	});
+}
+
 type ChildInputs = {
 	Component: AnyComponent;
 	path_str: string;
@@ -118,7 +142,21 @@ type ChildInputs = {
 	annotations: NodeArrayAttachmentContext[];
 };
 
-type GapInputs = { Component: AnyComponent; path_str: string; offset: number; count: number };
+type GapInputs = {
+	Component: AnyComponent;
+	path_str: string;
+	offset: number;
+	count: number;
+};
+
+/**
+ * Renders a custom gap component with `is_selection_endpoint`, which the
+ * default gap reads itself. Adds no element.
+ */
+function CustomGap({ Component, ...props }: NodeGapProps & { Component: AnyComponent }) {
+	const is_selection_endpoint = useSelectionEndpoint(props.offset, props.empty === true);
+	return <Component {...props} is_selection_endpoint={is_selection_endpoint} />;
+}
 
 type ElementCache = {
 	nodes: Map<string, { inputs: ChildInputs; element: ReactElement }>;
@@ -143,11 +181,23 @@ export default function NodeArrayProperty({
 	...rest
 }: NodeArrayPropertyProps) {
 	const svedit = useSveditContext() as SveditRenderContext;
-	// Pre-joined once per path change; reused by data-path and by every
-	// NodeGap's should_position_gap call to avoid N+1 joins per render.
+	const registry = svedit.visibility_registry;
+	// The array's key in the visibility registry
 	const path_str = serialize_path(path);
+	const owner = useContext(NodeAnchorContext);
+	// The array carries its anchor name along with its owning node, and so
+	// do its first two nodes
+	const anchored = useOwnerAnchored(owner);
+	// The visibility state of the items, registered by item key
+	const [items] = useState(() => new NodeArrayState());
+	// The array is known by its id, `<name of its node>__<property>`, never
+	// by its path: the id names its anchors and registers its element
+	// (DomIndex), and no insert above the array changes it.
+	const owner_name = useOwnerName(svedit, path, owner);
+	const property = String(path[path.length - 1]);
+	const array_id = `${owner_name}__${property}`;
 
-	const { session, value, is_focused, editable, config } = useSvedit((context) => {
+	const { session, value, names, is_focused, editable, config } = useSvedit((context) => {
 		const session = context.session;
 		const value: NodeArray = session.get(path);
 		// Child node types participate in the snapshot so an in-place type
@@ -156,29 +206,65 @@ export default function NodeArrayProperty({
 		let types = '';
 		for (const id of value.nodes) types += `${session.get(id)?.type ?? ''},`;
 		for (const mark of value.marks) types += `${session.get(mark.node_id)?.type ?? ''},`;
+		// The names of shared nodes follow the rest of the document, so they
+		// take part in the snapshot. Null while the ids are the names.
+		const names = session.shares_nodes
+			? item_keys(session, owner_name, property, value.nodes).join('\n')
+			: null;
 		// Mirrors the TextProperty pattern: a `focused` class follows
 		// the model selection. Used by the CSS rule in NodeArrayProperty.css
 		// to hide the empty-array NodeGap while the caret is in the
 		// placeholder, so its <br> isn't a second arrow-key stop (issue #260).
-		const is_focused =
-			session.selection?.type === 'node' && serialize_path(session.selection.path) === path_str;
+		// Read through the owning node's focus cell, so caret moves elsewhere
+		// don't re-run this selector for every array.
+		const selection = session.selection_at(path);
+		const node_selection = selection?.type === 'node' ? selection : null;
 		return {
 			session,
 			value,
 			types,
-			is_focused,
+			names,
+			is_focused: !!node_selection,
 			editable: context.editable,
 			config: session.config
 		};
 	}, shallow_equal);
 
-	const NodeGap: AnyComponent = config.system_components?.node_gap ?? DefaultNodeGap;
+	// A custom gap is handed `is_selection_endpoint` by a wrapper, see CustomGap
+	const custom_gap: AnyComponent | undefined = config.system_components?.node_gap;
+	const NodeGap: AnyComponent = custom_gap ? CustomGap : DefaultNodeGap;
+	const gap_component = custom_gap ? { Component: custom_gap } : null;
 	const NodeGapMarkers: AnyComponent =
 		config.system_components?.node_gap_markers ?? DefaultNodeGapMarkers;
 	const node_ids: NodeId[] = value.nodes;
 	const marks: Mark[] = value.marks;
 	const annotations: Attachment[] = value.annotations;
 	const count = node_ids.length;
+	const keys = useMemo(
+		() => (names === null ? node_ids : item_keys(session, owner_name, property, node_ids)),
+		[session, owner_name, property, node_ids, names]
+	);
+	// The keys and array id the child nodes and gaps read, kept current
+	// during render, so children rendering in the same pass read them; the
+	// store notifies the others after the commit.
+	const [published] = useState(() => ({ keys, array_id, store: new Store() }));
+	/* eslint-disable react-hooks/immutability -- the published object is mutable by design, see above */
+	published.keys = keys;
+	published.array_id = array_id;
+	/* eslint-enable react-hooks/immutability */
+	const notified = useRef({ keys, array_id });
+	useLayoutEffect(() => {
+		if (notified.current.keys === keys && notified.current.array_id === array_id) return;
+		notified.current = { keys, array_id };
+		published.store.notify();
+	}, [published, keys, array_id]);
+
+	// Publish the committed keys and path, which moves the near state of the
+	// gaps along when the array's path shifts
+	useLayoutEffect(() => {
+		registry.update_array(items, path_str, keys);
+	}, [registry, items, path_str, keys]);
+	useLayoutEffect(() => () => registry.release_array(items), [registry, items]);
 
 	// Lets Node self-serve the marks and annotations covering a child, so
 	// node wrappers can carry range classes without every node component
@@ -187,6 +273,18 @@ export default function NodeArrayProperty({
 	const node_array_meta = useMemo<NodeArrayRenderContext>(() => {
 		const current = () => session.get(path) as NodeArray;
 		return {
+			path_str,
+			items,
+			get keys() {
+				return published.keys;
+			},
+			get array_id() {
+				return published.array_id;
+			},
+			get placeholder_key() {
+				return `__ph-${published.array_id}`;
+			},
+			store: published.store,
 			get length() {
 				return current().nodes.length;
 			},
@@ -201,27 +299,31 @@ export default function NodeArrayProperty({
 			}
 		};
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [session, path_str]);
+	}, [session, path_str, items, published]);
 
 	const cache = useRef<ElementCache>({ nodes: new Map(), gaps: new Map() });
 	const next_cache: ElementCache = { nodes: new Map(), gaps: new Map() };
 
-	function get_node_key(node_id: NodeId, index: number): string {
-		let occurrence = 0;
-		for (let current_index = 0; current_index < index; current_index++) {
-			if (node_ids[current_index] === node_id) occurrence += 1;
-		}
-		return `${node_id}:${occurrence}`;
-	}
-
 	function gap_element(key: string, offset: number, empty = false): ReactElement {
-		const inputs: GapInputs = { Component: NodeGap, path_str, offset, count };
+		const inputs: GapInputs = {
+			Component: custom_gap ?? DefaultNodeGap,
+			path_str,
+			offset,
+			count
+		};
 		const cached = cache.current.gaps.get(key);
 		const element =
 			cached && shallow_equal(cached.inputs, inputs) ? (
 				cached.element
 			) : (
-				<NodeGap key={key} array_path={path} offset={offset} count={count} empty={empty} />
+				<NodeGap
+					key={key}
+					{...gap_component}
+					array_path={path}
+					offset={offset}
+					count={count}
+					empty={empty}
+				/>
 			);
 		next_cache.gaps.set(key, { inputs, element });
 		return element;
@@ -264,7 +366,7 @@ export default function NodeArrayProperty({
 			const node = session.get(id);
 			const mark = get_covering_ranges(session, marks, index)[0] ?? null;
 			const node_annotations = get_covering_ranges(session, annotations, index);
-			const key = get_node_key(id, index);
+			const key = keys[index];
 			// The gap before a node is keyed with the node, so it stays with
 			// the node across reorders.
 			children.push(gap_element(`gap:${key}`, index));
@@ -274,14 +376,53 @@ export default function NodeArrayProperty({
 		return children;
 	}
 
-	const placeholder_path = serialize_path([...path, 0]);
-	const placeholder_ref = useAttach(
-		placeholder_path,
-		svedit.visibility_registry.track_node(placeholder_path)
-	);
-	const array_ref = useAttach(path_str, svedit.visibility_registry.track_array(path_str));
+	const latest_path = useLatest(path);
+	const placeholder_ref = useAttach(`placeholder:${array_id}`, (el) => {
+		const untrack = registry.track_node(items, EMPTY_KEY)(el);
+		const unregister = svedit.dom_index.register_placeholder(el, array_id, () => [
+			...latest_path.current,
+			0
+		]);
+		return () => {
+			untrack();
+			unregister();
+		};
+	});
+	const array_ref = useAttach(`array:${array_id}`, (el) => {
+		const untrack = registry.track_array(items)(el);
+		const unregister = svedit.dom_index.register_array(el, array_id, () => latest_path.current);
+		return () => {
+			untrack();
+			unregister();
+		};
+	});
 
 	const children: ReactNode[] = [];
+
+	// The array's flow box, which the row gaps and markers read their flow
+	// direction and reference gap from (see NodeArrayProperty.css). The
+	// first child, so it is laid out before every box that anchors to it.
+	// Never empty: Chrome treats an empty non-editable element as a caret
+	// stop.
+	if (editable && anchored) {
+		const flow_style: Record<string, string> = {
+			anchorName: `--flow-${array_id}`,
+			'--_array': `--a-${array_id}`,
+			'--_f': count ? `--n-${keys[0]}` : `--a-${array_id}`
+		};
+		if (count >= 2) flow_style['--_s'] = `--n-${keys[1]}`;
+		children.push(
+			<div
+				key="array-flow"
+				className={class_names('svedit-array-flow', count >= 2 && 'pair')}
+				aria-hidden="true"
+				contentEditable={false}
+				style={flow_style as CSSProperties}
+			>
+				<span></span>
+			</div>
+		);
+	}
 
 	if (count === 0 && editable) {
 		children.push(
@@ -289,11 +430,10 @@ export default function NodeArrayProperty({
 				key="empty-node-placeholder"
 				ref={placeholder_ref}
 				className="empty-node-placeholder"
-				data-path={placeholder_path}
 				data-type="node"
-				style={anchor_style(`--${placeholder_path}`)}
+				style={anchor_style(`--n-__ph-${array_id}`)}
 			>
-				<NodeGap array_path={path} offset={0} count={0} empty={true} />
+				<NodeGap {...gap_component} array_path={path} offset={0} count={0} empty={true} />
 			</div>
 		);
 	}
@@ -337,8 +477,8 @@ export default function NodeArrayProperty({
 				ref={array_ref}
 				className={class_names(className, is_focused && 'focused')}
 				data-type="node_array"
-				data-path={path_str}
-				style={anchor_style(`--${path_str}`, style)}
+				data-array-id={array_id}
+				style={anchored ? anchor_style(`--a-${array_id}`, style) : style}
 			>
 				{children}
 			</Tag>

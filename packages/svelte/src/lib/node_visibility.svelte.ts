@@ -11,9 +11,9 @@
  * node array containers with `{@attach registry.track_array(array)}`, so
  * observation follows the actual DOM lifecycle, including DOM recreation
  * without a document change (e.g. dev-mode HMR). Registrations are keyed by
- * the rendered node array (a NodeArrayState) and the item key (node id and
- * occurrence), never by index: inserting or deleting a node leaves the
- * registrations and flags of the nodes after it untouched.
+ * the rendered node array (a NodeArrayState) and the item key (the node's
+ * name, see `node_key_of`), never by index: inserting or deleting a node
+ * leaves the registrations and flags of the nodes after it untouched.
  *
  * Sources of truth:
  * - An overscan IntersectionObserver (500px margin) sets the near flags of
@@ -41,7 +41,9 @@
  */
 
 import { untrack } from 'svelte';
-import type { DocumentPath, NodeId, Selection } from './types.js';
+import { SvelteSet } from 'svelte/reactivity';
+import { get_anchor_pins, selected_keys, selection_endpoint_keys } from '@svedit/core';
+import type { NameSource, Selection, SelectionPin } from './types.js';
 
 /** Nodes within this distance (px) of the viewport count as near. */
 const OVERSCAN_PX = 500;
@@ -59,6 +61,8 @@ export const EMPTY_KEY = '';
 export const FIRST = 1;
 export const SECOND = 2;
 export const LAST = 4;
+/** Flag of an item whose gap (the one before it) holds an endpoint of a node selection. */
+export const ENDPOINT = 8;
 
 type EdgeState = { first: boolean; last: boolean };
 
@@ -192,8 +196,8 @@ export class KeyedState<K, V> {
 }
 
 /**
- * The items of a rendered node array, by item key (node id and
- * occurrence): their neighbors, ends and visibility. Updating the keys only
+ * The items of a rendered node array, by item key (the node's name): their
+ * neighbors, ends and visibility. Updating the keys only
  * notifies the items next to a change, so the nodes after an inserted or
  * deleted node don't re-evaluate.
  */
@@ -204,26 +208,72 @@ export class NodeArrayState {
 	prev = new KeyedState<string, string | null>();
 	/** FIRST, SECOND and LAST flags of the items at the array's ends */
 	ends = new KeyedState<string, number>();
-	keys: string[] = $state.raw([]);
+	keys: readonly string[] = $state.raw([]);
 	/** Whether the first/last node reached the container edges */
 	edge: EdgeState | undefined = $state.raw();
+	// The keys flagged ENDPOINT, see set_selection
+	#endpoint_keys: string[] = [];
+	// Called when a key was given a near flag before its element rendered
+	on_seed: (() => void) | null = null;
+	/**
+	 * The items inside a node selection. Cells of their own, as the flags of
+	 * `ends` are read by every gap: a node selection over the whole array
+	 * would re-evaluate each of them.
+	 */
+	selected = new KeyedState<string, boolean>();
+	// The keys held by `selected`, see set_selection
+	#selected_keys: readonly string[] = [];
+	// Whether every key has its cell in `selected`. They are made with the
+	// first node selection in the array, not while it mounts: a cell per node
+	// is paid for by every document, a node selection in most arrays never comes.
+	#selects = false;
 	/** The element owning each item key (see track_node) */
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- Non-reactive registry map.
 	owners = new Map<string, HTMLElement>();
+	// Keys given a near flag before their element rendered, see set_keys
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- Non-reactive registry set.
+	#seeded = new Set<string>();
 	el: Element | null = null;
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- Rebuilt with the keys.
 	#index_of = $derived(new Map(this.keys.map((key, index) => [key, index])));
 
-	set_keys(keys: string[]): void {
+	set_keys(keys: readonly string[]): void {
 		const previous = this.keys;
 		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- Non-reactive local set.
 		const present = new Set(keys).add(EMPTY_KEY);
-		for (const state of [this.near, this.prev, this.ends]) state.retain(present);
+		for (const state of [this.near, this.prev, this.ends, this.selected]) state.retain(present);
+		this.ends.ensure(EMPTY_KEY, 0);
 		keys.forEach((key, index) => {
 			this.prev.set(key, index ? keys[index - 1] : null);
 			// Readers of keys without a cell would re-check on every new cell
 			this.ends.ensure(key, 0);
+			if (this.#selects) this.selected.ensure(key, false);
 		});
+		// A key new to the array starts near beside a near item, before its node
+		// first renders (a split text, a pasted node), so the gaps around it are
+		// positioned by the render that mounts it. A flag set once the element
+		// is there would position them in a second render, after the selection
+		// was written: a second layout of the page for one insert. Of a run of
+		// new keys only the two at its ends are beside a known item: the rest
+		// is flagged by the measurement that follows the update, as a long run
+		// started near would name every node of it, far ones included.
+		if (previous.length > 0) {
+			// eslint-disable-next-line svelte/prefer-svelte-reactivity -- Non-reactive local set.
+			const known = new Set(previous);
+			keys.forEach((key, index) => {
+				if (known.has(key)) return;
+				const before = index ? keys[index - 1] : undefined;
+				const after = keys[index + 1];
+				const is_near = (neighbor: string | undefined) =>
+					neighbor !== undefined &&
+					known.has(neighbor) &&
+					untrack(() => this.near.get(neighbor)) === true;
+				if (!is_near(before) && !is_near(after)) return;
+				this.near.set(key, true);
+				if (this.#seeded.size === 0) this.on_seed?.();
+				this.#seeded.add(key);
+			});
+		}
 		// Only the items at the ends, before or after the change, have flags
 		for (const key of [previous[0], previous[1], previous.at(-1), keys[0], keys[1], keys.at(-1)]) {
 			if (key === undefined || !present.has(key)) continue;
@@ -231,9 +281,58 @@ export class NodeArrayState {
 				(keys[0] === key ? FIRST : 0) |
 				(keys[1] === key ? SECOND : 0) |
 				(keys.at(-1) === key ? LAST : 0);
-			this.ends.set(key, flags);
+			this.ends.set(key, flags | ((untrack(() => this.ends.get(key)) ?? 0) & ENDPOINT));
 		}
 		this.keys = keys;
+	}
+
+	/**
+	 * Takes back the near flags given to keys whose node rendered no element
+	 * of its own (see set_keys). Called once the update that set them is done.
+	 */
+	settle_seeds(): void {
+		if (this.#seeded.size === 0) return;
+		for (const key of this.#seeded) if (!this.owners.has(key)) this.near.delete(key);
+		this.#seeded.clear();
+	}
+
+	/**
+	 * Takes the node selection in this array (null when there is none): flags
+	 * the items whose gap holds one of its endpoints (ENDPOINT, on EMPTY_KEY
+	 * for the gap after the last item) and the items inside it (`selected`).
+	 * Both are read per key, so a selection that moves re-evaluates the gaps
+	 * and nodes it leaves and enters, not every item of the array.
+	 */
+	set_selection(
+		selection: { anchor_offset: number; focus_offset: number } | null,
+		keys: readonly string[]
+	): void {
+		const flag = (key: string, on: boolean) => {
+			const flags = untrack(() => this.ends.get(key));
+			// A key that left the array has no cell to clear
+			if (flags === undefined) return;
+			this.ends.set(key, on ? flags | ENDPOINT : flags & ~ENDPOINT);
+		};
+		const next = selection_endpoint_keys(selection, keys, EMPTY_KEY);
+		for (const key of this.#endpoint_keys) if (!next.includes(key)) flag(key, false);
+		for (const key of next) flag(key, true);
+		this.#endpoint_keys = next;
+		const selected = selected_keys(selection, keys);
+		if (selected.length && !this.#selects) {
+			this.#selects = true;
+			// Readers of keys without a cell would re-check on every new cell
+			for (const key of keys) this.selected.ensure(key, false);
+		}
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- Non-reactive local set.
+		const still = new Set(selected);
+		for (const key of this.#selected_keys) if (!still.has(key)) this.selected.delete(key);
+		for (const key of selected) this.selected.set(key, true);
+		this.#selected_keys = selected;
+	}
+
+	/** Whether the item lies inside the node selection of this array. Read per key. */
+	is_selected(key: string): boolean {
+		return this.selected.get(key) === true;
 	}
 
 	/** The index of an item, -1 if absent. Depends on every change. */
@@ -253,90 +352,6 @@ export class NodeArrayState {
 	}
 }
 
-type Pin = 'pinned' | 'selected';
-type Lookup = <T>(path: Selection['path']) => T;
-
-/**
- * Identifies an item for pinning by the scope of its node array (see
- * pin_scope_of) and its item key, e.g. `page_1.body.p_3:0`. Unlike its
- * path, it survives index shifts, and unlike its node id, it tells apart
- * the places a node is rendered.
- */
-export function pin_key(scope: string, key: string): string {
-	return `${scope}.${key}`;
-}
-
-/** The item key of a node array's node at an index: its id and occurrence. */
-function item_key(nodes: NodeId[], index: number): string {
-	let occurrence = 0;
-	for (let i = 0; i < index; i++) if (nodes[i] === nodes[index]) occurrence++;
-	return `${nodes[index]}:${occurrence}`;
-}
-
-/**
- * The pin scope of a rendered node array: its path with node array indexes
- * replaced by item keys, e.g. `page_1.body.story_1:0.buttons`. Continues
- * the pin key of an owning item, whose path is a prefix of the path, so
- * only indexes below it are looked up.
- */
-export function pin_scope_of(
-	path: DocumentPath,
-	get: Lookup,
-	owner?: { pin: string; path: DocumentPath }
-): string {
-	let scope = owner ? owner.pin : String(path[0]);
-	for (let index = owner ? owner.path.length : 1; index < path.length; index++) {
-		const segment = path[index];
-		if (typeof segment === 'number')
-			scope += `.${item_key(get<{ nodes: NodeId[] }>(path.slice(0, index)).nodes, segment)}`;
-		else scope += `.${segment}`;
-	}
-	return scope;
-}
-
-/**
- * The items holding or containing a selection, which keep their anchor
- * names wherever they are: the items along the selection path, and the
- * items around a node selection, of which the ones inside are selected.
- */
-function get_selection_pins(selection: Selection | null, get: Lookup): Map<string, Pin> {
-	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- Non-reactive local map.
-	const pins = new Map<string, Pin>();
-	if (!selection) return pins;
-	const path = selection.path;
-	try {
-		// The scope of each node array along the path, built like pin_scope_of
-		let scope = String(path[0]);
-		for (let index = 1; index < path.length; index++) {
-			const segment = path[index];
-			if (typeof segment !== 'number') {
-				scope += `.${segment}`;
-				continue;
-			}
-			const key = item_key(get<{ nodes: NodeId[] }>(path.slice(0, index)).nodes, segment);
-			pins.set(pin_key(scope, key), 'pinned');
-			scope += `.${key}`;
-		}
-		if (selection.type === 'node') {
-			const start = Math.min(selection.anchor_offset, selection.focus_offset);
-			const end = Math.max(selection.anchor_offset, selection.focus_offset);
-			const nodes = get<{ nodes: NodeId[] }>(path).nodes;
-			// eslint-disable-next-line svelte/prefer-svelte-reactivity -- Non-reactive local map.
-			const occurrences = new Map<NodeId, number>();
-			for (let index = 0; index <= end && index < nodes.length; index++) {
-				const occurrence = occurrences.get(nodes[index]) ?? 0;
-				occurrences.set(nodes[index], occurrence + 1);
-				if (index < start - 1) continue;
-				const pin = index >= start && index < end ? 'selected' : 'pinned';
-				pins.set(pin_key(scope, `${nodes[index]}:${occurrence}`), pin);
-			}
-		}
-	} catch {
-		// A selection that no longer resolves (e.g. after `session.doc = ...`) pins nothing more
-	}
-	return pins;
-}
-
 type NodeRegistration = { array: NodeArrayState | null; key: string; near: boolean };
 
 class VisibilityRegistry {
@@ -349,12 +364,14 @@ class VisibilityRegistry {
 	 */
 	visibility_culling = true;
 
-	#pins = new KeyedState<string, Pin | false>();
-	#pinned = new Map<string, Pin>();
+	#pins = new KeyedState<string, SelectionPin | false>();
+	#pinned = new Map<string, SelectionPin>();
 	// The number of registered nodes per pin key, whose cells are kept
 	#pin_users = new Map<string, number>();
 	#nodes = new Map<HTMLElement, NodeRegistration>();
 	#arrays = new Map<Element, NodeArrayState>();
+	// The array holding the node selection, see set_array_selection
+	#selecting = $state.raw<NodeArrayState | null>(null);
 	#io: IntersectionObserver | null = null;
 	#view_io: IntersectionObserver | null = null;
 	#resize_observer: ResizeObserver | null = null;
@@ -366,7 +383,18 @@ class VisibilityRegistry {
 	#resized_arrays = new Set<Element>();
 	#resize_frame = 0;
 
+	/** Called by the editor when it mounts; `stop` when it unmounts. */
 	start() {
+		if (typeof window === 'undefined') return;
+		this.#observe();
+	}
+
+	/**
+	 * Creates the observers. Elements attach before the editor's `start`,
+	 * so each attachment asks for them. Nothing here outlives the elements
+	 * it observes.
+	 */
+	#observe() {
 		if (typeof window === 'undefined') return;
 		this.#io ??= this.visibility_culling
 			? new IntersectionObserver((entries) => this.#process_near(entries), {
@@ -415,19 +443,74 @@ class VisibilityRegistry {
 		return this.#arrays.get(el);
 	}
 
-	/** Whether the item (see pin_key) holds or contains the selection. */
+	/**
+	 * Whether the item (by its key) keeps its anchor name wherever it is:
+	 * it holds or borders the selection, or ends a node selection (see SelectionPin).
+	 */
 	is_pinned(key: string): boolean {
-		return this.#pins.has(key);
+		return !!this.#pins.get(key);
 	}
 
-	/** Whether the item (see pin_key) is inside a node selection. */
+	/** Whether the item (by its key) is inside a node selection. */
 	is_selected(key: string): boolean {
-		return this.#pins.get(key) === 'selected';
+		return this.#selecting?.is_selected(key) ?? false;
+	}
+
+	/**
+	 * Takes the node selection in an array (null when there is none). The
+	 * array hands it over itself, so an array that mounts, or renders on the
+	 * server, has its selected nodes and endpoint gaps marked. Only the two
+	 * ends of a node selection are pinned (see SelectionPin); the nodes
+	 * between them are known to their array, which is kept here to ask.
+	 */
+	set_array_selection(
+		array: NodeArrayState,
+		selection: { anchor_offset: number; focus_offset: number } | null,
+		keys: readonly string[]
+	): void {
+		if (selection && untrack(() => this.#selecting) !== array) this.#selecting = array;
+		array.set_selection(selection, keys);
+	}
+
+	/**
+	 * The names of the selected nodes that carry their anchor name, which get a
+	 * selection frame (see NodeSelectionMarkers): selected nodes far from the
+	 * viewport have no anchor name and need no frame.
+	 */
+	readonly selection_frames = new SvelteSet<string>();
+
+	/**
+	 * Whether the item (by its key) holds the selection at any depth, see
+	 * selection_holds.
+	 */
+	holds_selection(key: string): boolean {
+		return this.#pins.get(key) === 'holds';
+	}
+
+	/** The side of a node caret the item (by its key) lies on, see caret_side. */
+	caret_side(key: string): 'before' | 'after' | null {
+		const pin = this.#pins.get(key);
+		return pin === 'caret_before' ? 'before' : pin === 'caret_after' ? 'after' : null;
+	}
+
+	/**
+	 * Whether the node before a gap is lifted over the node after it, so the
+	 * seam between two overlapping nodes is the trailing edge of the first.
+	 * A consumer lifts the node that holds the selection and selected
+	 * nodes. Selected nodes share one lift, so of two selected neighbours
+	 * the later one is on top: only the last node of a selected range moves
+	 * the seam after it. A gap and its marker both ask here, so they stand
+	 * on the same seam.
+	 */
+	lifts_previous(previous: string, next: string): boolean {
+		return (
+			(this.holds_selection(previous) || this.is_selected(previous)) && !this.is_selected(next)
+		);
 	}
 
 	/** Pins the items holding or containing the selection, see is_pinned. */
-	pin_selection(selection: Selection | null, get: Lookup): void {
-		const pins = get_selection_pins(selection, get);
+	pin_selection(selection: Selection | null, source: NameSource): void {
+		const pins = get_anchor_pins(selection, source);
 		for (const key of this.#pinned.keys()) {
 			if (pins.has(key)) continue;
 			if (this.#pin_users.has(key)) this.#pins.set(key, false);
@@ -452,9 +535,11 @@ class VisibilityRegistry {
 	 */
 	track_node(array: NodeArrayState | null, key: string, pin?: string) {
 		return (el: HTMLElement) => {
-			this.start();
+			this.#observe();
 			untrack(() => {
-				const near = !this.#io || (!!array && this.#seed_near(array, key));
+				// The flag its key has: that of the element it replaces, or the one
+				// a new key was given beside a near item (NodeArrayState.set_keys)
+				const near = !this.#io || array?.near.get(key) === true;
 				this.#nodes.set(el, { array, key, near });
 				this.#io?.observe(el);
 				if (pin) {
@@ -480,34 +565,19 @@ class VisibilityRegistry {
 		};
 	}
 
-	/**
-	 * The near flag of a new element until it's measured. It takes over its
-	 * key's flag, even before the element it replaces is removed. A new key
-	 * starts near next to a measured near item (e.g. after splitting a
-	 * text), so the measurement rarely changes it, which would cost another
-	 * layout.
-	 */
-	#seed_near(array: NodeArrayState, key: string): boolean {
-		const known = array.near.get(key);
-		if (known !== undefined) return known;
-		const index = array.index_of(key);
-		if (index === -1) return false;
-		return [array.keys[index - 1], array.keys[index + 1]].some((neighbor) => {
-			const el = neighbor === undefined ? undefined : array.owners.get(neighbor);
-			return !!el && !this.#unmeasured.has(el) && array.near.has(neighbor!);
-		});
-	}
-
 	/** Attachment for node array containers. */
 	track_array(array: NodeArrayState) {
 		return (el: Element) => {
-			this.start();
+			this.#observe();
 			array.el = el;
 			this.#arrays.set(el, array);
 			this.#resize_observer?.observe(el);
+			array.on_seed = () => this.#schedule_measure(null, el);
 			// Right after the update, as the ResizeObserver's first callback comes a frame later
 			this.#schedule_measure(null, el);
 			return () => {
+				array.on_seed = null;
+				if (untrack(() => this.#selecting) === array) this.#selecting = null;
 				this.#arrays.delete(el);
 				this.#resize_observer?.unobserve(el);
 				if (array.el === el) array.el = null;
@@ -555,7 +625,10 @@ class VisibilityRegistry {
 		);
 		this.#unmeasured.clear();
 		this.#unsynced.clear();
-		for (const [array_el, edge] of edges) this.#set_edge(array_el, edge);
+		for (const [array_el, edge] of edges) {
+			this.#set_edge(array_el, edge);
+			this.#arrays.get(array_el)?.settle_seeds();
+		}
 		for (const [el, near, rect] of measured) this.#set_near(el, near, rect);
 	}
 
@@ -651,15 +724,14 @@ class VisibilityRegistry {
  * @param svedit - Svedit context (session, editable)
  */
 export function create_node_visibility(svedit: {
-	session: {
+	session: NameSource & {
 		config?: { view_classes?: boolean; visibility_culling?: boolean };
 		doc: unknown;
 		selection: Selection | null;
-		get: Lookup;
 	};
 	editable: boolean;
 	visibility_registry?: VisibilityRegistryApi;
-}): void {
+}): VisibilityRegistryApi {
 	const registry = new VisibilityRegistry();
 	registry.view_classes = svedit.session?.config?.view_classes !== false;
 	registry.visibility_culling = svedit.session?.config?.visibility_culling !== false;
@@ -697,7 +769,9 @@ export function create_node_visibility(svedit: {
 	$effect.pre(() => {
 		const selection = svedit.session.selection;
 		void svedit.session.doc;
-		untrack(() => registry.pin_selection(selection, (path) => svedit.session.get(path)));
+		untrack(() => {
+			registry.pin_selection(selection, svedit.session);
+		});
 	});
 
 	$effect(() => {
@@ -707,12 +781,22 @@ export function create_node_visibility(svedit: {
 		void svedit.editable;
 		untrack(() => registry.sync_all_edge_states());
 	});
+	return registry;
 }
 
 export type VisibilityRegistryApi = {
 	array_state(el: Element): NodeArrayState | undefined;
 	is_pinned(key: string): boolean;
 	is_selected(key: string): boolean;
+	set_array_selection(
+		array: NodeArrayState,
+		selection: { anchor_offset: number; focus_offset: number } | null,
+		keys: readonly string[]
+	): void;
+	readonly selection_frames: SvelteSet<string>;
+	holds_selection(key: string): boolean;
+	caret_side(key: string): 'before' | 'after' | null;
+	lifts_previous(previous: string, next: string): boolean;
 	track_node(
 		array: NodeArrayState | null,
 		key: string,

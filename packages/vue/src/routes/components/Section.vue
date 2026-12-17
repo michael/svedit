@@ -1,6 +1,7 @@
 <script lang="ts">
 import { computed, defineComponent, h } from 'vue';
 import type { PropType } from 'vue';
+import { node_key_of } from '@svedit/vue';
 import type { DocumentPath } from '@svedit/vue';
 import { get_svedit_context } from '../svedit_context.js';
 import type { Nodes } from '@svedit/demo-shared/src/demo_schema.js';
@@ -24,7 +25,11 @@ export default defineComponent({
 		return () =>
 			h(
 				'section',
-				{ id: node.value.id, class: 'section', 'data-node-id': node.value.id },
+				{
+					id: node_key_of(svedit.session, props.path),
+					class: 'section',
+					'data-node-id': node.value.id
+				},
 				slots.default ? slots.default() : props.content
 			);
 	}

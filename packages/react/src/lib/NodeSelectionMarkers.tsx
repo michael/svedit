@@ -1,56 +1,45 @@
 import { useSvedit } from './hooks.js';
-import { shallow_equal } from './reactive.js';
-import { serialize_path } from '@svedit/core';
+import { shallow_equal, useSnapshot } from './reactive.js';
+import { property_anchor_name } from '@svedit/core';
 import type { CSSProperties } from 'react';
-import type { DocumentPath, Selection } from './types.js';
 import './NodeSelectionMarkers.css';
-
-function get_selected_node_paths(selection: Selection | null): DocumentPath[] | undefined {
-	const paths: DocumentPath[] = [];
-	if (!selection) return;
-	if (selection.type !== 'node' || selection.anchor_offset === selection.focus_offset) return;
-
-	const start = Math.min(selection.anchor_offset, selection.focus_offset);
-	const end = Math.max(selection.anchor_offset, selection.focus_offset);
-	for (let index = start; index < end; index++) {
-		paths.push([...selection.path, index]);
-	}
-	return paths;
-}
 
 /**
  * Renders the selection frames for node and property selections, anchored
  * to the selected elements with CSS anchor positioning.
  */
 export default function NodeSelectionMarkers() {
-	const { selection, canvas_focused } = useSvedit(
-		(context) => ({
-			selection: context.session.selection,
-			canvas_focused: context.canvas_focused
-		}),
-		shallow_equal
-	);
-	const selected_node_paths = get_selected_node_paths(selection);
+	const { property_anchor, canvas_focused, registry } = useSvedit((context) => {
+		const selection = context.session.selection;
+		return {
+			property_anchor:
+				selection?.type === 'property'
+					? property_anchor_name(context.session, selection.path)
+					: null,
+			canvas_focused: context.canvas_focused,
+			registry: context.visibility_registry
+		};
+	}, shallow_equal);
+	// Names of the selected nodes that carry their anchor name: the ones near the
+	// viewport and the two ends (see the visibility registry's selection_frames)
+	const frames = useSnapshot([registry.frames_store], () => registry.selection_frames);
 	const unfocused = canvas_focused ? '' : ' unfocused';
 
 	return (
 		<>
-			{selection?.type === 'property' && (
+			{property_anchor && (
 				<div
 					className={`selected-property-overlay${unfocused}`}
-					style={{ positionAnchor: `--${serialize_path(selection.path)}` } as CSSProperties}
+					style={{ positionAnchor: property_anchor } as CSSProperties}
 				></div>
 			)}
-			{selected_node_paths?.map((path) => {
-				const path_str = serialize_path(path);
-				return (
-					<div
-						key={path_str}
-						className={`selected-node-overlay${unfocused}`}
-						style={{ positionAnchor: `--${path_str}` } as CSSProperties}
-					></div>
-				);
-			})}
+			{frames.map((name) => (
+				<div
+					key={name}
+					className={`selected-node-overlay${unfocused}`}
+					style={{ positionAnchor: `--n-${name}` } as CSSProperties}
+				></div>
+			))}
 		</>
 	);
 }

@@ -3,7 +3,9 @@ import Session from '../lib/Session.js';
 import {
 	count_references,
 	define_document_schema,
-	fill_document_defaults
+	fill_document_defaults,
+	is_id_valid,
+	validate_document_schema
 } from '../lib/doc_utils.js';
 import { deserialize_path, serialize_path } from '../lib/utils.js';
 import create_test_session from './create_test_session.js';
@@ -50,6 +52,32 @@ describe('schema path segment validation', () => {
 					{}
 				)
 		).toThrow('Property name');
+	});
+
+	const schema_with_property = (name: string) => ({
+		page: { kind: 'document' as const, properties: { [name]: { type: 'string' as const } } }
+	});
+
+	it('should accept property names with inner and trailing underscores', () => {
+		for (const name of ['title', 'sub_title', 'title_', 'title-2']) {
+			expect(() => validate_document_schema(schema_with_property(name))).not.toThrow();
+		}
+	});
+
+	it('should reject a property name that starts with an underscore', () => {
+		expect(() => validate_document_schema(schema_with_property('_x'))).toThrow(
+			'Node type "page" property "_x" must not start with an underscore'
+		);
+	});
+
+	it('should reject a property name that contains the path separator', () => {
+		expect(() => validate_document_schema(schema_with_property('a__b'))).toThrow(
+			'Property name "a__b"'
+		);
+	});
+
+	it('should reject a numeric property name, which would read as a copy number', () => {
+		expect(() => validate_document_schema(schema_with_property('1'))).toThrow('Property name "1"');
 	});
 });
 
@@ -286,6 +314,29 @@ describe('Session.svelte.js', () => {
 					content: { content: 'Invalid node', marks: [], annotations: [] }
 				})
 			).toThrow('invalid id');
+		});
+
+		it('should accept ids with a leading or inner underscore or a trailing dash', () => {
+			for (const id of ['a', '_a', 'a_b', 'a-', 'a_1']) expect(is_id_valid(id)).toBe(true);
+		});
+
+		it('should reject an id that ends with an underscore', () => {
+			expect(is_id_valid('a_')).toBe(false);
+			const schema = create_default_property_schema();
+			const doc = {
+				document_id: 'page_',
+				nodes: {
+					page_: { id: 'page_', type: 'page', body: { nodes: [], marks: [], annotations: [] } }
+				}
+			};
+			expect(() => new Session(schema, doc, {})).toThrow(
+				'Document page_ has an invalid id. Node ids must be'
+			);
+			expect(() => new Session(schema, doc, {})).toThrow('must not end with an underscore');
+		});
+
+		it('should reject an id that contains the path separator', () => {
+			expect(is_id_valid('a__b')).toBe(false);
 		});
 
 		it('should throw when a document node map key does not match the node id', () => {

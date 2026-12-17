@@ -39,10 +39,12 @@ const has_buttons = computed(() => node.value.buttons.nodes.length > 0);
 					:path="[...path, 'description']"
 					placeholder="It should be supported by a short sentence or two to clarify the offer or value, especially if the headline is bold or emotional."
 				/>
-				<NodeArrayProperty
-					:class="`buttons${!has_buttons ? ' empty' : ''}`"
-					:path="[...path, 'buttons']"
-				/>
+				<div :class="['buttons-wrap', { empty: !has_buttons }]">
+					<NodeArrayProperty
+						:class="`buttons${!has_buttons ? ' empty' : ''}`"
+						:path="[...path, 'buttons']"
+					/>
+				</div>
 			</div>
 		</div>
 	</Node>
@@ -99,8 +101,11 @@ const has_buttons = computed(() => node.value.buttons.nodes.length > 0);
 	--row: 1;
 }
 
-/* important: also add relative positioning to the parent container, so the placeholder occoupies the entire space*/
-.story :deep(.buttons.empty) {
+/* An empty buttons array takes no flow space: its placeholder is positioned
+   absolutely and fills a positioned wrapper. The wrapper, not the array, is
+   positioned, because a positioned node array would contain its own gap
+   chrome (see NodeArrayProperty). */
+.story .buttons-wrap.empty {
 	position: relative;
 }
 .story :deep(.buttons.empty .empty-node-placeholder) {

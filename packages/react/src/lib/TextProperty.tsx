@@ -1,17 +1,25 @@
-import { useMemo } from 'react';
+import { useContext, useMemo } from 'react';
 import {
 	char_slice,
 	get_char_length,
-	paths_equal,
-	serialize_path,
 	get_selection_range,
 	calculate_fragment_ranges
 } from '@svedit/core';
+import { useAttach, useLatest } from './attach.js';
+import { NodeAnchorContext, useSveditContext } from './context.js';
 import { useSvedit } from './hooks.js';
+import { useOwnerAnchored, useOwnerName } from './node_visibility.js';
 import { shallow_equal } from './reactive.js';
 import { anchor_style, class_names } from './react_utils.js';
 import type { ReactNode } from 'react';
-import type { Mark, Fragment, SelectionRange, TextPropertyProps, Text } from './types.js';
+import type {
+	Mark,
+	Fragment,
+	SelectionRange,
+	SveditRenderContext,
+	TextPropertyProps,
+	Text
+} from './types.js';
 import type { Session } from '@svedit/core';
 import './TextProperty.css';
 
@@ -77,14 +85,35 @@ export default function TextProperty({
 	style,
 	...rest
 }: TextPropertyProps) {
-	const path_str = serialize_path(path);
+	const svedit = useSveditContext() as SveditRenderContext;
+	const owner = useContext(NodeAnchorContext);
+	// Carries its anchor name along with its node
+	const anchored = useOwnerAnchored(owner);
+	// Named after its node, so its anchor and registration hold when the path shifts
+	const owner_name = useOwnerName(svedit, path, owner);
+	const property = String(path[path.length - 1]);
+	const anchor_name = `--p-${owner_name}__${property}`;
+	const latest_path = useLatest(path);
+	const ref = useAttach(
+		anchor_name,
+		(el) =>
+			svedit.dom_index.register_property(
+				el,
+				'text',
+				owner_name,
+				property,
+				() => latest_path.current
+			),
+		rest.ref
+	);
 
 	const { session, text, is_focused, is_empty, highlight_start, highlight_end, node_components } =
 		useSvedit((context) => {
 			const session = context.session;
-			const selection = session.selection;
+			// Only re-runs while the selection is in the node owning this text
+			const selection = session.selection_at(path);
 			const text: Text = session.get(path);
-			const is_focused = selection?.type === 'text' && paths_equal(path, selection.path);
+			const is_focused = selection?.type === 'text';
 			// A string has zero grapheme clusters iff it has zero code units, so a
 			// plain length check avoids a full Intl.Segmenter pass (this runs for
 			// every text property on every document change).
@@ -179,6 +208,7 @@ export default function TextProperty({
 	return (
 		<Tag
 			{...rest}
+			ref={ref}
 			placeholder={placeholder}
 			className={class_names(
 				'text svedit-selectable',
@@ -187,8 +217,7 @@ export default function TextProperty({
 				is_focused && 'focused'
 			)}
 			data-type="text"
-			data-path={path_str}
-			style={anchor_style(`--${path_str}`, style)}
+			style={anchored ? anchor_style(anchor_name, style) : style}
 		>
 			{children}
 		</Tag>

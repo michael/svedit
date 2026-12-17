@@ -129,6 +129,77 @@ describe('session reactivity', () => {
 		expect(runs).toBe(1);
 		stop();
 	});
+
+	it('reruns the first reader of a node a transaction created', async () => {
+		// Svelte leaves a signal created while a reaction runs out of that
+		// reaction's dependencies; this pins the same scenario for Vue's tracker.
+		const session = create_test_session();
+		const t = (content: string) => ({ content, marks: [], annotations: [] });
+		const path = ['page_1', 'body', 3, 'content'];
+		const tr = session.tr;
+		tr.create({ id: 'fresh_1', type: 'paragraph', content: t('one') });
+		tr.set(['page_1', 'body'], {
+			nodes: ['story_1', 'story_1', 'list_1', 'fresh_1'],
+			marks: [],
+			annotations: []
+		});
+		session.apply(tr);
+
+		let runs = 0;
+		let seen: string | undefined;
+		const stop = watchEffect(() => {
+			seen = session.get(path).content;
+			runs += 1;
+		});
+		expect(runs).toBe(1);
+		expect(seen).toBe('one');
+
+		session.selection = { type: 'text', path, anchor_offset: 3, focus_offset: 3 };
+		session.apply(session.tr.insert_text('x'));
+		await nextTick();
+		expect(runs).toBe(2);
+		expect(seen).toBe('onex');
+
+		session.undo();
+		await nextTick();
+		expect(seen).toBe('one');
+
+		session.redo();
+		await nextTick();
+		expect(seen).toBe('onex');
+		stop();
+	});
+
+	it('reruns a text reader on undo and redo of typing', async () => {
+		// Typing records splice ops; undo and redo must still name the
+		// edited node when they notify
+		const session = create_test_session();
+		const path = ['story_1', 'title'];
+		let runs = 0;
+		let seen: string | undefined;
+		const stop = watchEffect(() => {
+			seen = session.get(path).content;
+			runs += 1;
+		});
+		session.selection = { type: 'text', path, anchor_offset: 0, focus_offset: 0 };
+		session.apply(session.tr.insert_text('x'), { batch: true });
+		session.apply(session.tr.insert_text('y'), { batch: true });
+		await nextTick();
+		expect(session.history.at(-1)!.ops).toEqual([['splice', ['story_1', 'title'], 0, 0, 'xy']]);
+		expect(seen).toBe('xyFirst story');
+		const typed_runs = runs;
+
+		session.undo();
+		await nextTick();
+		expect(seen).toBe('First story');
+		expect(runs).toBe(typed_runs + 1);
+
+		session.redo();
+		await nextTick();
+		expect(seen).toBe('xyFirst story');
+		expect(runs).toBe(typed_runs + 2);
+		stop();
+	});
 });
 
 describe('proxies handed to the session', () => {

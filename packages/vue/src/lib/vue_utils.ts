@@ -1,4 +1,7 @@
-import { normalizeStyle } from 'vue';
+import { computed, normalizeStyle } from 'vue';
+import type { ComputedRef } from 'vue';
+import { paths_equal, root_path } from '@svedit/core';
+import type { DocumentPath, NodeId } from './types.js';
 
 function hyphenate(str: string): string {
 	return str.replace(/\B([A-Z])/g, '-$1').toLowerCase();
@@ -18,4 +21,23 @@ export function style_to_string(style: unknown): string {
 		.filter(([, value]) => value !== null && value !== undefined && value !== '')
 		.map(([key, value]) => `${key.startsWith('--') ? key : hyphenate(key)}: ${value};`)
 		.join(' ');
+}
+
+/**
+ * A path rooted at the node rendering it (see root_path), as a computed that
+ * keeps its value while the rooted path stays equal. Values read through it
+ * depend on the owning node, not on the slot of its index, so index shifts
+ * (a delete or insert before it) don't notify them.
+ */
+export function rooted_path(
+	path: () => DocumentPath,
+	owner: { id: NodeId | undefined; path: DocumentPath } | undefined
+): ComputedRef<DocumentPath> {
+	let last: DocumentPath | undefined;
+	return computed(() => {
+		const id = owner?.id;
+		const next = root_path(path(), id === undefined ? undefined : { id, path: owner!.path });
+		if (last && paths_equal(last, next)) return last;
+		return (last = next);
+	});
 }

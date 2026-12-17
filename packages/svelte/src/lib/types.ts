@@ -5,6 +5,7 @@ import type {
 	DocumentNode,
 	DocumentPath,
 	DocumentSchema,
+	DomIndex,
 	EditorContext,
 	NodeArrayAttachmentContext,
 	NodeId,
@@ -106,6 +107,11 @@ export type SveditProps<S extends DocumentSchema = DocumentSchema> = {
 export type SveditContext<S extends DocumentSchema = DocumentSchema> = EditorContext<S> & {
 	session: Session<S>;
 	visibility_registry?: VisibilityRegistryApi;
+	/**
+	 * Maps the editor's elements to paths and back. A custom gap or marker
+	 * registers its element here (`register_gap`, `register_marker`).
+	 */
+	dom_index: DomIndex;
 };
 
 /** Internal descendant context after Svedit's visibility registry is installed. */
@@ -116,17 +122,16 @@ export type SveditRenderContext<S extends DocumentSchema = DocumentSchema> = Sve
 /** Internal context shared by a node array and its rendered child nodes. */
 export type NodeArrayRenderContext = {
 	length: number;
-	/** The serialized path of the node array */
-	path_str: string;
+	/** The path of the node array */
+	path: DocumentPath;
+	/** The id of the node array (see `array_id_of`), which names its anchors */
+	array_id: string;
+	/** The name the placeholder of the empty node array is anchored by */
+	placeholder_key: string;
 	/** Whether the node array carries its anchor name */
 	anchored: boolean;
 	/** The node selection in the node array, if any */
 	node_selection: NodeSelection | null;
-	/**
-	 * Identifies the rendered node array for pinning: its path with node
-	 * array indexes replaced by item keys, e.g. `page_1.body.story_1:0.buttons`
-	 */
-	pin_scope: string;
 	/** Whether marks or annotations cover nodes of the node array */
 	has_ranges: boolean;
 	/** The gap component */
@@ -140,7 +145,7 @@ export type NodeArrayRenderContext = {
 
 /** Internal context of a node array item, for its node and gap. */
 export type NodeItemContext = {
-	/** Node id and occurrence, unique within the node array */
+	/** The node's name (see `node_key_of`), unique in the document */
 	key: string;
 	node: DocumentNode;
 	index: number;
@@ -152,7 +157,7 @@ export type NodeRenderContext = {
 	/** Whether the node carries its anchor name (its properties follow it) */
 	anchored: boolean;
 	id: NodeId;
+	/** The node's name (see `node_key_of`), which names its anchors and those of its properties */
+	key: string;
 	path: DocumentPath;
-	/** The pin key of the node array item the node renders, see pin_key */
-	pin: string | undefined;
 };

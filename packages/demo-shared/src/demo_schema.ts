@@ -8,6 +8,10 @@ export const document_schema = define_document_schema({
 	page: {
 		kind: 'document',
 		properties: {
+			// TODO: add a best-practice example that keeps node arrays short: a
+			// formatter that wraps a heading and the blocks after it into a
+			// section, and one that moves the blocks past a chosen length into
+			// a new section.
 			body: {
 				type: 'node_array',
 				node_types: [

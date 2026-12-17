@@ -11,16 +11,15 @@
  *   node's selection, not on the node's content.
  * - NodeArrayState keeps the state of node array items by key, so index
  *   shifts only notify the items next to a change.
- * - Stable and PathTracker only notify their readers when their value
- *   changes, however often their inputs do.
+ * - Stable only notifies its readers when its value changes, however often
+ *   its inputs do.
  */
 
 import { describe, it, expect } from 'vitest';
 import { flushSync } from 'svelte';
 import { KeyedState, NodeArrayState } from '../lib/node_visibility.svelte.js';
-import { PathTracker, Stable } from '../lib/stable.svelte.js';
+import { Stable } from '../lib/stable.svelte.js';
 import { make_paragraph_session } from './test_utils.js';
-import type { DocumentPath } from '../lib/types.js';
 
 /**
  * Runs `read(key)` in one effect per key and counts the effect runs after
@@ -192,6 +191,34 @@ describe('Session node array slots', () => {
 		destroy();
 	});
 
+	it('re-evaluates the edited text on undo and redo of typing', () => {
+		// Typing records splice ops, so undo and redo must still name the
+		// edited node when they notify
+		const session = make_paragraph_session(5);
+		let contents: string[] = [];
+		const { runs, destroy, reset } = count_runs([0, 1, 2, 3, 4], (i) => {
+			const content = session.get(['page_1', 'body', i, 'content']).content;
+			contents[i] = content;
+			return content;
+		});
+		type_text(session, 2, 'x');
+		flushSync();
+		const typed = contents[2];
+		reset();
+
+		session.undo();
+		flushSync();
+		expect(runs).toEqual([0, 0, 1, 0, 0]);
+		expect(contents[2]).toBe(typed.slice(1));
+
+		session.redo();
+		flushSync();
+		expect(runs).toEqual([0, 0, 2, 0, 0]);
+		expect(contents[2]).toBe(typed);
+		contents = [];
+		destroy();
+	});
+
 	it('follows undo and redo of structural changes', () => {
 		const session = make_paragraph_session(4);
 		let ids: string[] = [];
@@ -213,6 +240,43 @@ describe('Session node array slots', () => {
 		session.redo();
 		flushSync();
 		expect(ids).toEqual(['p_0', 'p_new', 'p_1', 'p_2', 'p_3']);
+		destroy();
+	});
+});
+
+describe('Session reads of a created node', () => {
+	// Svelte leaves a signal created while a reaction runs out of that
+	// reaction's dependencies. If a node's signal were created lazily by its
+	// first reader, that reader would run once and never again.
+	it('re-run the first reader of a node a transaction created', () => {
+		const session = make_paragraph_session(3);
+		insert_paragraph(session, 1, 'p_new');
+		flushSync();
+
+		let runs = 0;
+		let seen: string | undefined;
+		const destroy = $effect.root(() => {
+			$effect(() => {
+				seen = session.get(['page_1', 'body', 1, 'content']).content;
+				runs += 1;
+			});
+		});
+		flushSync();
+		expect(runs).toBe(1);
+		expect(seen).toBe('p_new');
+
+		type_text(session, 1, 'x');
+		flushSync();
+		expect(runs).toBe(2);
+		expect(seen).toBe('xp_new');
+
+		session.undo();
+		flushSync();
+		expect(seen).toBe('p_new');
+
+		session.redo();
+		flushSync();
+		expect(seen).toBe('xp_new');
 		destroy();
 	});
 });
@@ -332,55 +396,6 @@ describe('Stable', () => {
 		expect(runs).toEqual([1]);
 		expect(stable.current).toEqual([1, 3]);
 		destroy();
-		destroy_root();
-	});
-});
-
-describe('PathTracker', () => {
-	it('writes path changes to its element, notifying readers only of changes of its value', () => {
-		let path = $state.raw<DocumentPath>(['page_1', 'body', 1]);
-		let tracker!: PathTracker<number>;
-		const destroy_root = $effect.root(() => {
-			tracker = new PathTracker(
-				() => path,
-				() => path.length
-			);
-		});
-		const el = document.createElement('div');
-		el.setAttribute('data-path', tracker.path_str);
-		tracker.el = el;
-		const { runs, destroy, reset } = count_runs([0], () => tracker.current);
-		reset();
-
-		path = ['page_1', 'body', 2];
-		flushSync();
-		expect(el.getAttribute('data-path')).toBe('page_1__body__2');
-		expect(runs).toEqual([0]);
-
-		path = ['page_1', 'body', 2, 'content'];
-		flushSync();
-		expect(el.getAttribute('data-path')).toBe('page_1__body__2__content');
-		expect(runs).toEqual([1]);
-		destroy();
-		destroy_root();
-	});
-
-	it('syncs the data-path of an element set after its path changed', () => {
-		let path = $state.raw<DocumentPath>(['page_1', 'body', 1]);
-		let tracker!: PathTracker<null>;
-		const destroy_root = $effect.root(() => {
-			tracker = new PathTracker(
-				() => path,
-				() => null
-			);
-		});
-		const el = document.createElement('div');
-		el.setAttribute('data-path', tracker.path_str);
-
-		path = ['page_1', 'body', 4];
-		flushSync();
-		tracker.el = el;
-		expect(el.getAttribute('data-path')).toBe('page_1__body__4');
 		destroy_root();
 	});
 });

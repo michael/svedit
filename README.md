@@ -46,6 +46,10 @@ import '@svedit/vue/svedit.css'; // Vue
 
 If you prefer to start from a running app, the [hello-svedit](https://github.com/michael/hello-svedit) template is a minimal SvelteKit project; for React and Vue, the demos in [`packages/react/src/routes`](packages/react/src/routes) and [`packages/vue/src/routes`](packages/vue/src/routes) are the reference. The demos share one schema ([`demo_schema.ts`](packages/demo-shared/src/demo_schema.ts)); each has its own config ([`demo_config.ts`](packages/svelte/src/routes/demo_config.ts)), toolbar and overlays you can copy and adapt.
 
+### Browser support
+
+Node gaps and their markers are placed with CSS anchor positioning, and their insets use `sign()`, `abs()` and `anchor-size()` as well. That sets the minimum to Chrome and Edge 138, Safari 26 and Firefox 147. Chromium browsers from 125 to 137 support anchor positioning but not all of these functions in an inset: there the gap and marker insets are invalid, so gap hit areas and insertion markers collapse, in column layouts too. Chromium-based browsers that lag behind Chrome's releases are affected the same way.
+
 ## Quick start
 
 A Svedit app has three framework-neutral parts — a schema, a document and a config — plus one node component per node type and a page that mounts `<Svedit>`. The schema and document below are shared by all three examples.
@@ -261,9 +265,9 @@ Svedit connects eight key pieces:
 1. **Schema** - Define your content structure (node types, properties, marks, annotations)
 2. **Document** - An actual document, containing a `document_id` and a flat map of nodes that hold the content
 3. **Session** - Manages the document, selection state, and history
-4. **Transaction** - Groups multiple document operations (create, delete, set) into a single atomic unit with undo/redo support
+4. **Transaction** - Groups multiple document operations (create, delete, set, splice) into a single atomic unit with undo/redo support
 5. **Transforms** - Higher-level composable functions that run inside a transaction (e.g., `break_text_node`, `join_text_node`) to modify the document.
-6. **Config** - Maps node types to components, provides inserters and commands
+6. **Config** - Maps node types to components, provides commands and optional inserters
 7. **Components** - Render your content with your framework (one component per node type)
 8. **Commands** - User actions (bold text, insert node, undo/redo) that modify the session
 
@@ -357,6 +361,8 @@ Or references:
 
 `node_array` properties use `node_types` for the child node types they can contain, plus optional `mark_types` for marks that can wrap ranges of child nodes and optional `annotation_types` for overlay annotations.
 
+`node_types` (of a `node` or a `node_array` property) may only list types that are placed as nodes: document, block and text types. Mark and annotation types are applied over ranges and belong in `mark_types` or `annotation_types`; `validate_document_schema` throws when `node_types` lists one.
+
 ```js
 const document_schema = {
 	page: {
@@ -448,6 +454,15 @@ Mark types are defined as nodes with `kind: 'mark'`, annotation types as nodes w
 
 Wrap the schema in `define_document_schema(...)` to get a schema-typed `Session<typeof document_schema>`, so `session.get(path)` results can be annotated with your own node types (see the `Nodes` helper type in the shared `demo_schema.ts`).
 
+### Flat items or a wrapper
+
+Whether a group of nodes gets a node around it is a modelling decision. Ask whether the group has state of its own that people edit:
+
+- **Flat**, for decorations of a paragraph that share its vertical rhythm: list item, quote, accordion item, callout, to-do item. Put the items straight into the surrounding array; a run of them is the list. Each item carries everything it needs, there is no extra level of node gaps, and two runs placed next to each other simply merge.
+- **Wrapper**, for groups with properties of their own: a table (its columns), a grid (its column count), a section (its background), tabs or a carousel (which one shows), a deck. The positions before the wrapper and before its first item are different places, so both keep their gap.
+
+For flat items, [`next_on_enter`](#config) makes Enter continue the run and leave it again.
+
 ## Document
 
 A document is a plain JavaScript object (POJO) with a `document_id` (the entry point) and a `nodes` object containing all content nodes. The format is the same in all three bindings, so documents can be shared between a Svelte, a React and a Vue application.
@@ -458,6 +473,8 @@ Rules:
 - No cyclic references allowed
 - Text properties use `{ content: '', marks: [], annotations: [] }`
 - Node array properties use `{ nodes: [], marks: [], annotations: [] }`
+
+`validate_document` (called by the `Session` constructor) rejects reference cycles: a node must not contain itself, directly or through its descendants. The error names the cycle, for example `box_a -> box_b -> box_a`. Shared nodes (the same node referenced more than once) are fine. Cycles are checked when a document is loaded and for ops that come from outside the session ([`session.ingest`](#applying-external-changes)), not for transactions: a walk on every transaction would cost O(subtree) on every structural edit. A cycle written by host code through `tr.set` is therefore not caught until the document is loaded again.
 
 ### Node IDs
 
@@ -470,6 +487,11 @@ Because Svedit also uses these IDs in HTML ids, document paths, and CSS selector
 - It must start with a letter (`A-Z`, `a-z`) or underscore (`_`).
 - After the first character, it may contain letters, numbers, underscores, or dashes.
 - It must not contain Svedit's path separator `__`.
+- It must not end with an underscore.
+
+Schema property names follow the same character rules, with two differences: a property name must start with a letter (not an underscore), and it may end with an underscore. `validate_document_schema` rejects a schema that breaks them. Together the rules keep the names Svedit builds from ids and property names distinct (see [Anchor names](#anchor-names)): node `a_` with property `x` and node `a` with property `_x` would otherwise both be named `a___x`.
+
+An id from another system that breaks these rules, such as a DID (`did:plc:ewvi7nxzyoun6zhxrhs64oiz`, where `:` is not allowed here and is no CSS identifier character), has to be mapped by your own code before it enters the document. Svedit does not escape ids.
 
 Valid examples:
 
@@ -488,6 +510,7 @@ Invalid examples:
 | `'1_page'`  | Starts with a number                                |
 | `'page.1'`  | `.` is not allowed                                  |
 | `'page__1'` | `__` is reserved as Svedit's path separator         |
+| `'page_'`   | Ends with an underscore                             |
 
 The `doc.nodes` map key must also match the node's own `id`:
 
@@ -662,7 +685,8 @@ Documents need a config object that tells Svedit how to render and manipulate yo
 
 ```js
 const session_config = {
-	// ID generator for creating new nodes
+	// ID generator for creating new nodes. The stock nanoid alphabet can
+	// produce ids Svedit rejects (see "Node IDs"); the demos use letters only.
 	generate_id: () => nanoid(),
 
 	// User-land overlays and optional system component overrides
@@ -671,7 +695,8 @@ const session_config = {
 	// Map node types to components of your framework
 	node_components: { page: Page, paragraph: Paragraph, story: Story, list: List, strong: Strong, ... },
 
-	// Functions that create and insert new nodes
+	// Optional: functions that create and insert new nodes, for types where
+	// schema defaults are not enough
 	inserters: {
 		paragraph: (tr, content = { content: '', marks: [], annotations: [] }) => {
 			const paragraph_id = tr.generate_id();
@@ -700,16 +725,23 @@ const session_config = {
 - **`generate_id`** - Function that generates unique IDs for new nodes (defaults to `node_${crypto.randomUUID()}`)
 - **`node_components`** - Maps each node type from your schema to a component (a Svelte component, a React component or a Vue component, depending on the binding)
 - **`system_components`** - Optional overrides for internal editor components and a slot for your own overlays:
-  - `overlays` — A component rendered inside `<Svedit>` but outside the content canvas. Use it to add floating UI like link editors, image toolbars, or annotation popovers that appear near the current selection. Nodes and their properties carry `anchor-name: --<serialized path>` while they hold or contain the selection, or are near the viewport, so overlays can attach to the selection with CSS anchor positioning. See `Overlays` in the demos ([Svelte](packages/svelte/src/routes/components/Overlays.svelte), [React](packages/react/src/routes/components/Overlays.tsx), [Vue](packages/vue/src/routes/components/Overlays.vue)).
-  - `node_gap`, `node_gap_markers`, `node_selection_markers` — Override the default system components if you need custom visuals for node gaps or selection indicators. See also [Mastering contenteditable](#mastering-contenteditable).
+
+  - `overlays` — A component rendered inside `<Svedit>` but outside the content canvas. Use it to add floating UI like link editors, image toolbars, or annotation popovers that appear near the current selection. Nodes and their properties carry an anchor name while they hold or contain the selection, or are near the viewport, so overlays can attach to the selection with CSS anchor positioning: `node_anchor_name(session, path)` and `property_anchor_name(session, path)` return the names (see [Anchor names](#anchor-names)) (a node component can move its node's name to a descendant, see [Moving a node's anchor](#moving-a-nodes-anchor)). See `Overlays` in the demos ([Svelte](packages/svelte/src/routes/components/Overlays.svelte), [React](packages/react/src/routes/components/Overlays.tsx), [Vue](packages/vue/src/routes/components/Overlays.vue)).
+
+    `.svedit` is `position: relative`, so it is the containing block of everything rendered inside it, your overlays included. Absolutely positioned overlays resolve percentage insets and `position-try` / `position-area` fallbacks against the editor's box, not the viewport, and in a scrolling pane they scroll with the content. `.svedit` does not create a stacking context, so an overlay's `z-index` still competes with the rest of your page. Use `position: fixed` for an overlay that should be placed relative to the viewport.
+
+  - `node_gap`, `node_gap_markers`, `node_selection_markers` — Override the default system components if you need custom visuals for node gaps or selection indicators. See also [Mastering contenteditable](#mastering-contenteditable). A gap that holds an endpoint of a node selection carries the class `selection-endpoint` and keeps a 0×0 box even while culled, because the browser moves a selection endpoint out of a `display: none` element on the next drag or shift+click. A custom `node_gap` that culls must keep such a gap rendered (a 0×0 box is enough). In Svelte and Vue a custom gap finds the array's node selection in the `node_array_meta` context (`node_selection`); React passes `is_selection_endpoint` as a prop. A custom gap or marker also registers its element with the editor, the way the default components do (`register_gap` and `register_marker` on the editor context's `dom_index`): the selection mapping finds a gap through that registration, and by the classes `node-gap` and `gap-marker`.
   - `node_gap_tools` — A component rendered inside the active node gap marker, next to the caret. Use it for gap-scoped tools like an insert button: it inherits the `--row` orientation variable from the node array, and it appears and disappears together with the caret. Receives `{ path, offset, is_first, is_last }` (see the `NodeGapToolsProps` type). The marker has `pointer-events: none`, so interactive tools must set `pointer-events: auto`. See `GapInsertTool` in the demos.
-- **`inserters`** - Functions that create blank nodes of each type and set up the selection. `insert_default_node` and the split/join transforms call the inserter of the target node type with `(tr, content?)`.
+
+- **`inserters`** - Optional functions that create blank nodes of a type and set up the selection. A type without an inserter is built from its schema defaults (`insert_node_of_type`): a text node gets the caret at its start, any other node is left selected. Write an inserter only when defaults are not enough, for example to seed a container with a first child or to put the caret somewhere else. An inserter is called with `(tr, content?)` at a node selection; it may return `false` to refuse, and should then leave the transaction unchanged. `insert_default_node`, `break_text_node` and `insert_node_of_type` all go through it. Without an inserter, `break_text_node` splits only into a text node: if the array's default type is not a text node, the break returns `false`, because the text after the caret would have nowhere to go. A type that schema defaults can't build (for example a `node` property or a `datetime` without a `default`) needs an inserter; inserting it without one throws an error naming `config.inserters['<type>']`, before anything changes. Use `is_node_type_insertable(schema, config, type)` to show insert UI only for types that can be inserted, and [`check_config_completeness`](#checking-a-config-for-completeness) to find types that need one.
+- **`next_on_enter`** - Optional map of the node type Enter creates after a node of each listed type, for example `{ heading: 'paragraph', list_item: 'list_item', accordion_item: 'accordion_item' }`. It applies while the text caret is in a listed node's first text property, and at a node caret right after a listed node, where Enter starts the mapped type as if pressed at that node's end. At the end of the text, Enter starts a node of the mapped type after it; in the middle, the text after the caret moves into that new node (so splitting a heading gives a heading and a paragraph); at the start of a filled node, the new node goes before it and the caret stays with the text. A type mapped to itself **continues**: Enter in an empty one turns it into the array's default type in place (unless that is its own type, then Enter adds another), and so does Backspace at its start, which keeps the text and moves what the node holds in its arrays (an accordion's answer) out after it. A key may also name a field, `'<type>.<field>'`, with another field of the same node as its value: `'accordion_item.question': 'answer'` or `'tab.label': 'content'`. At the end of that field Enter moves on to the other one: to the start of a text, or into the first line of a node array (a new first line, unless the first one is empty); in the middle of the field the node rules above apply. On the empty last line of the array a field leads into, Enter goes on to a new node of the type the owner maps to (the next accordion item), removing the line unless it is the only one. On the empty last line of any other array inside a listed node, Enter moves that line out, right after the node, whatever the line's type. Only text counts as content: a continuing node that turns into the default type keeps its text, not other values such as an image. Every step is its own undo step. Bind `NextOnEnterCommand` first in the Enter chain; types not listed keep the other Enter commands. See [Flat items or a wrapper](#flat-items-or-a-wrapper).
 - **`create_commands_and_keymap`** - Factory function that creates commands and keybindings for an editor instance
 - **`handle_media_paste(session, pasted_media)`** - Optional handler for pasted files. You can upload/process files, replace an existing media property, or return a node payload to insert new content. (`handle_image_paste` is still accepted as a legacy alias.)
 - **`handle_property_deletion(tr, path)`** - Optional handler called when deleting/cutting a property selection. Use it to define app-specific reset behavior on the transaction (for example clearing an image property or resetting a referenced media node).
 - **`html_paste`**, **`mark_html_exporters`**, **`html_exporters`** - Rich-text import and export, see below.
 - **`view_classes`** - Viewport visibility classes. Every node element gets `.in-view`, `.seen`, `.fully-in-view`, `.visible-top`, `.visible-bottom` toggled as it scrolls through the viewport. Useful for scrollytelling and reveal animations driven from CSS. **On by default**. Set `view_classes: false` to opt out — saves ~5 classList ops per IO entry (measurable scroll-FPS win at 200+ nodes) and reduces the IntersectionObserver work during scroll. Disable if your app doesn't read these classes from CSS.
-- **`visibility_culling`** - Gates the anchor positioning of node gaps and markers by viewport proximity (an overscan IntersectionObserver). **On by default**. `visibility_culling: false` is intended for debugging only: it makes anchor positioning O(N) over every node in the document, and large documents can become unresponsive without it.
+- **`visibility_culling`** - Gates the anchor positioning of node gaps and markers, and the anchor names of nodes, their properties and node arrays, by viewport proximity (an overscan IntersectionObserver), in all three bindings. Nodes holding, containing or surrounding the selection, and the first two nodes of each array, keep their names wherever they are. **On by default**. `visibility_culling: false` names every node and positions every gap; it is intended for debugging only: it makes anchor positioning O(N) over every node in the document, and large documents can become unresponsive without it.
+- **`hold_dev_reloads`** - Set to `false` to let Vite hot reload a session that has edits in development (see [Edits survive code changes in development](#edits-survive-code-changes-in-development)). Held by default.
 - **`node_gap_class(path, offset, session)`** - Optional. Returns extra classes for a node gap marker, so you can style some gaps differently, such as the ones at the boundaries of a range. Svedit calls it for every rendered marker with the node array's path and the gap's offset (`0` before the first node, the node count after the last). Session state it reads keeps the classes current. Style the marked gaps with CSS, for example with the `--node-caret-gap-color` variable:
 
   ```js
@@ -729,6 +761,39 @@ const session_config = {
   ```
 
 The config is accessible throughout your app via `session.config`.
+
+### Checking a config for completeness
+
+`check_config_completeness(schema, config)` returns a list of warnings, each with a fix hint, and never throws:
+
+- a node type that renders as a node (a document type, or a type listed in some `node_types`) has no entry in `config.node_components`, so it would render as `UnknownNode`;
+- a type is not reachable from any document type through `node_types`, `mark_types` or `annotation_types`, so it can never appear or be applied;
+- the default node type of a node array can be built neither by `config.inserters[type]` nor from schema defaults, so inserting it (Enter) fails. One warning per type names every array that uses it.
+
+Svedit does not call it for you. Assert it in a test, or call it in a dev-only startup check of your app:
+
+```ts
+import { check_config_completeness } from 'svedit'; // or '@svedit/react', '@svedit/vue'
+
+expect(check_config_completeness(document_schema, app_config)).toEqual([]);
+```
+
+Related helpers:
+
+- `validate_config_components(schema, config)` - The check the `Session` runs itself (an annotation type must not have a component); throws.
+- `is_node_type_insertable(schema, config, type)` - True when the config has an inserter for the type or schema defaults build a valid node of it.
+- `get_default_construction_error(schema, type)` - Why schema defaults can't build a valid node of the type, or `null` when they can.
+
+### Adding a node type
+
+A new node type touches the schema, one component per binding you ship, and only optionally the rest of the config:
+
+1. **Schema.** Add the type with its `kind` (see [Choosing between `text` and `block`](#choosing-between-text-and-block)) and properties. Give properties an explicit `default` where the built-in one would be invalid.
+2. **Placement.** Add the type to the `node_types` of every node array (or `node` property) that may hold it. Set `default_node_type` there if Enter should create it.
+3. **Component.** Write a node component that wraps its content in `<Node>` (see [Node components](#node-components)) and register it in `config.node_components`.
+4. **Inserter, only if needed.** Without one, the node is built from schema defaults. Add `config.inserters[type]` when it needs a first child, a different selection, or a property that has no usable default.
+5. **Optional extras.** An `html_paste` mapping for pasted HTML, an `html_exporters` entry for copied rich text, and commands or keymap entries in `create_commands_and_keymap`.
+6. **Check.** `check_config_completeness(schema, config)` returns no warnings once the type renders, is reachable and can be inserted.
 
 ### Importing pasted HTML
 
@@ -943,6 +1008,21 @@ Batched transactions merge into the current history entry as long as they arrive
 session.last_batch_started = undefined;
 ```
 
+Contiguous typing in one text property is stored as one op: each keystroke's `splice` merges into the previous one, so a typing burst of any length holds a single op and its inverse in the history. Change events (`session.on_change`) still report every keystroke with its own op.
+
+#### Splice ops
+
+History entries and change events can contain `splice` ops besides `create`, `delete` and `set`:
+
+```text
+['splice', [node_id, property], start, delete_count, text]
+// A lossy inverse (the deletion removed or cut a mark or annotation)
+// carries the previous ranges, restored as given
+['splice', [node_id, property], start, delete_count, text, { marks, annotations }]
+```
+
+Offsets and `delete_count` are grapheme clusters. When an edit merges clusters across its edges (a combining accent, a Thai or Indic vowel sign typed after a letter, LF typed after CR, a regional indicator next to a flag), grapheme offsets can't describe it exactly, so that edit is recorded as a whole-value `set` instead. `apply_ops` replays splice ops, and `op_node_id` returns the edited node's id. A splice inverse is relative to the content it was recorded against, so undo after assigning `session.doc` (which keeps the history) can produce wrong text; clear `session.history` when you replace the document. Splice ops depend on grapheme segmentation, which can differ slightly between browsers and Unicode versions: keep that in mind before you persist ops or send them to other clients.
+
 ### History
 
 ```js
@@ -951,6 +1031,177 @@ session.can_redo; // Boolean (derived)
 session.undo();
 session.redo();
 ```
+
+### Observing document changes
+
+`session.on_change(listener)` calls the listener with every committed document change, for autosave, op logs, devtools or sync. It returns a function that removes the listener.
+
+```js
+const stop = session.on_change(({ ops, inverse_ops, origin }) => {
+	// origin is 'transaction', 'undo', 'redo', or the origin of an ingest
+	save_ops(ops);
+});
+```
+
+- `ops` are the operations applied to the document, in order. `inverse_ops[i]` reverts `ops[i]`, so applying `inverse_ops` in reverse order reverts the change.
+- Every `session.apply()` with ops sends one event, also while batching merges typing into one history entry. Undo and redo send events too, with their own ops and inverse ops. Ingested changes send events with `inverse_ops: []` (see [Applying external changes](#applying-external-changes)).
+- Transactions without ops (selection changes) send no event. Assigning `session.doc = ...` sends no event either: it replaces the document outside the op stream, so an observer that mirrors the document must take a new snapshot.
+- Listeners run synchronously once the change is fully applied: document, selection, history and framework state are current. When the session is changed inside `session.store.batch(...)`, events wait until the outermost batch ends. A listener may apply a transaction itself; its event is queued, so every listener receives the changes in commit order.
+- A listener that throws is logged with `console.error`; the change and the other listeners are not affected.
+- The event shares its arrays and values with the history. Treat it as read-only, like everything you read from the session.
+- `subscribe` and `on_change` serve different purposes: `subscribe` reports which keys changed, for rendering; `on_change` reports the ops, for persistence and sync. Don't render from `on_change`.
+
+Listeners run inside the call that changed the session. If you apply transactions inside a Svelte `$effect` or a Vue `watchEffect`, a listener that reads session getters (`session.doc`, `session.to_json()`) subscribes that effect to them. Read what you need from the event, or wrap the reads in the framework's `untrack`.
+
+<details open>
+<summary>Svelte</summary>
+
+```svelte
+<script>
+	$effect(() => session.on_change((change) => save_ops(change.ops)));
+</script>
+```
+
+</details>
+
+<details>
+<summary>React</summary>
+
+```tsx
+useEffect(() => session.on_change((change) => save_ops(change.ops)), [session]);
+```
+
+</details>
+
+<details>
+<summary>Vue</summary>
+
+```ts
+import { onScopeDispose } from 'vue';
+
+onScopeDispose(session.on_change((change) => save_ops(change.ops)));
+```
+
+</details>
+
+### Limiting history
+
+By default the history keeps every entry. `history_limit` caps the number of undo steps; the oldest entries are removed and handed to `on_history_spill`, oldest first, for example to persist a version history:
+
+```js
+const session = new Session(schema, doc, config, {
+	history_limit: 200,
+	on_history_spill: (entries) => append_to_version_log(entries)
+});
+```
+
+- `history_limit` must be a positive integer or `Infinity` (the default); anything else throws.
+- Only a new entry can exceed the limit. Batched typing that merges into the newest entry never spills, and the undone redo tail is discarded when a new entry is added, not spilled. So spilled entries are always applied steps that undo can no longer reach.
+- `on_history_spill` runs after the apply that removed the entries has finished, like `on_change` listeners. If it throws, the error is logged and the apply is not affected.
+- Entries are never changed after they are recorded (`HistoryEntry` type). Treat them as read-only.
+- With a limit, `can_undo` no longer tells whether the document differs from the loaded one: after a spill you can undo to the bottom of the window while the document still has changes. The [Detecting unsaved changes](#detecting-unsaved-changes) recipe should compare documents instead of using `can_undo` when you set a limit.
+
+### Replaying history
+
+`apply_ops(doc, ops)` applies ops to a document and returns a new document; the input and the ops are left untouched. It throws for an op type it doesn't know, and it does not validate the result (use `validate_document` for ops from an untrusted source).
+
+Spilled entries plus the retained history rebuild any version from the document the session was created with, as long as every change went through the history:
+
+```js
+import { apply_ops } from 'svedit'; // or '@svedit/react', '@svedit/vue'
+
+const base = doc; // the document passed to the Session constructor
+const spilled = []; // filled by on_history_spill
+const applied = session.history.slice(0, session.history_index + 1); // without the redo tail
+const ops = [...spilled, ...applied].flatMap((entry) => entry.ops);
+const head = apply_ops(base, ops); // equals session.doc
+```
+
+- The base is the document passed to the constructor, not `session.to_json()`: `to_json()` drops unreachable nodes, so later ops can replay differently on it.
+- Leave out the undone entries: `session.history` still holds the redo tail after an undo, so use `history.slice(0, history_index + 1)`.
+- To rewind one entry, apply its `inverse_ops` in reverse order: `apply_ops(doc, [...entry.inverse_ops].reverse())`.
+
+`op_node_id(op)` returns the id of the node an op addresses, for example to filter history entries by node in your own code.
+
+**Replay and spill caveats.** Only changes recorded in the history reach a spill. These are in no spill and no history entry:
+
+- changes made outside the history: assigning `session.doc = ...` replaces the document, and from then on that document is the new base;
+- ingested ops (`session.ingest`): they never enter the history and have no inverse ops;
+- history entries dropped by the ingest conflict policy, or because they no longer applied on undo or redo (see below): they are discarded, not passed to `on_history_spill`.
+
+So once a session receives ingested changes, a snapshot plus spills can no longer rebuild its past versions. Record the `on_change` events of every origin if you need that.
+
+### Undo and redo after the document changed elsewhere
+
+Undo and redo replay ops that were recorded against the document as it was then. When the document has changed outside the history since (an assignment to `session.doc`, or changes from another client), an entry may no longer apply: a splice may point past the end of a shortened text, or an inverse may reference a node that is gone.
+
+Before replaying, the session checks every op against the current document and validates the result on a draft, with the same checks as `session.ingest`: the touched nodes, reference cycles and nodes left unreferenced. So an entry whose replay would nest a block inside itself after a peer moved it is dropped, not sent to peers that would reject it. Nothing is swapped when that fails. Instead, the entry is dropped with a console warning, together with every entry behind it: every older entry for undo, every later entry for redo, because history is linear. `undo()` and `redo()` then return `undefined`, and no change event is sent.
+
+When the ops still apply but the stored selection no longer fits the document, the ops are replayed and the selection is cleared.
+
+### Applying external changes
+
+Changes that come from outside the session (another tab, a sync layer, a peer, an agent working headless with `@svedit/core`) go through `session.ingest(ops, { origin })`. Don't assign `session.doc = next_doc` for them: that skips validation, leaves the selection where it was (possibly pointing at a node that is gone) and leaves the undo history stale.
+
+```js
+socket.on('ops', (ops) => {
+	session.ingest(ops, { origin: 'peer' });
+});
+```
+
+What `ingest` does:
+
+- Checks every op before anything is applied, and validates the result on a copy (see [Checking ops from outside the session](#checking-ops-from-outside-the-session)). An invalid ingest throws and changes nothing.
+- Copies the ops, so the caller's objects never end up in the document.
+- Moves the selection with the content (see [How the selection follows external changes](#how-the-selection-follows-external-changes)).
+- Keeps the ops out of the undo history, so undo reverts only the user's own edits. A local history entry that touched a node the ingested ops touched can no longer be undone safely: that entry and every older one are dropped, and so are redo entries from the first such one on. Dropped entries are discarded; they are not handed to `on_history_spill`. Entries that are kept get their stored selections moved like the current selection. A typing batch stays open unless its entry was dropped.
+- Calls `on_change` listeners with the ops, `inverse_ops: []` and the origin (`'external'` by default). `'transaction'`, `'undo'` and `'redo'` are reserved for the session's own changes.
+- Makes any transaction created before it stale: applying it throws "Transaction is stale". Code that keeps `session.tr` across an `await` has to create a new one after the await.
+
+Things to keep in mind:
+
+- **Echo.** A host that sends local changes to others should forward only `'transaction'`, `'undo'` and `'redo'` events, or it sends ingested ops back to where they came from.
+  ```js
+  session.on_change((change) => {
+  	if (['transaction', 'undo', 'redo'].includes(change.origin)) socket.emit('ops', change.ops);
+  });
+  ```
+- **Undoable changes.** A version restore the user asks for, or an agent acting on the user's request, should be an `apply` of a transaction, so the user can undo it. `ingest` is for changes the user did not make.
+- **Batching.** Each ingest copies the node map once and checks the history, so batch remote ops (for example once per animation frame) instead of ingesting them one by one.
+- **Composition during ingest.** While the user composes text with an input method (CJK input, dead keys, and on Android often ordinary typing), queue ingests and apply them when the composition ends. The editor does not rebase a running composition. The editor context's `is_composing` tells you when to queue.
+- **Unsaved changes.** `session.doc !== last_saved_doc` also turns true after an ingest.
+- **UI state.** UI that holds a path or selection across user interaction (a popover, a dialog) should read it again after an ingest.
+- **Version history.** Ingested ops are not in any spill, see [Replay and spill caveats](#replaying-history).
+- **Dev reload hold.** The [dev reload hold](#edits-survive-code-changes-in-development) counts history entries as edits. A session changed only by ingested ops, or whose local entries an ingest dropped, counts as unedited there, and a dev reload is not held although its changes may be unsaved.
+
+#### How the selection follows external changes
+
+The local selection is mapped onto the new document instead of being kept by path:
+
+- Paths follow node ids, not indices. A block inserted, deleted or moved above the caret leaves the caret in its own block. A shared node that appears more than once in an array is followed by its occurrence (first, second, ...). A `node` property on the way must still point to the same node.
+- Text offsets follow splices on the selected text. A foreign insert exactly at the caret lands after the caret. Each end of a text range follows the same rule, so text inserted at the start of a range becomes part of it, and text inserted at its end stays outside. Text deleted around the caret moves it to where the deletion started. A whole-value `set` of the selected text is mapped by the unchanged start and end of the text. Offsets count grapheme clusters, and a combining mark or vowel sign that merges into the character next to the caret does not shift it.
+- A node selection follows the blocks it covers: it shifts, shrinks when some of them are deleted, and grows when a block is inserted between them. A collapsed gap caret stays before the block after it (or after the block before it, when that one is gone), so a block inserted at the caret lands before the caret.
+- The selection is cleared when its node, or a node on the way to it, is gone.
+- When nothing the selection depends on changed, `session.selection` keeps the same object, so remote edits elsewhere do not notify selection subscribers.
+
+#### Ingested changes and the viewport
+
+Changes applied with `session.ingest` never scroll the editor. When a peer or an agent changes the document while the canvas has focus, the selection follows its nodes, but Svedit does not bring the caret back into view: a user who scrolled away to read stays where they are, even when a peer types before their caret. Only the user's own moves (typing, commands, undo and redo, setting `session.selection`) reveal the selection.
+
+An ingest that leaves the selection where it was does not touch the native selection either, so a remote edit elsewhere in the document does not interrupt a drag selection or the selection handles on touch devices. When the ingest moved the selection, Svedit writes the new position without scrolling.
+
+Svedit tells these cases apart with `session.on_change` and the change origin: any origin other than `'transaction'`, `'undo'` and `'redo'` counts as an ingest. A selection set by your own code after an ingest (for example in an `on_change` listener) is treated as a local move and is revealed.
+
+#### Checking ops from outside the session
+
+Ops passed to `ingest` are checked before they touch the session's document, and the result is validated before it is swapped in:
+
+- Each op is checked against the document as the ops before it left it: a known type and shape, an existing target node, no change of a node id, no `set` of a property the schema does not define, no `create` over an existing id, no `delete` of a missing node or of the document node, and splices within the text.
+- The touched nodes are validated as for a transaction, including nodes that still reference deleted nodes.
+- No reference cycle may run through a created node or a changed reference.
+- No node held through a `node` property or a node array entry may lose its last reference without being deleted in the same ops. A transaction deletes such nodes itself, so the ops of a transaction always pass; hand-written ops must include the deletes. Payload nodes of marks and annotations are exempt, because a transaction's `set` of a text drops them without deleting them. Nodes that ops create without referencing them are not rejected either; `to_json` drops unreferenced nodes.
+
+Reference cycles are checked when a document is loaded and for ingested ops, not for transactions (see [Document](#document)).
 
 ### Detecting unsaved changes
 
@@ -1036,6 +1287,35 @@ function save() {
 
 </details>
 
+The `can_undo` fallback before the first save assumes the history reaches back to the loaded document. With a [`history_limit`](#limiting-history), or once [ingested changes](#applying-external-changes) dropped local entries, compare `session.doc` with the document you loaded instead.
+
+### Edits survive code changes in development
+
+In `vite dev`, saving a code file makes Vite swap modules or reload the page, and an open editor would lose its document. So while an editor's session has edits (its history is not empty), the editor holds these updates:
+
+- JavaScript and component updates are not applied, and an "Updated · Reload" button appears at the top of the page. Click it to load the new code (the edits are lost then, so save first).
+- Stylesheet updates still apply.
+- Full reloads (for example `index.html`, `app.html` or a Vite config change) and the automatic reload after a dev server restart are held too.
+- Once one update was held, the page runs outdated code, so it keeps holding every later update until you reload, even after the editor unmounts.
+- A compile error still shows Vite's error overlay. When you fix it, the page does not reload.
+
+Sessions without edits hot reload as usual. The Svelte, React and Vue editors all do this, with no setup; it also works when the app installs Svedit from npm and Vite pre-bundles `@svedit/core`. In production builds Vite removes `import.meta.hot`, so none of it ships.
+
+To turn it off for a session, set `hold_dev_reloads: false` in its config:
+
+```js
+const session = new Session(document_schema, doc, { ...config, hold_dev_reloads: false });
+```
+
+Known limits:
+
+- "Has edits" means `session.history.length > 0`. It knows nothing about saves: an app that autosaves is still held after its first edit, and changes made by assigning `session.doc` (no history entry) are not protected. Undoing everything still holds, because the redo stack keeps the edits.
+- Ingested changes are not history entries: a session changed only by `session.ingest` is not held, and if an ingest drops the local history (the conflict policy), the hold is released while the local edits may still be unsaved.
+- Only self-accepting styles apply while holding (plain `.css` files, Svelte component styles, Vue scoped styles). An edit to a CSS module or a Vue `<style module>` updates through its JavaScript importer, so it is held.
+- Any lost connection to the dev server (a restart, a sleeping laptop, a network blip, or the `pnpm dev:site` front server restarting) holds the page, and Vite then applies no further updates, CSS included, until you reload.
+- SvelteKit reloads on its own when the page shows SvelteKit's error page, which the hold cannot stop.
+- Vite 5 still reloads after a server restart, and Vite's experimental bundled dev mode is not covered. Vite 8.4 was checked; Vite 6 and 7 are expected to work but were not tested.
+
 ### Reading session state from components
 
 The session notifies subscribers whenever a field is reassigned, with the keys that changed (see [How the core stays framework-free](#how-the-core-stays-framework-free)). How a component subscribes depends on the binding:
@@ -1099,10 +1379,19 @@ if (success) {
 
 Svedit provides several core transforms in [`packages/core/src/lib/transforms.ts`](packages/core/src/lib/transforms.ts):
 
-- `break_text_node(tr)` - Split a text node at the caret position
+- `break_text_node(tr)` - Split a text node at the caret position; the text after the caret goes into a new node of the array's default type. At the start of a filled node, the new empty node goes before it instead and the node keeps its type and text
 - `join_text_node(tr)` - Join current text node with the previous one
-- `insert_default_node(tr)` - Insert a new node at the current selection
+- `insert_default_node(tr)` - Insert the node array's default node type at a collapsed node caret. Returns `false` when the array has no default node type (several `node_types` and no `default_node_type`)
+- `insert_node_of_type(tr, type, content?)` - Insert a node of `type` at the current node selection, replacing selected nodes, through the type's inserter or from schema defaults. Returns `false` without any change when the selection is not a node selection, the array does not allow the type, a custom inserter returns `false`, or `content` is given for a non-text node built from defaults (it would be lost). Throws before any change when there is no inserter and schema defaults can't build the type
+- `insert_default_node_before(tr)` - Insert the node array's default node before the node that owns the text selection (a paragraph, a list item, or a story whose title holds the caret), without splitting or changing that node
+- `type_into_new_node(tr)` - At a collapsed node caret, insert the array's default node and put the text caret at the start of its first text property, ready for `tr.insert_text()`. Returns `false` when no such node fits there or it has no text property; discard the transaction then
+- `exit_break(tr)` - Leave nested content: insert the default node of the outermost node array on the selection path right after the node holding the selection there (a paragraph after the list from inside a list item, after the story from its title or a button), and move the caret into it. Text is not split
+- `get_exit_break_caret(target, selection)` / `get_node_insert_caret_before(target, selection)` - The node carets `exit_break` and `insert_default_node_before` insert at, or `null`; `target` is a `Session` or a `Transaction`
+- `next_on_enter(tr)` / `resolve_next_on_enter(target)` - Enter under `config.next_on_enter`, and what it would do (`gap`, `field`, `next`, `exit`, `convert`, `before` or `after`) or `null` where the map does not apply; `target` is a `Session` or a `Transaction`
+- `backspace_to_default(tr)` - Turn a continuing node (one `config.next_on_enter` maps to itself) into the array's default type when the caret is at its start; `delete_selection` calls it before joining
 - `set_properties(tr, path, properties)` - Set several properties of a node at once (a helper that returns nothing)
+
+`exit_break` and `insert_default_node_before` return `false` without any change, and leave the selection where it was, when there is no target node array or the array has no default node type.
 
 ### Composability
 
@@ -1198,7 +1487,13 @@ tr.toggle_annotation('comment');
 
 // Delete selected text or nodes
 tr.delete_selection();
+
+// Replace a grapheme range of a text property, without a selection
+// (insert with delete_count 0, delete with an empty string)
+tr.splice(['story_1', 'title'], 0, 5, 'Last'); // 'First story' -> 'Last story'
 ```
+
+`tr.splice(path, start, delete_count, text)` edits a text property the way typing does: offsets count grapheme clusters (as selections and mark ranges do), marks and annotations containing the edit grow or shrink, and attachment nodes whose range disappears are deleted when nothing else references them. It leaves `tr.selection` alone, like `tr.set`, so move the selection yourself when the edit shifts it. `insert_text` and text deletions use it, which is why typing records small `splice` ops in the history rather than a copy of the whole paragraph per keystroke (see [Splice ops](#splice-ops)).
 
 ### Selection
 
@@ -1292,13 +1587,22 @@ Svedit provides several [core commands](packages/core/src/lib/Command.ts) out of
 
 - `UndoCommand` - Undo the last change
 - `RedoCommand` - Redo the last undone change
-- `SelectParentCommand` - Select the parent of the current selection
+- `SelectParentCommand` - Select the parent of the current selection, up to the top level, where it clears the selection (repeated Escape). Enabled whenever there is a selection, so Escape reaches an app's own keymap scope only once nothing is selected
+- `SelectAdjacentFieldCommand('next' | 'previous')` - Move to the next or previous field in document order (Tab and Shift+Tab): a text property (caret at its start, or at its end going back), a custom property or an empty node array. Reads the rendered canvas through the context's `canvas_el`; disabled past the first or last field, so the focus moves on as usual
+- `LevelStepCommand('after' | 'before' | 'right' | 'left')` - Step a node caret one level out of or into a nested node array, where the two levels meet (the arrow keys). At the last gap of an array that its node ends with, `after` moves to the gap after that node; at a gap before a node that starts with an array, it moves to that array's first gap; `before` is the reverse. Disabled everywhere else, so the arrow key keeps its native movement. Bind it to the arrow keys, as the demos do: where the gaps of two levels share a seam, the native caret moves by position and would pass a level by. `right` and `left` step `after` and `before` in left-to-right text and the other way round where the array is laid out right to left
 - `ToggleMarkCommand` - Toggle marks on text or node-array selections
 - `ToggleAnnotationCommand` - Toggle annotations on text or node-array selections
 - `AddNewLineCommand` - Insert newline character in text
 - `BreakTextNodeCommand` - Split text node at caret
+- `NextOnEnterCommand` - Enter under `config.next_on_enter`: continue a run of list items, leave it, start a paragraph after a heading. Disabled where the map does not apply
 - `SelectAllCommand` - Progressively expand selection
 - `InsertDefaultNodeCommand` - Insert a new node at caret
+- `InsertDefaultNodeBeforeCommand` - Insert a new node before the node holding the text caret
+- `ExitBreakCommand` - Leave nested content with a new node after the outer block
+
+Typing at a node caret starts a node of the array's default type with the typed text in its first text property (`type_into_new_node(tr)` in the transforms). The new node and what is typed into it right away form one history entry, so one undo removes both. Plain keystrokes only: a composition (a dead key or an input method) at a node caret inserts nothing.
+
+`InsertDefaultNodeBeforeCommand` and `ExitBreakCommand` are disabled wherever their transform would do nothing, so the key falls through to other keymap scopes (for example an app-level Cmd+Enter).
 
 #### Using document commands
 
@@ -1397,20 +1701,22 @@ To memoize an expensive derivation, use the framework's primitive behind the get
 
 #### DOM access in commands
 
-Commands can access the DOM through the context or global APIs:
+Commands can access the DOM through the context or global APIs. Nothing in the DOM carries a path: a path holds indexes, and an index changes for every node after an insert. `context.path_of(element)` computes the path of the node, node array or property an element is or lies inside, and `context.element_at(path)` finds the element rendering a path (null while nothing renders it):
 
 ```js
-import { Command, deserialize_path } from 'svedit';
+import { Command } from 'svedit';
 
 class FocusNextSelectableCommand extends Command {
 	execute() {
 		const selectables = this.context.canvas_el.querySelectorAll('.svedit-selectable');
 		const next = selectables[0]; // Find next based on current selection
-		const path = deserialize_path(next.closest('[data-path]').dataset.path);
+		const path = this.context.path_of(next);
 		this.context.session.selection = { type: 'text', path, anchor_offset: 0, focus_offset: 0 };
 	}
 }
 ```
+
+A mark or annotation (a link, a highlight) renders inside its text and has no entry of its own: for an element inside one, `path_of` gives the text property's path. Both lookups answer for the latest render, so call them after the framework has flushed a change.
 
 ### App-level commands and scope hierarchy
 
@@ -1571,6 +1877,15 @@ window.addEventListener('keydown', (event) => {
 });
 ```
 
+The demos bind Cmd/Ctrl+Enter to `exit_break` and Cmd/Ctrl+Shift+Enter to `insert_default_node_before` (see [Built-in transforms](#built-in-transforms)):
+
+```js
+'meta+enter,ctrl+enter': [commands.exit_break],
+'meta+shift+enter,ctrl+shift+enter': [commands.insert_default_node_before],
+```
+
+Like every shortcut with a modifier, they do not fire while a virtual keyboard is open. Tab is the one key whose modifiers still count then: a virtual keyboard has no Tab key, so Shift+Tab comes from a hardware keyboard (a tablet's) and means it.
+
 ### Providing the key mapper to `<Svedit>`
 
 `<Svedit>` pushes the session keymap (from `create_commands_and_keymap`) when the canvas gains focus and pops it when focus leaves. For that it needs the app's key mapper, which you provide from a parent component:
@@ -1678,6 +1993,29 @@ Selections are at the heart of Svedit. There are just three types of selections:
 
 You can access the current selection through `session.selection` anytime. And you can programmatically set the selection using `session.selection = new_selection`.
 
+### Keeping the caret in view
+
+When the selection changes from the model (typing, Enter, undo, commands, an inserter, app code), Svedit scrolls just enough to bring the caret into view. Selection changes the browser makes itself (arrow keys, clicks, dragging) are left to the browser's own caret scrolling, and [ingested changes](#ingested-changes-and-the-viewport) never scroll.
+
+- For a text selection it reveals the caret itself, not the whole text property, so a visible caret never moves and a caret below the fold in a long paragraph is found.
+- Node carets at a middle gap are revealed when their neighbouring nodes are hidden by any scroller around them, not only by the window.
+- When a node caret lands on the first or last gap of a node array, Svedit first scrolls the array itself to that end, then scrolls the page (and any scrolling ancestor) so the edge node and the caret gap beside it are in view. The reveal keeps `--node-caret-edge-gap` (24px by default) of room around the edge node, so the gap outside the array is visible too. An empty array is revealed as a whole.
+
+The area that counts as visible is the intersection of every scroll container around the caret, the window and the visual viewport (which the iOS keyboard shrinks), each minus its `scroll-padding`. Declare floating chrome there, and reveals keep the caret clear of it:
+
+```css
+/* A 64px toolbar fixed to the bottom of the page */
+html {
+	scroll-padding-bottom: 64px;
+}
+
+/* Or, when the editor scrolls inside a pane */
+.editor-pane {
+	overflow: auto;
+	scroll-padding-bottom: 64px;
+}
+```
+
 ## Rendering
 
 Now you can start making your pages in-place editable by wrapping your design inside the `<Svedit>` component. The props are the same everywhere (`session`, `path`, `editable`, optional `class`/`className`, `autocapitalize`, `spellcheck`); what differs is how the `editable` flag flows back out when a command (like save) flips it, and how you get hold of `focus_canvas()`:
@@ -1722,9 +2060,21 @@ Now you can start making your pages in-place editable by wrapping your design in
 />
 ```
 
-`editable` is a two-way bindable model prop; pass `:editable="true"` for a plain read of the prop. The component exposes `focus_canvas()` through a template ref.
+`editable` is a two-way bindable model prop; pass `:editable="true"` for a plain read of the prop. The component exposes `focus_canvas()` through a template ref. The root `path` is compared by value, so an inline array such as `:path="[session.doc.document_id]"` does not re-render the document on every edit.
 
 </details>
+
+### Several editors on one page
+
+Anchor names are global to the page, and Svedit derives them from node ids (see [Anchor names](#anchor-names)). Two editors that show the same document (the same `document_id`), for example a split view or a preview next to the editor, therefore produce the same names, and the gaps, markers and overlays of one editor can attach to the nodes of the other. Give each editor's wrapper its own anchor scope:
+
+```css
+.editor-pane {
+	anchor-scope: all;
+}
+```
+
+Anchors inside the pane are then only visible to elements inside it. Put overlays that anchor to the selection inside the same pane (the `overlays` system component already is), and leave the scope off when an element outside the pane must anchor to names inside it.
 
 ## Node components
 
@@ -1798,6 +2148,68 @@ Every node component must wrap its content in the `<Node>` component. This wrapp
 - Registers the node with the editor
 - Handles selection and caret behavior
 - Provides the foundation for editing interactions
+
+### Node selection state
+
+Every node element (the `<Node>` wrapper in Svelte, React and Vue) carries attributes that say how it relates to the current selection, so node components can react to it from CSS alone:
+
+- `data-selected`: every node inside a node selection.
+- `data-holds-selection`: every node the selection lies inside, at any depth: a text caret or range in one of its properties, a property selection (an image, say), or a node selection in a node array below it. A node selected as a whole in its parent's array is `data-selected`, not `data-holds-selection`.
+- `data-caret-after`: the node right before a node caret (a collapsed node selection), so the caret is after it.
+- `data-caret-before`: the node right after a node caret.
+
+The attributes are updated only on the nodes whose state changes, so a caret move touches at most a handful of elements however long the document is.
+
+The same rules are available as pure functions, for code that needs them outside the DOM:
+
+```js
+import { selection_holds, caret_side } from 'svedit'; // or '@svedit/react', '@svedit/vue'
+
+selection_holds(session.selection, ['page_1', 'body', 2]); // true while the selection is inside body[2]
+caret_side(session.selection, ['page_1', 'body', 2]); // 'before', 'after' or null
+```
+
+#### Revealing hidden children while editing
+
+Tabs, accordions and decks often hide all children but one. While editing, the child that holds the selection, or sits right after a node caret, should be visible so the caret never lands in hidden content. Scope the rule to your own component:
+
+```css
+.svedit.editable
+	.accordion-item:is([data-holds-selection], [data-selected], [data-caret-before])
+	> .answer {
+	display: block;
+}
+```
+
+Open the child after the caret (`data-caret-before`), not the one before it, so the node gap the caret sits in stays where it is. If the component toggles itself with a native `<details>` element, also keep a click on its `<summary>` from closing it while editing (`preventDefault()` in edit mode), or a click can hide the content that holds the caret.
+
+#### Keep `:has()` component-scoped
+
+Prefer these attributes over `:has()`. When you do need `:has()`, scope it to your component's own class. A generic rule such as `[data-type='node']:has(.focused)` is re-checked on every node for every caret move; on a 2,000-block document in Chromium that was measured at 125 to 435 ms per caret move, against 1 to 3 ms for a component-scoped rule or for the attributes above.
+
+### Selecting a node with a click
+
+Object-like nodes (cards, notes, pins, media) are easier to handle when a click on them selects the whole node instead of placing a caret. Mark the clickable surface with `data-select="node"`:
+
+```svelte
+<Node {path}>
+	<div class="card" data-select="node">
+		<CustomProperty path={[...path, 'image']}>…</CustomProperty>
+		<TextProperty path={[...path, 'title']} />
+	</div>
+</Node>
+```
+
+A primary-button press on the marked region selects its node (the nearest `data-type="node"` element at or above the region) as a node selection in its parent node array. The selection is set before the canvas takes focus, so on iOS the virtual keyboard stays closed. A mouse selects on the press. A finger or a pen may be starting a scroll, so it selects once the press is a tap.
+
+The press keeps its native behaviour, and selects nothing, when:
+
+- it is not the primary button, or a modifier key is held (shift-click, ctrl-click for the context menu, alt and cmd);
+- it lands on text, a custom property, a node gap or a nested node inside the region, so a click into a card's title still places the caret there;
+- it lands on a form field (`input`, `textarea`, `select`);
+- the editor is in read mode.
+
+The attribute works the same way in Svelte, React and Vue: `<Node>` and plain elements forward it like any other attribute. The bindings use the core helper `node_region_selection(session, event, canvas_el)`, which returns the node selection a press asks for, or `null`.
 
 ### Property components
 
@@ -1888,15 +2300,21 @@ For styling, you usually don't need the props at all: `<Node>` adds range classe
 
 Use the `annotations` prop only when a component should render something richer than styles (badges, margin indicators, etc.).
 
-> **One path = one DOM mount.** Within a single Svedit document, each node path
-> may be mounted exactly once. Mounting the same path twice (e.g. rendering the
-> same `nav_items` array in both header and footer) breaks anchor positioning,
-> intersection tracking, id uniqueness, and selection mapping.
-> Svedit logs a warning if it detects a duplicate mount.
+> **One path = one DOM mount, one reference = one name.** A document may
+> reference one node several times: the same nav from `header` and `footer`,
+> the same media block twice in one array. Every reference is a mount of its
+> own with a name of its own (see [Anchor names](#anchor-names)): each copy
+> draws its own gaps and markers and carries its own element `id`. To show a
+> node in two places, reference it twice in the document. Editing either copy
+> edits the one node.
 >
-> If you need to render shared content in multiple places, model it as distinct
-> node_arrays (`header_nav`, `footer_nav`) in the same document, or render it
-> from a separate Svedit instance.
+> What stays unsupported is rendering one _path_ twice: two components for the
+> same `nav_items` array, one in the header and one in the footer, share one
+> name and one selection. Svedit warns when it sees that.
+>
+> Inside a node component, use `node_key_of(session, path)`, not `node.id`,
+> wherever a mount needs a name of its own, such as an input `id` or a radio
+> group `name`. A node mounted twice is then two inputs.
 
 **`<CustomProperty>`** - For custom properties like images or other non-text content:
 
@@ -2187,8 +2605,23 @@ Further things to consider:
 - Never leave a `contenteditable="false"` element completely empty. Chrome treats an empty non-editable element as a caret stop, so the arrow keys can move the caret onto it, where no selection maps. An empty child element is enough: the default `NodeGapMarkers` put an empty `<span class="gap-marker-anchor">` into every marker for this reason.
 - Never apply `position: relative` to the direct parent of `<TextProperty>`, it will cause a [weird Safari bug](https://bsky.app/profile/michaelaufreiter.com/post/3lxvdqyxc622s) to destroy the DOM.
 - Never apply `position: relative`, `position: absolute`, `position: fixed` to `<Node>` (data-type="node") in edit mode. Only `position: static` is permitted to allow css anchor positioning queries to resolve correctly.
+- Don't position a node array itself (`position: relative`, `absolute`, `sticky`) in edit mode. Its gaps and markers are positioned against an ancestor and anchored to the array and its nodes, and a positioned array becomes their containing block. Gaps between nodes still sit in the right place, but the gaps and markers before the first and after the last node can then no longer reach outside the array: they stop at its edges and, where those nodes reach the edges, lie over them. If you need a positioned box around an array, position a wrapper element instead (see [Migration: positioned node arrays](#migration-positioned-node-arrays) for the empty-array placeholder).
 - Never use an `<a>` tag inside a `contenteditable="true"` element, as it will cause unexpected behavior. Make it a `<div>` while editing, and an `<a>` in read-only mode (when `svedit.editable` is `false` ).
 - Avoid adding css `margin` to nodes inside node arrays when using flex or grid layouts. Use `gap` on the container instead. This ensures `NodeGap` and `NodeGapMarkers` render consistently. If you need to add a margin, add it to a child element of Node.
+- Form fields (`<input>`, `<textarea>`, `<select>`) inside the canvas edit themselves: Svedit leaves their beforeinput, composition, copy, cut and paste events alone, in edit and read mode. Wrap them in a `contenteditable="false"` island. Nested `contenteditable` editors are still unsupported in edit mode (see the first bullet), and a field inside a closed shadow root is not recognized in edit mode. The check is exported as `is_form_field_event(event)`.
+- In read mode (`editable` false) Svedit handles no beforeinput or composition events at all, so any editor your node components render in a read-only document works on its own.
+- Copy and cut at a caret (a collapsed text or node selection) or with no selection do nothing: the clipboard keeps its content and the document is unchanged.
+- When a click moves focus from a focusable element inside the canvas (an input, a `<summary>`) back into the text, the caret goes where the user clicked. Focus that returns by keyboard or from a script gets the model selection, as before.
+
+### Mobile editing notes
+
+These platform findings were verified on iOS 26 devices while working on keyboard handling. They explain choices in the library and the demos; keep them in mind before changing either.
+
+- **No `interactive-widget` in the viewport meta.** iOS 26 Safari half-engages `interactive-widget=resizes-content`: on refocus taps it resizes the layout viewport mid-gesture (`innerHeight` 714 → 305 was observed), mangles nested `scrollTop` and blurs the canvas, which closes the keyboard. The demos leave the token out. Without it every browser uses its default: Chrome on Android has defaulted to `resizes-visual` since Chrome 108, like iOS Safari, so the keyboard overlays the layout viewport and only the visual viewport shrinks. The demo toolbars follow the visual viewport on all platforms, and Svedit's virtual keyboard check (`is_virtual_keyboard_active()`, which keeps modifier shortcuts from firing while an on-screen keyboard is open) compares the visual viewport with the layout viewport. With the token, Android shrinks both, so the check could not see the keyboard there (a reading of the code, not yet checked on an Android device).
+- **No CSS keyboard geometry on iOS.** Through iOS 26.5 Safari has no VirtualKeyboard API and no `env(keyboard-inset-height)`. One `visualViewport` `resize` and `scroll` listener is the minimum for UI that docks above the keyboard.
+- **No caret reveal into nested scrollers.** WebKit does not scroll a caret into view inside a nested scroll container. Scrolling at click time corrupts the tap, and delayed or debounced scrolls lose against iOS's own reveal, which runs against transient geometry while the keyboard animates. The `selectionchange` that commits the caret is the safe moment to scroll; never add a delayed scroll.
+- **Safari's browser chrome.** Safari minimizes its bars only when the root document scrolls, and composites only root-document overflow behind its floating bars. `viewport-fit=cover` does not extend the layout viewport, and it makes `env(safe-area-inset-bottom)` span the floating tab bar, so the demos don't use it.
+- **Empty caret rects.** A collapsed range reports an empty `getBoundingClientRect()` in Safari. Svedit's caret reveal measures the neighbouring character instead (at a soft line wrap that can be off by one line, which is fine for a reveal).
 
 ### Keeping stray DOM nodes out of the canvas
 
@@ -2253,7 +2686,7 @@ Without the `of` filter, plain `:nth-child(even)` would count `.node-gap` divs a
 
 ### Node array CSS tokens
 
-`<NodeArrayProperty>` renders a `[data-type="node_array"]` element. Two CSS custom properties control how gaps and carets behave inside it:
+`<NodeArrayProperty>` renders a `[data-type="node_array"]` element. These CSS custom properties control how gaps and carets behave inside it:
 
 **`--row`** — Tell Svedit whether a node array flows horizontally (`1`) or vertically (`0`). Gaps, carets, and markers all switch orientation accordingly. Defaults to `0` on the Svedit canvas. Set it on the node array or an ancestor:
 
@@ -2266,6 +2699,10 @@ Without the `of` filter, plain `:nth-child(even)` would count `.node-gap` divs a
 ```
 
 (Inside scoped styles, reach the node array with `:global(.grid-items)` in Svelte or `:deep(.grid-items)` in Vue.)
+
+A row can run in either direction. Gaps and markers follow `direction: rtl`, `flex-direction: row-reverse` and `flex-wrap: wrap-reverse` with no CSS of their own: each node array measures the direction of its flow once, from its first two nodes when they share a line and from its writing direction otherwise, and places its gaps and markers along it. To tell a wrap from the next node on the same line, Svedit compares the nodes' centres, so start-, centre- and end-aligned wrapping rows (`justify-content`) and rows of overlapping nodes (a fanned deck) are placed correctly. Two known limits: a node that starts and ends inside the node before it reads as a wrap, and a `flex-direction: row-reverse` row whose first two nodes do not share a line (a single node, or the second wrapped onto another line) runs the way its writing direction does (`direction`), so its gaps are mirrored until a second node joins the first one's line.
+
+The flow is measured by a hidden element, `<div class="svedit-array-flow">`, that a node array renders as its first child while editing, as long as its owning node is near the viewport or holds the selection. It is absolutely positioned, so it is no flex or grid item and takes no space, but selectors such as `> :first-child` see it (they already saw a node gap before).
 
 **`--node-caret-boundary`** — Edge gaps (before the first node, after the last) extend outward beyond the container to enlarge their click target. If the node array has neighboring elements (e.g. a preceding node or surrounding UI), the outward extension can overlap them:
 
@@ -2329,12 +2766,130 @@ For per-axis control, use `--node-caret-boundary-x` (left/right) and `--node-car
 }
 ```
 
+**`--node-caret-extent`** — Across the flow axis (left and right in a column, top and bottom in a row) a gap and its marker span the node they belong to. Set `--node-caret-extent` to the `anchor-name` of another element to span that element's edges instead. A table whose rows are node arrays of cells names its frame, so the column gaps of every row run through the whole table:
+
+```css
+.table-frame {
+	anchor-name: --table;
+}
+.table-frame .cells {
+	--row: 1;
+	--node-caret-extent: --table;
+}
+```
+
+Set it on the node array (or on the node that owns it, with a class selector). `<Node>` resets it on every node, so an array nested inside a cell (a column of paragraphs) keeps spanning its own nodes. Along the flow nothing changes: gaps still sit between the cells. The named element must not be the gaps' containing block (do not give it `position: relative`); an in-flow wrapper inside the editor works.
+
+**`--svedit-depth`** — Read-only. The nesting level of a node array, counted by Svedit in CSS: 0 on the document's top-level array, one more on each array nested inside a node. The gap chrome stacks by it (see below). Read it in your own rules too, for example to tint nested arrays while editing.
+
+**`--node-caret-gap-z-index`** and **`--node-caret-marker-z-index`** — The stacking level of the gap hit areas (default 1) and of the markers (default 2). Svedit adds the array's `--svedit-depth` to both, so the gaps of a nested array lie above those of the arrays around it. A node that lifts itself above its siblings (the focused card of a fanned deck) has to stay below the gap hit areas of its array, or the gap on its seam cannot be clicked. Raise the two tokens on that array if the node needs more room.
+
+**`--node-caret-thickness`** — The thickness of the node caret (1px). Svedit declares it on `.svedit-canvas` (in the `svedit-defaults` cascade layer), so a value set on `:root` or any other ancestor of the canvas does not reach the gaps. Override it on `.svedit-canvas` or below:
+
+```css
+.svedit-canvas {
+	--node-caret-thickness: 2px;
+}
+```
+
+The other `--node-caret-*` tokens (colours, the edge gap, the minimum gap size, insets, the blink) have no declared default. They are read with a fallback and can be set on any ancestor; the full list is at the top of the `NodeGapMarkers` styles in each binding.
+
+### Anchor names
+
+Every node has a name that is unique in the document: its id, or `<id>__<k>` for a node the document references more than once, where the first copy in reading order keeps the bare id and later copies count from 1 (`node_key_of(session, path)`). A name does not change when nodes are inserted or removed elsewhere, which a path does, so the names are what the DOM carries:
+
+| Element                 | Carries                                          | Helper                                |
+| ----------------------- | ------------------------------------------------ | ------------------------------------- |
+| Node                    | `id="<name>"`, `anchor-name: --n-<name>`         | `node_anchor_name(session, path)`     |
+| Text or custom property | `anchor-name: --p-<name>__<property>`            | `property_anchor_name(session, path)` |
+| Node array              | `data-array-id="<name>__<property>"`, `--a-<id>` | `array_anchor_name(session, path)`    |
+
+Nodes and properties carry their anchor name only while they are near the viewport or hold the selection, since every anchor name costs each layout pass. Node ids must not contain `__`, which separates the parts of a name, or end with an underscore, and property names must start with a letter (see [Node IDs](#node-ids)); a document or schema that breaks these rules is rejected when it is validated. So a name splits at its first `__`, and since a property name cannot be a number, `<id>__<k>` is never the name of a property.
+
+> **Breaking change.** No element carries a path any more, and the path-based anchor names are gone. See "No paths in the DOM" under [Other changes](#other-changes).
+
+### Moving a node's anchor
+
+Gaps, markers, the node caret and the selection outline position themselves against a node's anchor name (see [Anchor names](#anchor-names)), which they reference by name only. `<Node>` passes it as the inherited custom property `--node-anchor` and applies it with a zero-specificity rule, `anchor-name: var(--node-anchor)`. A node component can therefore move this reference box to a descendant in plain CSS. Do this when the node's own box is not where it takes part in the flow, for example a tab whose head sits in a strip while its panel spans the whole set:
+
+```css
+.tab {
+	anchor-name: var(--node-box);
+}
+.tab > .tab-head {
+	anchor-name: var(--node-anchor);
+}
+```
+
+The gaps then sit between the heads. `--node-box` (`--box-<name>`) names the node element itself; it is applied only where a component asks for it, as above, because every anchor name costs the browser work on each layout pass. Use it as a `--node-caret-extent` target or to anchor your own overlays to the whole node.
+
+Things to know:
+
+- Both properties are set only while the node carries its anchor name (near the viewport, holding or surrounding the selection, or one of the first two nodes of its array) and are `none` otherwise, so a far node never borrows its parent's name.
+- The element that takes the reference box must be a plain element of yours. `<TextProperty>` and `<NodeArrayProperty>` carry anchor names of their own, so wrap them in a `<div>` and name that.
+- Like the node itself it should be `position: static`.
+- The selection outline and the node caret follow the reference box. Selecting a tab outlines its head; deleting it still deletes the whole tab.
+
+### Nested arrays while editing
+
+Deeply nested structures put the gaps of many node arrays on one screen. A container without padding puts the edge gaps of its inner array (before the first node, after the last) on the same seam as a gap of the array around it. Svedit keeps the levels apart without help from your components, the same way in all three bindings:
+
+- **Every gap always shows.** An insertion point is there wherever the selection is, in nested arrays too, so the chrome does not come and go with the caret.
+- **A click takes the deepest level under it.** Each gap starts at its own array's edge, so a click lands in the level whose line starts nearest before it: left of a nested list's indentation it is the outer array, right of it the list. An indentation or a padding on a nested container is what lets a click choose.
+- **A nested edge keeps to a narrow band.** Where an enclosing array flows the same way, an edge gap reaches only `--node-caret-nested-edge-gap` (8px) past its node, which leaves the rest of the seam to the gap of the array around it. A row of buttons inside a column is not such an edge and keeps its size. Which way an array flows is read from `--row` in CSS, so a layout that turns from a row into a column at a breakpoint changes sides with it. Its hit area is widened on both sides to the size of the smallest gap between two nodes (16px), so it covers the enclosing array's gap on that seam: along a shared line only the place along the line decides which array a press takes.
+- **Each level has its own dash pattern.** Long dashes on the top-level array, short ones one level in, dots on every level below that. Where an edge line of a nested array lies on the line of the gap around it, it covers that line from where its level begins, in the canvas colour, and starts after a clear 6px gap, so each level's indentation shows on the seam. If a nested array sits on a tinted container, set `--node-caret-canvas-color` to that colour. Indent nested arrays by whole 12px steps and the dashes of all levels line up.
+- **There is no insertion symbol.** A click on a gap places the node caret and inserts nothing, so the line carries no plus that would promise an insert; a node gap tool (such as an insert button) is the place for that.
+- **Clicking again steps one level out.** A second click on the same spot reaches the gap below. Escape selects the parent (`SelectParentCommand`). The arrow keys walk the positions where levels meet, one level per press, when you bind `LevelStepCommand` as the demos do (see [Built-in document commands](#built-in-document-commands)).
+- **An empty array always shows its placeholder**, since that is its only way in.
+
+Dashed lines share one colour in every state, `--editing-stroke` (the text colour at 25% by default), and the position holding the node caret takes the editing colour. There is no hover state. The pointer over a gap is the arrow, as over an empty array's placeholder.
+
+### Overlapping nodes
+
+Nodes that overlap in a row or a column (a fanned deck of cards, shingled sheets) leave no whitespace for a gap. The gap and its marker then sit on the seam one sees: the leading edge of the next node, which is painted over the previous one. Lift the node that holds the selection, and selected nodes, above their siblings, and Svedit moves the seam after a lifted node to that node's trailing edge:
+
+```css
+.deck {
+	--row: 1;
+	display: flex;
+	--node-caret-gap-z-index: 2;
+	--node-caret-marker-z-index: 3;
+}
+.deck > .card:is([data-holds-selection], [data-selected]) {
+	z-index: 1;
+}
+```
+
+Nodes are `position: static`, so `z-index` applies to them only as flex or grid items, which the nodes of such an array are. A gap's hit area is stacked at `--node-caret-gap-z-index` (1 by default) plus the array's `--svedit-depth`, which is 0 in a top-level array. A node lifted to the same level is painted over the gap before it, since it comes later in the DOM, and that gap can then not be clicked where the two overlap. Keep the lift below the hit areas: raise the two tokens on the array, as above, or lift by less than the array's hit areas have.
+
+Svedit places the seam by these two attributes, so lift exactly them, and give every selected node the same lift: of two selected neighbours the later one is painted on top.
+
+### Gap and marker class names
+
+The gap chrome is yours to style, and these class names are stable across the bindings:
+
+- `.node-gap` carries `gap-before` (the gap before the first node) or `gap-after`, plus `last` on the gap after the last node and `empty` for the only gap of an empty array. Its hit area is the `.svedit-selectable` inside it.
+- `.gap-marker` carries `gap-mid`, `gap-edge` or `gap-empty`, plus `first` and `last` by its position (the marker before the first node, after the last; an empty array's marker carries both) and `active` on the marker that holds the node caret.
+
+A layout where position carries the meaning (a pinboard that places children in cells, a canvas that places them at coordinates) usually wants no gaps and owns insertion itself. Hide the gaps and markers between and around the nodes and render your own targets, which run the same transactions an inserter runs:
+
+```css
+.pinboard > .node-gap .svedit-selectable,
+.pinboard > .gap-marker:not(.gap-empty) {
+	display: none;
+}
+```
+
+An empty array keeps its placeholder this way: its hit area lies inside `.empty-node-placeholder`, which the first selector does not reach, and `.gap-marker.gap-empty` draws its dashed outline. To keep an append point too, leave out the last gap: `.pinboard > .node-gap:not(.gap-after.last) .svedit-selectable` and `.pinboard > .gap-marker:not(.gap-empty, .gap-edge.last)`.
+
+The markers are always direct children of the array. A gap is one too, unless a mark wraps its node (an array with `mark_types`): that gap is a child of the mark's element, so add a selector for it.
+
 ### Styles
 
-The CSS classes Svedit adds are the same in all bindings: `svedit`, `svedit-canvas`, `svedit-selectable` on the editor, `node-<type>` plus the mark/annotation range classes on every node wrapper, `node-gap`, and the `[data-type]`/`[data-path]` attributes. How you write your own component styles differs:
+The CSS classes Svedit adds are the same in all bindings: `svedit`, `svedit-canvas`, `svedit-selectable` on the editor, `node-<type>` plus the mark/annotation range classes on every node wrapper, `node-gap`, and the `[data-type]`, `[data-node-id]` and `[data-array-id]` attributes. How you write your own component styles differs:
 
 - **Svelte:** `<style>` blocks are scoped per component; use `:global(...)` to reach into Svedit's markup.
-- **React:** there are no scoped styles. Each component imports a colocated `.css` file, and selectors are qualified with a component-specific class (for example `.node-paragraph > .text`). The `node-<type>` class that `<Node>` adds is the natural hook for this.
+- **React:** there are no scoped styles. Each component imports a colocated `.css` file, and selectors are qualified with a component-specific class (for example `.node-heading_1 > .text`). The `node-<type>` class that `<Node>` adds is the natural hook for this.
 - **Vue:** `<style scoped>` adds a `data-v-*` attribute to the last compound selector; use `:deep(...)` where Svelte would use a trailing `:global()`, and an unscoped `<style>` block for rules that must be global. The library's toolbar styles are global because the toolbar's reusable snippets are functional components, which don't carry the parent's scope id.
 
 ## Framework differences at a glance
@@ -2357,6 +2912,99 @@ Everything about the document, schema, session, transactions, transforms, comman
 | Memoized derived command state | `$derived` field                          | `derived(session, fn)` behind a getter                                 | `computed` behind a getter                                |
 | Waiting for the DOM            | `tick()`                                  | next task (`await new Promise((r) => setTimeout(r, 0))`)               | `nextTick()`                                              |
 | DOM pitfalls in the canvas     | reference implementation                  | `{' '}` / same-line text becomes a text node                           | comments in dev, `v-if`/`v-for`/`<slot>` fragment anchors |
+
+## Upgrading from 0.16
+
+Most additions are opt-in. These changes can affect an existing app:
+
+### Migration: positioned node arrays
+
+Earlier versions of the demos put `position: relative` on a node array whose empty placeholder is `position: absolute`, and apps copied that pattern. Move that `position: relative` to a wrapper element around the array. While the array is empty both work the same; but a positioned array that holds nodes (for example when the rule is not limited to the empty state) keeps the gaps and markers before its first and after its last node inside its own box, where they can lie over those nodes. The demo's `Story` wraps its buttons this way:
+
+<details open>
+<summary>Svelte</summary>
+
+```svelte
+<div class="buttons-wrap" class:empty={!has_buttons}>
+	<NodeArrayProperty class="buttons{has_buttons ? '' : ' empty'}" path={[...path, 'buttons']} />
+</div>
+
+<style>
+	.buttons-wrap.empty {
+		position: relative;
+	}
+	.buttons-wrap :global(.buttons.empty .empty-node-placeholder) {
+		position: absolute;
+	}
+</style>
+```
+
+</details>
+
+<details>
+<summary>React</summary>
+
+```jsx
+<div className={`buttons-wrap${has_buttons ? '' : ' empty'}`}>
+	<NodeArrayProperty
+		className={`buttons${has_buttons ? '' : ' empty'}`}
+		path={[...path, 'buttons']}
+	/>
+</div>
+```
+
+```css
+.story .buttons-wrap.empty {
+	position: relative;
+}
+.story .buttons.empty .empty-node-placeholder {
+	position: absolute;
+}
+```
+
+</details>
+
+<details>
+<summary>Vue</summary>
+
+```vue
+<template>
+	<div class="buttons-wrap" :class="{ empty: !has_buttons }">
+		<NodeArrayProperty :class="['buttons', { empty: !has_buttons }]" :path="[...path, 'buttons']" />
+	</div>
+</template>
+
+<style scoped>
+.buttons-wrap.empty {
+	position: relative;
+}
+.buttons-wrap :deep(.buttons.empty .empty-node-placeholder) {
+	position: absolute;
+}
+</style>
+```
+
+</details>
+
+### Other changes
+
+- **The editor is the containing block of its overlays.** `.svedit` is now `position: relative`. Absolutely positioned overlays inside it resolve their insets and position fallbacks against the editor's box instead of the viewport, and scroll with it in a scrolling pane. Use `position: fixed` for an overlay that should stay relative to the viewport (see the `overlays` entry under [Config](#config)).
+- **No paths in the DOM.** `data-path`, `data-gap-array-path` and `data-gap-offset` are removed without a deprecation period, and so are the path-based anchor names (`--<serialized path>`). Rewriting them on every element after an insert is what made editing at the top of a large document slow. Use `context.path_of(element)` and `context.element_at(path)` (see [DOM access in commands](#dom-access-in-commands)) instead of reading or querying the attributes, and the helpers under [Anchor names](#anchor-names) for anchor names.
+- **Custom gap components register their element.** A custom `node_gap` or `node_gap_markers` component that rendered `data-gap-array-path` and `data-gap-offset` now calls `register_gap` or `register_marker` on the editor context's `dom_index` (see `system_components` under [Config](#config)). Without that the editor cannot place a node caret in it.
+- **`warn_duplicate_paths` is removed** from the core exports. The editor itself warns when one path is rendered twice.
+- **The node caret.** The node caret is 1px thick and has no halo (set `--node-caret-shadow` to bring one back).
+- **The caret thickness is declared on the canvas.** `--node-caret-thickness` is declared on `.svedit-canvas`. A value set on `:root` no longer reaches the canvas: override it on `.svedit-canvas` (see [Node array CSS tokens](#node-array-css-tokens)).
+- **Nested edge gaps keep to a narrow band.** The gaps before the first and after the last node of an array nested in an array that flows the same way reach 8px past their node (`--node-caret-nested-edge-gap`) where they reached `--node-caret-edge-gap` (see [Nested arrays while editing](#nested-arrays-while-editing)).
+- **The insertion symbol is removed, and each level has a dash pattern.** The plus on a gap's dashed line is gone, with its tokens `--node-caret-symbol-mask`, `--node-caret-symbol-size`, `--node-caret-symbol-gap`, `--node-caret-symbol-bg` and `--node-caret-symbol-stroke`: a click places the node caret and inserts nothing, and a node gap tool offers the insert. Gap lines take one of three dash patterns by nesting depth: long dashes on the top-level array, short ones one level in, dots below that.
+- **Pressing a gap again steps one level out.** A second press on the same spot reaches the gap of the next array out, where it used to take turns between all overlapping gaps for as long as the page lived.
+- **The cursor over a gap is the arrow.** It was the pointer, over gaps and over an empty array's placeholder.
+- **A hidden first child in node arrays.** While editing, a node array near the viewport or around the selection renders `<div class="svedit-array-flow">` as its first child (see [Node array CSS tokens](#node-array-css-tokens)).
+- **Splice ops.** History entries and change events can contain `splice` ops. Hosts that read the ops in `session.history` or `on_change` must handle them, or replay them with `apply_ops` (see [Splice ops](#splice-ops)).
+- **Inserters are optional.** `break_text_node` and `insert_default_node` used to throw `No inserter function available for node type '…'` when the target type had no inserter. They now build the node from schema defaults. `insert_default_node` in an array without a default type now returns `false` with a warning instead of throwing.
+- **Schema checks.** `validate_document_schema` rejects mark and annotation types in `node_types`, and `validate_document` rejects reference cycles. Documents that relied on either no longer load.
+- **Stricter ids and property names.** A node id must not end with an underscore, and a schema property name must not start with one (see [Node IDs](#node-ids)). `validate_document` and `validate_document_schema` reject documents and schemas that break these rules, and so does the `Session` constructor: rename such ids and properties before loading. A `generate_id` whose alphabet contains `_` must not return an id that ends with it.
+- **Anchor names in React and Vue.** Like Svelte, the React and Vue editors now name nodes, properties and node arrays only near the viewport or around the selection. Overlays that anchored to a far node by name find no anchor; anchor them to the selection (see the `overlays` entry under [Config](#config)).
+- **Dev reload hold.** In `vite dev` an editor with edits now holds hot updates until you reload (see [Edits survive code changes in development](#edits-survive-code-changes-in-development)); opt out with `hold_dev_reloads: false`.
 
 ## Developing Svedit
 
@@ -2397,9 +3045,11 @@ pnpm dev:svelte     # http://localhost:5173/
 pnpm dev:react      # http://localhost:5173/react/
 pnpm dev:vue        # http://localhost:5173/vue/
 pnpm check          # type-check all packages
-pnpm lint           # prettier + eslint, all packages, plus pnpm lint:styles
+pnpm lint           # prettier + eslint, all packages, plus pnpm lint:styles, lint:css-values and lint:row-resets
 pnpm lint:styles    # fails if a component's styles drifted apart between the bindings
-pnpm test           # the core and the three binding suites in headless Chromium, one package at a time
+pnpm lint:css-values # fails on a comment inside a CSS declaration value in a library style
+pnpm lint:row-resets # fails when the column resets of the gap markers' row quantities are wrong
+pnpm test           # the core and the three binding suites in headless Chromium (plus each binding's server-render test in Node), one package at a time
 pnpm test:headed    # the same with the browser window visible
 pnpm build:lib      # publishable builds into each package's dist/
 pnpm build:site     # the demos, assembled into site/ (see below)
@@ -2423,6 +3073,68 @@ the editor under test. Both commands also work inside a single package.
 
 When changing core behaviour, run all four test suites: a change that is fine for one framework's reactivity
 can break another's.
+
+Each binding also runs a server-rendering test in a second vitest project (`ssr`, a node environment without a DOM, see the package's vitest config). It renders the editor with `svelte/server`, `react-dom/server` or `vue/server-renderer` and checks that the document comes out complete, so code that only works in a browser fails in `pnpm test` instead of only in the prerendered build. `pnpm test`, at the root or in a package, runs it along with the browser suites; `pnpm exec vitest --run --project ssr` inside a binding's package runs it alone.
+
+#### Exercise sweep (opt-in)
+
+The Svelte suite holds an exercise sweep over the demo document (`packages/svelte/src/test/exercise.ts`). At the end of text properties it presses Enter through the keymap, types and deletes through `beforeinput`, and at node carets it presses Enter and deletes single nodes, undoing each step. After every step it checks the rendered view against the model (ids, paths, gaps, text, anchor names), the focused property and DOM caret against the selection, and fails on console errors or `[svedit]` warnings.
+
+That sweep over the whole demo document is skipped unless `VITE_EXERCISE` is set. Two smaller runs of the same exercise are part of `pnpm test`: `doc_exercise.svelte.test.ts` (the playground and the demo, one position per structural context) and `lab_exercise.svelte.test.ts` (the perftest lab's document with shared nodes, at every position).
+
+```sh
+# One position per structural context, an array's first and last offsets (about 2s)
+VITE_EXERCISE=1 pnpm --filter svedit exec vitest run --project browser src/test/exercise.svelte.test.ts
+# Every text property and every array offset (about 6s)
+VITE_EXERCISE=every pnpm --filter svedit exec vitest run --project browser src/test/exercise.svelte.test.ts
+```
+
+### Style lints
+
+`pnpm lint:styles` (`scripts/check_style_drift.mjs`) keeps the component styles of the three bindings in sync. Svelte and Vue's scoped rules must match selector for selector. React rules and Vue's unscoped rules are matched to a Svelte rule by their declarations, and their selectors must keep its qualifiers: the same `:not(...)` arguments and pseudo-classes or pseudo-elements, and every class and attribute of the Svelte selector. A hand-qualified selector may add classes, attributes and combinators (for example `[data-type='property'] > .property-selectable`), but it must not drop or change a qualifier. Classes the React port renames on purpose (`.caret` becomes `.svedit-caret`) are listed in the script.
+
+`pnpm lint:css-values` (`scripts/check_css_value_comments.mjs`) fails when a library style source (any `.svelte`, `.vue` or `.css` file under `packages/*/src/lib`) has a comment inside a CSS declaration value, between the declaration's `:` and its `;`. Svelte's CSS parser reads a value up to its `;` without skipping comments, so an apostrophe or a `;` in such a comment breaks apps that compile the library's components with an older Svelte. Put the comment above the declaration and say which branch of a `min()`, `max()` or `calc()` it is about.
+
+### Checking gap chrome changes
+
+`lint:styles` proves that the three copies of the gap chrome CSS read the same. The gap oracle checks what they render: it records the box and about 60 computed paint properties of every gap marker, gap hit area, node caret, selection overlay and empty-array placeholder (including their `::before` and `::after` boxes) over the demo document, at rest and in a few selection states. A value-preserving CSS rewrite leaves a capture identical; a slip shows up as one moved or repainted box.
+
+The capture is opt-in: it runs only when `VITE_ORACLE` names the run, and writes one JSON file per state to `.vitest/oracle/<binding>/<run>/` at the repository root (ignored by git).
+
+```bash
+VITE_ORACLE=before pnpm --filter svedit exec vitest run src/test/oracle_capture.svelte.test.ts
+# make the change
+VITE_ORACLE=after pnpm --filter svedit exec vitest run src/test/oracle_capture.svelte.test.ts
+node scripts/oracle_diff.mjs .vitest/oracle/svelte/before .vitest/oracle/svelte/after
+```
+
+The Svelte capture also records the playground and the nesting lab, to `.vitest/oracle/svelte/<run>-playground/` and `.vitest/oracle/svelte/<run>-lab/`. They hold the layouts the demo has none of: decks, stacks, wrapping rows, a table, arrays nested five deep. Diff each pair of directories on its own.
+
+React and Vue have the same capture over the demo document (`pnpm --filter @svedit/react exec vitest run src/test/oracle_capture.test.ts`, likewise `@svedit/vue`). All three also record the documents of the shared nesting fixture (`packages/demo-shared/src/nesting_fixture.ts`), to `.vitest/oracle/<binding>/<run>-fixture/`. All three use the same document, a 1280x900 viewport, the bundled JetBrains Mono, culling off, transitions and animations off and the brand colours pinned, so captures also compare across bindings: `node scripts/oracle_diff.mjs .vitest/oracle/svelte/main .vitest/oracle/react/main --ignore class`. Pass `--ignore class` there, because the node caret's class differs by design (`caret` in Svelte and Vue, `svedit-caret` in React).
+
+`oracle_diff.mjs` counts the differences by box kind and property (`--detail N` prints examples, `--ignore prop,prop` skips properties) and exits 1 when the captures differ, so it can gate a script. A box is keyed by its array's id (`<owner node id>__<property>`) and its slot among the array's nodes, and a capture records what an anchor points at instead of the anchor's name, so two builds that name their elements differently still compare. Captures depend on the browser's layout engine; compare runs from the same machine and browser. `scripts/gap_oracle.js` also works pasted into a browser console (`__oracle_capture()`, `__oracle_save_base()`, `__oracle_check()`).
+
+### Playground and labs
+
+Four Svelte routes exist for working on the gap chrome. They are not part of the React and Vue demos:
+
+- `/playground`: one block per kind of layout that strains the gap model (tabs, decks, a carousel, a table, a pinboard, a canvas, nested sections, wrapping rows). Add `?nocull` to position every gap on the page at once, which is slow and meant for measuring. The demo at `/` takes `?nocull` too.
+- `/playground/ar`: the same playground in Arabic, right to left, with the wrapping rows' directions swapped.
+- `/lab/nesting`: sections nested six deep with no padding, where the gaps of several levels meet on one line.
+- `/perftest/lab`: one large generated document for timing a single interaction, see [`MEASURING.md`](packages/demo-shared/src/perftest/MEASURING.md).
+
+How the gap chrome works, what it must never do and how to verify a change is in [`docs/insertion-geometry.md`](docs/insertion-geometry.md).
+
+### Measuring how large gap CSS substitutes
+
+A custom property is not evaluated where it is declared: the browser substitutes its text into every declaration that reads it and walks the result on every layout pass. Chains of intermediates multiply, so check an inset's substituted size before trusting a rewrite of the gap CSS. A few thousand characters per inset is the bar.
+
+```sh
+node scripts/css_expand.mjs packages/svelte/src/lib/NodeGap.svelte \
+  packages/svelte/src/lib/NodeGapMarkers.svelte gap-marker gap-mid -- left right --max 5000
+```
+
+Pass every file whose rules apply to the element: they are read in the order given, as one style sheet. A marker's insets are declared in `NodeGap.svelte` and its `--_near` and `--_far` in `NodeGapMarkers.svelte`, so either file alone fails or under-reports. The classes name the element; every rule that applies to them contributes its declarations (by importance, specificity and order). A rule inside `@container style(--name: value)` counts only when `--define` gives that name that value, so a column's insets are read with `--define --row=0` and a row's without it. Pass `START END` after a single file to read only a line range, which you need when a file states a property once per `@media` or size `@container` condition, because those conditions are ignored. Names the rules do not define (inline style variables, inherited properties) are listed as unresolved and expand to their fallback or `0`; give them values with `--define --name=value`. Selector lists inside `:is()`, `:where()`, `:global()` and `:deep()` count as alternatives, as in a top-level list. `--max N` exits 1 when an expansion is longer than N characters or when no matching rule declares a property, so a selector the script cannot match never passes, `--json` prints one object per property, and `--wrap` puts each substitution in parentheses. The script is a development aid and not part of `pnpm lint`.
 
 ### Publishing
 
@@ -2465,7 +3177,8 @@ Compare production builds only: run `pnpm build:site && pnpm preview:site` and o
 `pnpm perftest` for a headless run that prints a Markdown table (options: `--nodes 200,1000`,
 `--rounds 5`, `--benches type,enter`, `--json results.json`, `--no-build`). The headless run needs
 Playwright's Chromium once: `cd packages/core && pnpm exec playwright install chromium`. The suite lives in
-`packages/demo-shared/src/perftest`.
+`packages/demo-shared/src/perftest`. For measurements outside the suite (layout cost, a single change),
+follow [`MEASURING.md`](packages/demo-shared/src/perftest/MEASURING.md) there.
 
 ### Beyond the README
 

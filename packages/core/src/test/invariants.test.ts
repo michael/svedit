@@ -289,3 +289,37 @@ describe('history entries are immutable', () => {
 		expect(first.ops.length).toBe(1);
 	});
 });
+
+describe('change events are delivered after the transition', () => {
+	it('adds no notification and tracks nothing while delivering', () => {
+		const session = create_test_session();
+		session.selection = title_caret(0);
+		let notifications = 0;
+		session.subscribe(() => (notifications += 1));
+		let events = 0;
+		session.on_change(() => (events += 1));
+
+		const tr = session.tr;
+		tr.insert_text('X');
+		const version_before = session.version;
+		const { keys } = session.store.collect(() => {
+			session.apply(tr);
+			session.undo();
+			session.redo();
+		});
+		expect(events).toBe(3);
+		expect(notifications).toBe(3);
+		expect([...keys]).toEqual([]);
+
+		// The same transitions without a listener bump the version equally
+		const plain = create_test_session();
+		plain.selection = title_caret(0);
+		const plain_tr = plain.tr;
+		plain_tr.insert_text('X');
+		const plain_before = plain.version;
+		plain.apply(plain_tr);
+		plain.undo();
+		plain.redo();
+		expect(session.version - version_before).toBe(plain.version - plain_before);
+	});
+});

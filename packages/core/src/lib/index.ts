@@ -26,8 +26,16 @@ export {
 	validate_document,
 	validate_node,
 	get_referencing_node_ids,
-	root_path
+	op_node_id,
+	root_path,
+	// Insertability of node types (custom inserter or schema defaults)
+	get_default_construction_error,
+	is_node_type_insertable,
+	// Config and schema checks
+	check_config_completeness,
+	validate_config_components
 } from './doc_utils.js';
+export { apply_ops } from './ops.js';
 
 // Command system
 export { default as Command } from './Command.js';
@@ -38,6 +46,7 @@ export { KeyMapper, define_keymap } from './KeyMapper.js';
 
 // Transforms and utilities
 export * from './transforms.js';
+export * from './next_on_enter.js';
 export * from './utils.js';
 
 // Clipboard and DOM selection mapping, for framework bindings
@@ -53,8 +62,21 @@ export {
 	read_target_selection,
 	apply_input,
 	park_dom_selection,
-	warn_duplicate_paths
+	find_adjacent_field,
+	is_node_caret_at_canvas_edge,
+	node_region_selection
 } from './dom_selection.js';
+export { DomIndex, dom_index_of, path_of, gap_of } from './dom_index.js';
+export type { GapPosition } from './dom_index.js';
+export {
+	get_selection_pins,
+	get_anchor_pins,
+	node_selection_marks,
+	selected_keys,
+	selection_endpoint_keys,
+	should_position_gap
+} from './nesting.js';
+export type { GapKind, NodeSelectionMarks, SelectionPin } from './nesting.js';
 
 export type {
 	HtmlPasteConfig,
@@ -69,3 +91,6 @@ export type {
 export { export_text_html } from './html_export.js';
 export type { MarkHtmlExporter } from './html_export.js';
 export { escape_html, safe_html_href } from './html_utils.js';
+
+// Dev reload hold, called by the editors
+export { hold_dev_reloads } from './dev_hold_reloads.js';

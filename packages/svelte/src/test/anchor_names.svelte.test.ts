@@ -13,21 +13,32 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { tick } from 'svelte';
 import { render } from 'vitest-browser-svelte';
 import SveditTest from './testing_components/SveditTest.svelte';
-import { settle, make_paragraph_session } from './test_utils.js';
+import TogglingStory from './testing_components/TogglingStory.svelte';
+import PairNode from './testing_components/PairNode.svelte';
+import Session from '../lib/Session.svelte.js';
+import { pair_schema, pair_document } from '@svedit/demo-shared/src/pair_fixture.js';
+import create_test_session from './create_test_session.js';
+import { settle, make_paragraph_session, make_story_session } from './test_utils.js';
+import { app_config } from '../routes/demo_config.js';
+import {
+	element_at,
+	gap_at,
+	gap_offset_of,
+	marker_at,
+	markers_of
+} from '@svedit/demo-shared/src/test_dom.js';
 
 const COUNT = 80;
 const settle_scroll = () => settle({ rafs: 8, ms: 200 });
 
 const has_anchor = (el: Element | null) =>
-	/anchor-name:\s*--/.test(el?.getAttribute('style') ?? '');
+	/(?:anchor-name|--node-anchor):\s*--/.test(el?.getAttribute('style') ?? '');
 const node_el = (container: HTMLElement, index: number) =>
-	container.querySelector(`[data-path="page_1__body__${index}"][data-type="node"]`);
+	element_at(container, `page_1__body__${index}`, 'node');
 const text_el = (container: HTMLElement, index: number) =>
-	container.querySelector(`[data-path="page_1__body__${index}__content"][data-type="text"]`);
+	element_at(container, `page_1__body__${index}__content`, 'text');
 const gap_el = (container: HTMLElement, offset: number) =>
-	container.querySelector(
-		`.node-gap[data-gap-array-path="page_1__body"][data-gap-offset="${offset}"]`
-	);
+	gap_at(container, 'page_1__body', offset);
 
 /** Whether an element is in view, or clearly far from it (overscan is 500px). */
 function in_view(el: Element | null) {
@@ -41,8 +52,8 @@ function far(el: Element | null) {
 
 /** Indexes of the body nodes currently in view. */
 function nodes_in_view(container: HTMLElement) {
-	const count = container.querySelectorAll(
-		'[data-path^="page_1__body__"][data-type="node"]'
+	const count = element_at(container, 'page_1__body', 'node_array')!.querySelectorAll(
+		':scope > [data-type="node"]'
 	).length;
 	return Array.from({ length: count }, (_, i) => i).filter((i) => in_view(node_el(container, i)));
 }
@@ -109,6 +120,67 @@ describe('Anchor names', () => {
 		// Gap markers measure row gaps with the first two nodes
 		expect(has_anchor(node_el(container, 0))).toBe(true);
 		expect(has_anchor(node_el(container, 1))).toBe(true);
+	});
+
+	it('keep gap markers and the node caret in shape at the tail', async () => {
+		// The outcome the first-two rule protects: with the head culled, the
+		// markers' anchor references must still resolve, or every marker and
+		// the node caret collapse into a sliver
+		const session = make_paragraph_session(COUNT);
+		const { container } = await render(SveditTest, { session });
+		await settle_scroll();
+		window.scrollTo(0, document.documentElement.scrollHeight);
+		await settle_scroll();
+		// Culling took effect (nodes 0 and 1 stay named by design)
+		expect(far(node_el(container, 5))).toBe(true);
+		expect(has_anchor(node_el(container, 5))).toBe(false);
+
+		const markers = markers_of(container, 'page_1__body');
+		expect(markers.length).toBeGreaterThan(1);
+		for (const marker of markers) {
+			const offset = gap_offset_of(marker);
+			expect(marker.getBoundingClientRect().width, `marker ${offset}`).toBeGreaterThan(100);
+			const style = marker.getAttribute('style') ?? '';
+			// A marker names its nodes by their names, which are their element ids
+			const refs = Array.from(style.matchAll(/--_(?:ref|next|f|s):\s*--n-([\w-]+)(?=;)/g));
+			expect(refs.length, `marker ${offset} references`).toBeGreaterThan(0);
+			for (const [, name] of refs) {
+				expect(has_anchor(document.getElementById(name)), `marker ${offset} -> ${name}`).toBe(true);
+			}
+		}
+
+		// The array's flow box reads the first two nodes, which stay named
+		const flow = element_at(container, 'page_1__body', 'node_array')!.querySelector(
+			':scope > .svedit-array-flow'
+		);
+		const flow_refs = Array.from(
+			(flow?.getAttribute('style') ?? '').matchAll(/--_[fs]:\s*--n-([\w-]+)(?=;|$)/g)
+		);
+		expect(flow_refs.length, 'flow box references').toBe(2);
+		// In a column nothing reads it, so it has no box to look up
+		expect(getComputedStyle(flow!).display, 'flow box in a column').toBe('none');
+		for (const [, name] of flow_refs) {
+			expect(has_anchor(document.getElementById(name)), `flow box -> ${name}`).toBe(true);
+		}
+
+		// A mid gap, and the last edge gap (narrowed to the reference gap the
+		// flow box measures from the pair)
+		for (const offset of [COUNT - 1, COUNT]) {
+			session.selection = {
+				type: 'node',
+				path: ['page_1', 'body'],
+				anchor_offset: offset,
+				focus_offset: offset
+			};
+			await settle();
+			const marker = marker_at(container, 'page_1__body', offset);
+			const active = marker?.classList.contains('active') ? marker : null;
+			expect(active, `active marker ${offset}`).not.toBeNull();
+			expect(active!.getBoundingClientRect().width, `active marker ${offset}`).toBeGreaterThan(100);
+			const caret = active!.querySelector('.caret');
+			expect(caret, `caret ${offset}`).not.toBeNull();
+			expect(caret!.getBoundingClientRect().width, `caret ${offset}`).toBeGreaterThan(100);
+		}
 	});
 
 	it('stay on the node holding the selection, wherever it is', async () => {
@@ -249,6 +321,49 @@ describe('Anchor names', () => {
 		}
 	});
 
+	it('are given to the near nodes of a hundred pasted in view, and to no far one, before the next frame', async () => {
+		const session = make_paragraph_session(COUNT);
+		const { container } = await render(SveditTest, { session });
+		await settle();
+		let frames = 0;
+		requestAnimationFrame(() => (frames += 1));
+
+		const ids = Array.from({ length: 100 }, (_, i) => `p_pasted_${i}`);
+		const tr = session.tr;
+		for (const id of ids) {
+			tr.create({ id, type: 'paragraph', content: { content: id, marks: [], annotations: [] } });
+		}
+		const body = session.get(['page_1', 'body']).nodes;
+		tr.set(['page_1', 'body'], {
+			nodes: [...body.slice(0, 2), ...ids, ...body.slice(2)],
+			marks: [],
+			annotations: []
+		});
+		session.apply(tr);
+		await tick();
+		await tick();
+
+		// Only the first and last pasted node start near, beside a near
+		// neighbor. The measurement that follows the update flags the others
+		// in view before anything is painted, and names no node of the run
+		// that is far, which starting the whole run near would do a hundred
+		// times over.
+		expect(frames).toBe(0);
+		const pasted = Array.from({ length: 100 }, (_, i) => i + 2);
+		const visible = pasted.filter((i) => in_view(node_el(container, i)));
+		const distant = pasted.filter((i) => far(node_el(container, i)));
+		expect(visible.length).toBeGreaterThan(2);
+		expect(distant.length).toBeGreaterThan(10);
+		for (const i of visible) {
+			expect(has_anchor(node_el(container, i)), `node ${i}`).toBe(true);
+			expect(gap_el(container, i)?.classList.contains('positioned'), `gap ${i}`).toBe(true);
+		}
+		for (const i of distant) {
+			expect(has_anchor(node_el(container, i)), `node ${i}`).toBe(false);
+			expect(gap_el(container, i)?.classList.contains('positioned'), `gap ${i}`).toBe(false);
+		}
+	});
+
 	it('are not given to nodes inserted far from the viewport', async () => {
 		const session = make_paragraph_session(COUNT);
 		const { container } = await render(SveditTest, { session });
@@ -316,5 +431,201 @@ describe('Anchor names', () => {
 		expect(has_anchor(node_el(container, last))).toBe(true);
 		expect(has_anchor(text_el(container, last))).toBe(true);
 		expect(gap_el(container, last)?.classList.contains('positioned')).toBe(true);
+	});
+
+	it('renders the gap marker of a node split in view once', async () => {
+		const session = make_paragraph_session(COUNT);
+		const { container } = await render(SveditTest, { session });
+		await settle_scroll();
+		session.selection = {
+			type: 'text',
+			path: ['page_1', 'body', 1, 'content'],
+			anchor_offset: 10,
+			focus_offset: 10
+		};
+		await settle_scroll();
+		const added: Node[] = [];
+		const observer = new MutationObserver((records) => {
+			for (const record of records) added.push(...record.addedNodes);
+		});
+		observer.observe(container, { subtree: true, childList: true });
+		session.commands.break_text_node.execute();
+		await settle_scroll();
+		observer.disconnect();
+		// The new node is near from its first render, so the marker of its gap
+		// is rendered with it. A second one would be a second render of the
+		// markers, after the new node was measured.
+		const markers = added.filter(
+			(node) => node instanceof Element && node.classList.contains('gap-marker')
+		);
+		expect(markers.length).toBe(1);
+		expect(gap_el(container, 2)?.classList.contains('positioned')).toBe(true);
+	});
+});
+
+describe('A node selection over a long array', () => {
+	beforeEach(() => {
+		window.scrollTo(0, 0);
+	});
+
+	it('marks every selected node, and names the near ones and both of its ends', async () => {
+		const LONG = 400;
+		const session = make_paragraph_session(LONG);
+		const { container } = await render(SveditTest, { session });
+		await settle_scroll();
+		session.selection = {
+			type: 'node',
+			path: ['page_1', 'body'],
+			anchor_offset: 0,
+			focus_offset: LONG
+		};
+		await settle_scroll();
+		const selected = (index: number) => node_el(container, index)!.hasAttribute('data-selected');
+		// Near or far: a consumer's CSS reads the attribute of a node off screen too
+		for (let index = 0; index < LONG; index++) expect(selected(index), `node ${index}`).toBe(true);
+		// The last node ends the selection, and is named wherever it is
+		expect(far(node_el(container, LONG - 1))).toBe(true);
+		expect(has_anchor(node_el(container, LONG - 1))).toBe(true);
+		// A selected node between the ends is named only near the viewport
+		expect(far(node_el(container, 200))).toBe(true);
+		expect(has_anchor(node_el(container, 200))).toBe(false);
+		// The gaps at both ends keep their box
+		expect(gap_el(container, 0)?.classList.contains('selection-endpoint')).toBe(true);
+		expect(gap_el(container, LONG)?.classList.contains('selection-endpoint')).toBe(true);
+		expect(gap_el(container, 200)?.classList.contains('selection-endpoint')).toBe(false);
+		// A selection that shrinks leaves the nodes it no longer holds
+		session.selection = {
+			type: 'node',
+			path: ['page_1', 'body'],
+			anchor_offset: 201,
+			focus_offset: 203
+		};
+		await settle_scroll();
+		expect(selected(200)).toBe(false);
+		expect(selected(201)).toBe(true);
+		expect(selected(202)).toBe(true);
+		expect(selected(203)).toBe(false);
+		expect(gap_el(container, 0)?.classList.contains('selection-endpoint')).toBe(false);
+		expect(gap_el(container, 201)?.classList.contains('selection-endpoint')).toBe(true);
+		expect(gap_el(container, 203)?.classList.contains('selection-endpoint')).toBe(true);
+		for (let index = 0; index < LONG; index++)
+			expect(selected(index), `node ${index}`).toBe(index === 201 || index === 202);
+		// A selection that leaves the array leaves no node marked
+		session.selection = {
+			type: 'text',
+			path: ['page_1', 'body', 2, 'content'],
+			anchor_offset: 0,
+			focus_offset: 0
+		};
+		await settle_scroll();
+		expect(container.querySelectorAll('[data-selected]').length).toBe(0);
+	});
+});
+
+describe('A node array put back into the page', () => {
+	it('carries the node selection it lies in', async () => {
+		const session = make_story_session(6, {
+			node_components: { ...app_config.node_components, story: TogglingStory }
+		});
+		const { container } = await render(SveditTest, { session });
+		await settle();
+		session.selection = {
+			type: 'node',
+			path: ['page_1', 'body', 0, 'buttons'],
+			anchor_offset: 1,
+			focus_offset: 4
+		};
+		await settle();
+		const marks = () => [
+			container.querySelectorAll('[data-type="node"][data-selected]').length,
+			container.querySelectorAll('.node-gap.selection-endpoint').length
+		];
+		expect(marks()).toEqual([3, 2]);
+		const toggle = container.querySelector<HTMLElement>('.toggle')!;
+		toggle.click();
+		await settle();
+		expect(marks()).toEqual([0, 0]);
+		// The selection did not change, so the array is told nothing on its way back
+		toggle.click();
+		await settle();
+		expect(marks()).toEqual([3, 2]);
+	});
+});
+
+describe('A node selection that moves between arrays', () => {
+	const marks = (container: HTMLElement, array_id: string) => [
+		Array.from(
+			container.querySelectorAll(
+				`[data-array-id="${array_id}"] > [data-type="node"][data-selected]`
+			),
+			(el) => el.id
+		),
+		container.querySelectorAll(`[data-array-id="${array_id}"] > .node-gap.selection-endpoint`)
+			.length
+	];
+
+	it('leaves no mark in the other copy of a shared node', async () => {
+		const session = create_test_session();
+		const { container } = await render(SveditTest, { session });
+		await settle();
+		// The story is in the body twice, each copy with its own array of one button
+		const select = (copy: number) => {
+			session.selection = {
+				type: 'node',
+				path: ['page_1', 'body', copy, 'buttons'],
+				anchor_offset: 0,
+				focus_offset: 1
+			};
+		};
+		select(1);
+		await settle();
+		expect(marks(container, 'story_1__buttons')).toEqual([[], 0]);
+		expect(marks(container, 'story_1__1__buttons')).toEqual([['button_1__1'], 2]);
+		select(0);
+		await settle();
+		expect(marks(container, 'story_1__buttons')).toEqual([['button_1'], 2]);
+		expect(marks(container, 'story_1__1__buttons')).toEqual([[], 0]);
+		session.selection = {
+			type: 'text',
+			path: ['page_1', 'body', 0, 'title'],
+			anchor_offset: 0,
+			focus_offset: 0
+		};
+		await settle();
+		expect(marks(container, 'story_1__buttons')).toEqual([[], 0]);
+		expect(marks(container, 'story_1__1__buttons')).toEqual([[], 0]);
+	});
+
+	it('leaves no mark in the other array of one node', async () => {
+		const session = new Session(
+			pair_schema,
+			pair_document() as never,
+			{
+				...app_config,
+				node_components: { ...app_config.node_components, pair: PairNode }
+			} as never
+		);
+		const { container } = await render(SveditTest, { session });
+		await settle();
+		const select = (property: string) => {
+			session.selection = {
+				type: 'node',
+				path: ['page_1', 'body', 0, property],
+				anchor_offset: 0,
+				focus_offset: 2
+			};
+		};
+		select('second');
+		await settle();
+		expect(marks(container, 'pair_1__first')).toEqual([[], 0]);
+		expect(marks(container, 'pair_1__second')).toEqual([['b_0', 'b_1'], 2]);
+		select('first');
+		await settle();
+		expect(marks(container, 'pair_1__first')).toEqual([['a_0', 'a_1'], 2]);
+		expect(marks(container, 'pair_1__second')).toEqual([[], 0]);
+		session.selection = null;
+		await settle();
+		expect(marks(container, 'pair_1__first')).toEqual([[], 0]);
+		expect(marks(container, 'pair_1__second')).toEqual([[], 0]);
 	});
 });

@@ -155,3 +155,65 @@ describe('Session assignments', () => {
 		expect(() => (session.selection = selection)).toThrow();
 	});
 });
+
+describe('Store.subscribe_key', () => {
+	it('wakes a listener only for changes of its key', () => {
+		const store = new Store();
+		const calls: string[][] = [];
+		store.subscribe_key('a', (keys) => calls.push([...keys]));
+		store.notify('b');
+		store.notify('a');
+		store.batch(() => {
+			store.notify('a');
+			store.notify('c');
+		});
+		expect(calls).toEqual([['a'], ['a', 'c']]);
+	});
+
+	it('keeps several listeners of one key apart and unsubscribes each', () => {
+		const store = new Store();
+		const calls: string[] = [];
+		const first = () => calls.push('first');
+		const second = () => calls.push('second');
+		const unsubscribe_first = store.subscribe_key('a', first);
+		store.subscribe_key('a', second);
+		store.notify('a');
+		unsubscribe_first();
+		store.notify('a');
+		store.unsubscribe_key('a', second);
+		store.notify('a');
+		expect(calls).toEqual(['first', 'second', 'second']);
+	});
+
+	it('runs a listener once per flush, however many of its keys changed', () => {
+		const store = new Store();
+		let calls = 0;
+		const listener = () => (calls += 1);
+		store.subscribe_key('a', listener);
+		store.subscribe_key('b', listener);
+		store.subscribe(listener);
+		store.batch(() => {
+			store.notify('a');
+			store.notify('b');
+		});
+		expect(calls).toBe(1);
+	});
+
+	it('runs the listeners due at the start of a flush, after the plain subscribers', () => {
+		const store = new Store();
+		const calls: string[] = [];
+		const late = () => calls.push('late');
+		const second = () => calls.push('second');
+		store.subscribe_key('a', () => {
+			calls.push('first');
+			// Due already, so it still runs in this flush
+			store.unsubscribe_key('a', second);
+			// Not due yet, so it waits for the next flush
+			store.subscribe_key('a', late);
+		});
+		store.subscribe_key('a', second);
+		store.subscribe(() => calls.push('plain'));
+		store.notify('a');
+		expect(calls).toEqual(['plain', 'first', 'second']);
+	});
+});

@@ -1,5 +1,5 @@
 import { Session as CoreSession } from '@svedit/core';
-import type { Document, DocumentSchema, Selection, SessionConfig } from '@svedit/core';
+import type { Document, DocumentSchema, SessionConfig, SessionOptions } from '@svedit/core';
 import { create_tracker } from './reactivity.svelte.js';
 
 /**
@@ -13,13 +13,14 @@ export default class Session<S extends DocumentSchema = DocumentSchema> extends 
 	 * @param schema - The document schema
 	 * @param doc - The document
 	 * @param config - configuration object
-	 * @param options - Optional settings (e.g. initial selection state)
+	 * @param options - Optional settings: the initial selection, the history
+	 *   limit and spill callback (see `SessionOptions`)
 	 */
 	constructor(
 		schema: S,
 		doc: Document,
 		config: SessionConfig,
-		options: { selection?: Selection | null } = {}
+		options: Omit<SessionOptions, 'tracker'> = {}
 	) {
 		super(schema, doc, config, { ...options, tracker: create_tracker() });
 	}

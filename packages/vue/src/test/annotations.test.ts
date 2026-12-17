@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { render } from 'vitest-browser-vue';
 import { nextTick as tick } from 'vue';
 import create_test_session from './create_test_session.js';
@@ -8,6 +8,7 @@ import { ToggleMarkCommand, ToggleAnnotationCommand } from '@svedit/core';
 import SveditTest from './testing_components/SveditTest.vue';
 import Section from './testing_components/Section.vue';
 import AnnotationAwareNode from './testing_components/AnnotationAwareNode.vue';
+import { element_at } from '@svedit/demo-shared/src/test_dom.js';
 
 function create_annotation_session() {
 	const session = create_test_session();
@@ -253,28 +254,47 @@ describe('mark toggle selection semantics', () => {
 });
 
 describe('annotation toggle selection semantics', () => {
+	/** Scrolls the page past the editor, so the title is above the window. */
+	function scroll_title_away() {
+		const spacer = document.createElement('div');
+		spacer.style.height = '5000px';
+		document.body.append(spacer);
+		window.scrollTo(0, document.documentElement.scrollHeight);
+		return spacer;
+	}
+
+	function title_in_window(container: HTMLElement) {
+		const r = element_at(container, 'page_1__body__0__title', 'text')!.getBoundingClientRect();
+		return r.top >= 0 && r.bottom <= window.innerHeight;
+	}
+
+	// Scroll positions, not a scrollIntoView spy: the caret reveal scrolls
+	// by offsets, which a spy would not see
 	it('restores an unchanged text selection without scrolling after an annotation toggle', async () => {
 		const session = create_annotation_session();
 		const { container } = await render(SveditTest, { props: { session } });
 		await tick();
 		const canvas = container.querySelector('.svedit-canvas') as HTMLElement;
-		const scroll_into_view = vi.spyOn(Element.prototype, 'scrollIntoView');
+		canvas.focus({ preventScroll: true });
+		session.selection = rendered_title_selection(0, 5);
+		await tick();
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		const spacer = scroll_title_away();
 
 		try {
-			canvas.focus();
-			session.selection = rendered_title_selection(0, 5);
-			await tick();
 			await new Promise((resolve) => setTimeout(resolve, 10));
-			scroll_into_view.mockClear();
+			expect(title_in_window(container)).toBe(false);
+			const scroll_before = window.scrollY;
 
 			session.apply(session.tr.toggle_annotation('comment'));
 			await tick();
 			await new Promise((resolve) => setTimeout(resolve, 10));
 
 			expect(window.getSelection()?.toString()).toBe('First');
-			expect(scroll_into_view).not.toHaveBeenCalled();
+			expect(window.scrollY).toBe(scroll_before);
 		} finally {
-			scroll_into_view.mockRestore();
+			spacer.remove();
+			window.scrollTo(0, 0);
 		}
 	});
 
@@ -283,23 +303,25 @@ describe('annotation toggle selection semantics', () => {
 		const { container } = await render(SveditTest, { props: { session } });
 		await tick();
 		const canvas = container.querySelector('.svedit-canvas') as HTMLElement;
-		const scroll_into_view = vi.spyOn(Element.prototype, 'scrollIntoView');
+		canvas.focus({ preventScroll: true });
+		session.selection = rendered_title_selection(0, 5);
+		await tick();
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		const spacer = scroll_title_away();
 
 		try {
-			canvas.focus();
-			session.selection = rendered_title_selection(0, 5);
-			await tick();
 			await new Promise((resolve) => setTimeout(resolve, 10));
-			scroll_into_view.mockClear();
+			expect(title_in_window(container)).toBe(false);
 
 			session.selection = rendered_title_selection(6, 11);
 			await tick();
 			await new Promise((resolve) => setTimeout(resolve, 10));
 
 			expect(window.getSelection()?.toString()).toBe('story');
-			expect(scroll_into_view).toHaveBeenCalledOnce();
+			expect(title_in_window(container)).toBe(true);
 		} finally {
-			scroll_into_view.mockRestore();
+			spacer.remove();
+			window.scrollTo(0, 0);
 		}
 	});
 

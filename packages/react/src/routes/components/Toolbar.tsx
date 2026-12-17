@@ -1,5 +1,11 @@
 import { useEffect, useState } from 'react';
-import { serialize_path, useVersion } from '@svedit/react';
+import {
+	node_anchor_name,
+	property_anchor_name,
+	useVersion,
+	insert_node_of_type,
+	is_node_type_insertable
+} from '@svedit/react';
 import type { CSSProperties, KeyboardEvent, MouseEvent, ReactNode } from 'react';
 import Icon from './Icon.js';
 import NodeNavigator from './NodeNavigator.js';
@@ -15,11 +21,11 @@ type ToolbarProps = {
 
 /**
  * Distance the visual viewport bottom sits above the layout viewport
- * bottom. Chromium and Firefox resize the layout viewport when the
- * virtual keyboard opens (interactive-widget=resizes-content), so this
- * stays 0 there. iOS Safari only shrinks and pans the visual viewport,
- * so the bottom toolbar must be translated up by this inset to stay
- * visible above the keyboard, also while scrolling.
+ * bottom. Every browser now overlays the virtual keyboard and shrinks
+ * only the visual viewport (iOS Safari, and Chromium on Android, which
+ * defaults to resizes-visual), so on all platforms the bottom toolbar is
+ * translated up by this inset to stay visible above the keyboard, also
+ * while scrolling.
  */
 function useKeyboardInset(): number {
 	const [keyboard_inset, set_keyboard_inset] = useState(0);
@@ -116,19 +122,21 @@ export default function Toolbar({
 	}
 	const default_node_type = get_default_node_type();
 
+	// Inserters are optional: a type without one is built from schema defaults
 	const can_insert_default = Boolean(
-		is_node_caret && default_node_type && session.config.inserters?.[default_node_type]
+		is_node_caret &&
+		default_node_type &&
+		is_node_type_insertable(session.schema, session.config, default_node_type)
 	);
 
 	const can_delete = selection_type === 'node' || selection_type === 'property';
 
 	function insert_default_node(event: MouseEvent) {
 		event.preventDefault();
-		const inserter = default_node_type ? session.config.inserters?.[default_node_type] : null;
-		if (!is_node_caret || !inserter) return;
+		if (!can_insert_default || !default_node_type) return;
 
 		const tr = session.tr;
-		inserter(tr);
+		if (!insert_node_of_type(tr, default_node_type)) return;
 		session.apply(tr);
 	}
 
@@ -245,9 +253,9 @@ export default function Toolbar({
 	}
 
 	// Anchor for the floating toolbar. Every selectable element exposes
-	// anchor-name: --{serialized_path}, so the toolbar attaches to the element
+	// an anchor name (node_anchor_name, property_anchor_name), so the toolbar attaches to the element
 	// owning the current selection with pure CSS anchor positioning.
-	// last_node_anchor (multi-node only) is the last selected node's path,
+	// last_node_anchor (multi-node only) is the last selected node's anchor name,
 	// exposed as --last-selected-node-anchor for a position-try fallback.
 	function get_floating_anchor(): { name: string; last_node_anchor?: string } | null {
 		if (!editable) return null;
@@ -261,11 +269,11 @@ export default function Toolbar({
 			// When the selection touches a link mark, the link popover owns
 			// this spot (same pill, same anchor) — the toolbar yields.
 			if (active_link_mark) return null;
-			return { name: serialize_path(sel.path) };
+			return { name: property_anchor_name(session, sel.path) };
 		}
 
 		if (sel.type === 'property') {
-			return { name: serialize_path(sel.path) };
+			return { name: property_anchor_name(session, sel.path) };
 		}
 
 		if (sel.type === 'node') {
@@ -276,8 +284,10 @@ export default function Toolbar({
 				// selected, last_node_anchor lets CSS fall back to below the
 				// last one when above the first overflows.
 				return {
-					name: serialize_path([...sel.path, start]),
-					...(end - start > 1 ? { last_node_anchor: serialize_path([...sel.path, end - 1]) } : {})
+					name: node_anchor_name(session, [...sel.path, start]),
+					...(end - start > 1
+						? { last_node_anchor: node_anchor_name(session, [...sel.path, end - 1]) }
+						: {})
 				};
 			}
 			// Node caret: insertion is offered by the in-gap tool
@@ -303,11 +313,13 @@ export default function Toolbar({
 
 	// Way back up the node hierarchy, like Notion's << button in its text
 	// formatting toolbar. Repeated presses ascend text -> node -> parent node
-	// etc. Hidden entirely at the top level where there is no parent, and
+	// etc. Hidden entirely at the top level where there is no parent (Esc
+	// clears the selection there), and
 	// pinned to the left edge of a scrollable bar so it stays reachable.
 	const select_parent_button = () => {
 		const command = session.commands.select_parent;
-		if (!command || command.disabled) return null;
+		const has_parent = session.selection?.path.some((segment) => typeof segment === 'number');
+		if (!command || command.disabled || !has_parent) return null;
 		return (
 			<span className="select-parent-group">
 				<button title="Select parent (Esc)" onMouseDown={select_parent}>
@@ -449,9 +461,9 @@ export default function Toolbar({
 
 	const floating_style = floating_anchor
 		? ({
-				positionAnchor: `--${floating_anchor.name}`,
+				positionAnchor: floating_anchor.name,
 				...(floating_anchor.last_node_anchor
-					? { '--last-selected-node-anchor': `--${floating_anchor.last_node_anchor}` }
+					? { '--last-selected-node-anchor': floating_anchor.last_node_anchor }
 					: {})
 			} as CSSProperties)
 		: undefined;

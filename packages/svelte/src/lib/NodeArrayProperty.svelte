@@ -1,15 +1,10 @@
 <script lang="ts">
 	import { getContext, setContext, untrack } from 'svelte';
 	import NodeArrayItem from './NodeArrayItem.svelte';
-	import {
-		serialize_path,
-		calculate_fragment_ranges,
-		paths_equal,
-		PATH_SEPARATOR
-	} from '@svedit/core';
+	import { calculate_fragment_ranges, copy_name, owner_name_of, paths_equal } from '@svedit/core';
 	import { root_path } from '@svedit/core';
 	import { Stable } from './stable.svelte.js';
-	import { EMPTY_KEY, NodeArrayState, pin_scope_of } from './node_visibility.svelte.js';
+	import { EMPTY_KEY, NodeArrayState } from './node_visibility.svelte.js';
 	import DefaultNodeGap from './NodeGap.svelte';
 	import DefaultNodeGapMarkers from './NodeGapMarkers.svelte';
 	import type {
@@ -41,27 +36,19 @@
 		...rest
 	}: NodeArrayPropertyProps = $props();
 
-	let path_str = $derived(serialize_path(path));
 	let anchored = $derived(owner?.anchored ?? true);
 	// Rooted at the owning node, so index shifts of the owner don't re-read it
 	const root = new Stable(() => root_path(path, owner), paths_equal);
 	let rooted = $derived(root.current);
 	let value: NodeArray = $derived(svedit.session.get(rooted));
-	// Identifies the items for pinning, see pin_scope_of. Stable, so the
-	// index shifts of the owner don't reach the items.
-	const pin_scope = new Stable(() => {
-		const pin = owner?.pin;
-		const prefix = owner?.path ?? [];
-		const owned =
-			pin !== undefined &&
-			path.length > prefix.length &&
-			prefix.every((segment, index) => path[index] === segment);
-		return pin_scope_of(
-			path,
-			(path) => svedit.session.get(path),
-			owned ? { pin, path: prefix } : undefined
-		);
-	});
+	// The array is known by its id, `<name of its node>__<property>`, never
+	// by its path: the id names its anchors and registers its element
+	// (DomIndex), and no insert above the array changes it. Stable, so the
+	// index shifts of the owner don't reach what reads it.
+	const owner_name = new Stable(() => owner_name_of(svedit.session, path, owner));
+	let property = $derived(String(rooted[rooted.length - 1]));
+	let array_id = $derived(`${owner_name.current}__${property}`);
+	let placeholder_key = $derived(`__ph-${array_id}`);
 	let count = $derived(value.nodes.length);
 	// The `focused` class follows a node selection in this array. CSS uses it
 	// to hide the empty-array gap's <br>, so it is no second arrow-key stop.
@@ -69,21 +56,43 @@
 		const selection = svedit.session.selection_in(rooted.slice(0, -1));
 		return selection?.type === 'node' && paths_equal(selection.path, path) ? selection : null;
 	});
-	// Keyed by id and occurrence, so repeated references keep stable keys
-	let keys = $derived.by(() => {
+	// Keyed by the nodes' names: the id, or `<id>__<k>` for a node the
+	// document references more than once (see `node_key_of`). While nothing
+	// is shared the ids are the keys. The array is read from the session
+	// here, not through `value`: when a copy number changes, the session
+	// notifies the node that holds the mount, and its array is the same object.
+	let keys = $derived.by((): readonly string[] => {
+		const session = svedit.session;
+		const ids = (session.get(rooted) as NodeArray).nodes;
+		if (!session.shares_nodes) return ids;
 		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- Non-reactive local map.
-		const occurrences = new Map<string, number>();
-		return value.nodes.map((id) => {
-			const occurrence = occurrences.get(id) ?? 0;
-			occurrences.set(id, occurrence + 1);
-			return `${id}:${occurrence}`;
+		const ordinals = new Map<string, number>();
+		return ids.map((id) => {
+			const ordinal = ordinals.get(id) ?? 0;
+			ordinals.set(id, ordinal + 1);
+			return copy_name(id, session.copy_number(owner_name.current, property, id, ordinal));
 		});
 	});
 	// Neighbors, ends and visibility of the items, by key
 	const items = new NodeArrayState();
+	// The server runs no effects, and its markup carries the end classes too
+	items.set_keys(untrack(() => keys));
 	$effect.pre(() => {
 		const next_keys = keys;
 		untrack(() => items.set_keys(next_keys));
+	});
+	// The gaps that hold the endpoints of a node selection, and the selected
+	// range, by key: a selection that moves re-evaluates the gaps and nodes
+	// it touches, not every item of the array
+	svedit.visibility_registry.set_array_selection(
+		items,
+		untrack(() => node_selection),
+		untrack(() => keys)
+	);
+	$effect.pre(() => {
+		const selection = node_selection;
+		const current_keys = keys;
+		untrack(() => svedit.visibility_registry.set_array_selection(items, selection, current_keys));
 	});
 	// Nodes are grouped by the (mutually exclusive) marks wrapping them
 	let fragments = $derived(calculate_fragment_ranges(count, value.marks));
@@ -147,17 +156,20 @@
 		get length() {
 			return count;
 		},
-		get path_str() {
-			return path_str;
+		get path() {
+			return path;
+		},
+		get array_id() {
+			return array_id;
+		},
+		get placeholder_key() {
+			return placeholder_key;
 		},
 		get anchored() {
 			return anchored;
 		},
 		get node_selection() {
 			return node_selection;
-		},
-		get pin_scope() {
-			return pin_scope.current;
 		},
 		// Checked before mark_for and annotations_for, so items only depend on
 		// their index while ranges exist
@@ -179,19 +191,39 @@
 	class={css_class}
 	class:focused={!!node_selection}
 	data-type="node_array"
-	data-path={path_str}
-	style="{anchored ? `anchor-name: --${path_str};` : ''}{style ? ` ${style}` : ''}"
+	data-array-id={array_id}
+	style="{anchored ? `anchor-name: --a-${array_id};` : ''}{style ? ` ${style}` : ''}"
 	{...rest}
 	{@attach svedit.visibility_registry.track_array(items)}
+	{@attach (el: HTMLElement) => svedit.dom_index.register_array(el, array_id, () => path)}
 >
+	{#if svedit.editable && anchored}
+		<!--
+			The array's flow box, which the row gaps and markers read their flow
+			direction and reference gap from (see the styles below). The first
+			child, so it is laid out before every box that anchors to it. Never
+			empty: Chrome treats an empty non-editable element as a caret stop.
+		-->
+		<div
+			class="svedit-array-flow"
+			class:pair={count >= 2}
+			aria-hidden="true"
+			contenteditable="false"
+			style="anchor-name: --flow-{array_id}; --_array: --a-{array_id}; --_f: {count
+				? `--n-${keys[0]}`
+				: `--a-${array_id}`};{count >= 2 ? ` --_s: --n-${keys[1]};` : ''}"
+		>
+			<span></span>
+		</div>
+	{/if}
 	{#if count === 0 && svedit.editable}
-		{@const placeholder_path = `${path_str}${PATH_SEPARATOR}0`}
 		<div
 			class="empty-node-placeholder"
-			data-path={placeholder_path}
 			data-type="node"
-			style="anchor-name: --{placeholder_path};"
+			style="anchor-name: --n-{placeholder_key};"
 			{@attach svedit.visibility_registry.track_node(items, EMPTY_KEY)}
+			{@attach (el: HTMLElement) =>
+				svedit.dom_index.register_placeholder(el, array_id, () => [...path, 0])}
 		>
 			<NodeGap array_path={path} offset={0} count={0} empty />
 		</div>
@@ -224,17 +256,128 @@
 </svelte:element>
 
 <style>
+	/*
+	 * A node array is not positioned: the gap chrome inside it (gaps,
+	 * markers, the flow box) is absolutely positioned against an ancestor
+	 * and anchored to the array and its nodes, and an element can only
+	 * anchor to descendants of its containing block. Zero specificity, so
+	 * it only states the default. A consumer who positions an array
+	 * (position: relative) makes it the chrome's containing block: gaps
+	 * between nodes keep their place, but the gaps and markers before the
+	 * first and after the last node can no longer reach outside the array
+	 * and lie over those nodes instead. To give an array a positioned box,
+	 * e.g. for an absolutely positioned empty placeholder, position a
+	 * wrapper around it (the demo's Story does this for its buttons).
+	 */
+	:where([data-type='node_array']) {
+		position: static;
+	}
+
+	/*
+	 * The array's flow, measured once (read by row flow only).
+	 *
+	 * A hidden box the gaps and markers of a row array read from. Its left
+	 * edge sits one pixel along the flow from the containing block's centre,
+	 * so `sign(anchor(flow left) - 50%)` is the flow's sign, one anchor():
+	 * +1 when the array advances to the right, -1 to the left
+	 * (`flex-direction: row-reverse`, or `direction: rtl`). Its width is the
+	 * reference gap, the whitespace between the first two nodes, which a
+	 * marker at a wrap or after the last node is narrowed to (the minimum
+	 * gap when the two do not share a row).
+	 *
+	 * The sign comes from the first two nodes when they share a row (they
+	 * do not overlap along it, with half a pixel of tolerance; the second
+	 * lies further along) and from the writing direction otherwise: the
+	 * first node's self-end minus its self-start, read in this box's
+	 * direction, which is the array's (the array's own box when it is
+	 * empty), or the array's own when the first node has no width; a zero
+	 * sign (no width anywhere) counts as +1, so the gaps never collapse
+	 * onto the whole containing block. Both are odd under reflection, so
+	 * in `right`, where every anchor() is measured from the other edge, the
+	 * sign flips and the two
+	 * insets agree. The reference gap takes each node's nearer and further
+	 * edge (min and max of left and right), which also swap there.
+	 *
+	 * A known limit: the writing direction follows `direction`, not
+	 * `flex-direction`. A `row-reverse` row whose first two nodes do not
+	 * share a line (a lone node, or the second wrapped away) reads as
+	 * running the writing direction's way, so its gaps are mirrored until
+	 * a second node joins the first one's line.
+	 *
+	 * Why a box and not a custom property on the array: a custom property
+	 * holding anchor() is not evaluated where it is declared but
+	 * substituted, as text, into every declaration that reads it, and read
+	 * in a dozen places per gap it multiplied every inset into tens of
+	 * thousands of characters. Measured here, the sign is one anchor()
+	 * away. Positioned before the gaps, in the same containing block, so it
+	 * is laid out before them. The array's own anchors fall back to the
+	 * containing block, which is the array itself when it is positioned.
+	 */
+	.svedit-array-flow {
+		position: absolute;
+		visibility: hidden;
+		pointer-events: none;
+		margin: 0;
+		padding: 0;
+		border: 0;
+		min-width: 0;
+		top: 0;
+		height: 0;
+		overflow: hidden;
+		--_wd: sign(
+			2 *
+				sign(
+					(anchor(var(--_f) self-end, 1px) - anchor(var(--_f) self-start, 0px)) * 1000 +
+						anchor(var(--_array) self-end, 1px) - anchor(var(--_array) self-start, 0px)
+				) +
+				1
+		);
+		--_d: var(--_wd);
+		--_rg: 0px;
+		left: calc(50% + var(--_d) * 1px);
+		right: calc(50% + var(--_d) * 1px - var(--_rg));
+	}
+	.svedit-array-flow.pair {
+		--_fl: anchor(var(--_f) left, 0px);
+		--_fr: anchor(var(--_f) right, 0px);
+		--_sl: anchor(var(--_s) left, 0px);
+		--_sr: anchor(var(--_s) right, 0px);
+		--_room: max(
+			min(var(--_sl), var(--_sr)) - max(var(--_fl), var(--_fr)),
+			min(var(--_fl), var(--_fr)) - max(var(--_sl), var(--_sr))
+		);
+		--_pair: max(0, sign(var(--_room) + 0.5px));
+		--_d: sign(
+			var(--_pair) * (var(--_sl) + var(--_sr) - var(--_fl) - var(--_fr)) + var(--_wd) * 1px
+		);
+		/* Nodes that do not share a row (one per row, a single column)
+		   leave no gap to measure. That is not a zero gap, where markers
+		   straddle their seams: the markers take the minimum gap and sit
+		   clear of the node, like an edge marker. */
+		--_rg: calc(
+			var(--_pair) * max(0px, var(--_room)) + (1 - var(--_pair)) *
+				var(--node-caret-gap-min-size, 16px)
+		);
+	}
+	/* No column inset reads the flow box (see the column rules in
+	   NodeGap), so a column has no box and no anchor name to look up */
+	@container style(--row: 0) {
+		.svedit-array-flow {
+			display: none;
+		}
+	}
+
 	/* position: relative makes this the containing block for the gap's
-   .svedit-selectable, which fills it via inset:0. You may override to
-   position: absolute (e.g. so an empty array doesn't occupy flow space)
-   — still a containing block; then also set position: relative on the
-   parent node-array container so this placeholder's inset:0 resolves
-   against it. */
+	   .svedit-selectable, which fills it via inset:0. You may override to
+	   position: absolute, e.g. so an empty array doesn't occupy flow
+	   space; it is still a containing block. Then also position a wrapper
+	   around the node array (not the array itself, see above), so this
+	   placeholder's inset:0 resolves against it. */
 	:where(.empty-node-placeholder) {
 		position: relative;
 		inset: 0;
 		min-height: 40px;
 		min-width: 24px;
-		cursor: pointer;
+		cursor: default;
 	}
 </style>

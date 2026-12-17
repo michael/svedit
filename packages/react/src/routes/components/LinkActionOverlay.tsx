@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import Icon from './Icon.js';
-import { serialize_path, useSvedit, shallow_equal } from '@svedit/react';
+import { property_anchor_name, serialize_path, useSvedit, shallow_equal } from '@svedit/react';
 import type { DocumentPath } from '@svedit/react';
 import type { CSSProperties, KeyboardEvent, MouseEvent, ChangeEvent } from 'react';
 import { useAppSvedit } from '../svedit_context.js';
@@ -77,7 +77,7 @@ export default function LinkActionOverlay() {
 		// Anchor to the text property owning the selection — the same anchor the
 		// floating toolbar uses — so toggling a link morphs the toolbar into this
 		// popover at the exact same position and size.
-		const anchor_name = sel?.type === 'text' ? serialize_path(sel.path) : null;
+		const anchor_name = sel?.type === 'text' ? property_anchor_name(session, sel.path) : null;
 		return { active_link_key, active_link, anchor_name };
 	}, shallow_equal);
 
@@ -132,7 +132,7 @@ export default function LinkActionOverlay() {
 	return (
 		<div
 			className="link-popover"
-			style={{ positionAnchor: `--${anchor_name}` } as CSSProperties}
+			style={{ positionAnchor: anchor_name } as CSSProperties}
 			onKeyDown={handle_keydown}
 		>
 			<UrlField

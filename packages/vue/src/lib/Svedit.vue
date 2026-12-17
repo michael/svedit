@@ -2,6 +2,7 @@
 import {
 	computed,
 	inject,
+	nextTick,
 	onBeforeUnmount,
 	onMounted,
 	provide,
@@ -14,21 +15,29 @@ import {
 import {
 	copy_selection,
 	paste,
+	is_form_field_event,
+	is_selection_collapsed,
 	read_selection,
 	read_target_selection,
 	render_selection,
 	selections_equal,
 	apply_composition,
 	apply_input,
-	warn_duplicate_paths
+	is_node_caret_at_canvas_edge,
+	paths_equal,
+	DomIndex,
+	hold_dev_reloads,
+	node_region_selection
 } from '@svedit/core';
 import { create_node_visibility } from './node_visibility.js';
 import DefaultNodeSelectionMarkers from './NodeSelectionMarkers.vue';
 import './styles/svedit-colors.css';
 import './styles/svedit-animations.css';
+import './styles/svedit-nesting.css';
 
 import type {
 	DocumentSchema,
+	NodeSelection,
 	Selection,
 	TextSelection,
 	DocumentPath,
@@ -57,7 +66,14 @@ const props = withDefaults(
 const editable = defineModel<boolean>('editable', { default: false });
 
 const canvas_el = ref<HTMLElement>();
-const root_node = computed(() => props.session.get(props.path));
+// Every node path derives from the root path, so it keeps its identity
+// while its segments stay the same. Apps may pass an expression that
+// depends on the whole document (e.g. `:path="[session.doc.document_id]"`),
+// a fresh array on every edit, which would otherwise re-render every node.
+const root_path = computed<DocumentPath>((previous) =>
+	previous && paths_equal(previous, props.path) ? previous : props.path
+);
+const root_node = computed(() => props.session.get(root_path.value));
 const Overlays = computed(() => props.session.config.system_components?.overlays);
 const NodeSelectionMarkers = computed(
 	() =>
@@ -78,6 +94,24 @@ let last_rendered_selection_snapshot: string | null = null;
 // to the model. The selection watcher consumes-and-clears it to skip
 // rerender on DOM-driven changes (the DOM is already in place).
 let selection_source_is_dom = false;
+// The selection's change stamp right after the latest ingest (see
+// session.ingest), until a local change. A selection that hasn't changed since
+// is the ingest's: it moved only to stay on its nodes, so rendering it never
+// scrolls and leaves a DOM selection alone that already matches. The selection
+// watcher consumes-and-clears it.
+let ingested_selection_version: number | null = null;
+// Set when the selection changes outside an ingest (a transaction, an
+// assignment, a host moving it), until the next render. A pending local move
+// scrolls even when an ingest moved the selection after it.
+let local_move_pending = false;
+// Set by a pointer down inside the canvas, cleared when the canvas gains or
+// loses focus.
+let pointer_down_inside = false;
+// Set when a click returns focus to the canvas from an element inside it (an
+// input, a <summary>). The browser places the clicked caret, so the render on
+// refocus must not put the old selection back over it. The selection watcher
+// consumes-and-clears it.
+let focus_returned_by_pointer = false;
 
 // let is_mobile = computed(() => is_mobile_browser());
 // let is_chrome_desktop = computed(() => is_chrome_desktop_browser());
@@ -101,7 +135,11 @@ const context: SveditContext<S> = {
 	get canvas_focused() {
 		return canvas_focused.value;
 	},
-	focus_canvas
+	focus_canvas,
+	// The lookups between the DOM and the document
+	dom_index: new DomIndex(() => props.session),
+	path_of: (element: Element | null | undefined) => context.dom_index.path_of(element),
+	element_at: (path: DocumentPath) => context.dom_index.element_at(path)
 };
 
 provide('svedit', context);
@@ -110,8 +148,50 @@ create_node_visibility(context);
 /** Expose function so parent can call it */
 defineExpose({ focus_canvas });
 
-// Each path may be mounted once per document
-onMounted(() => warn_duplicate_paths(canvas_el.value));
+// The selection mapping finds the index through the canvas element
+let detach_dom_index: (() => void) | undefined;
+onMounted(() => {
+	if (canvas_el.value) detach_dom_index = context.dom_index.attach(canvas_el.value);
+});
+onBeforeUnmount(() => detach_dom_index?.());
+
+// In vite dev, hold code updates while this session has unsaved edits.
+// Post flush, so it never runs during server rendering.
+watchEffect(
+	(on_cleanup) => {
+		const release = hold_dev_reloads(props.session);
+		if (release) on_cleanup(release);
+	},
+	{ flush: 'post' }
+);
+
+// Notes the selection each ingest leaves, see ingested_selection_version,
+// and each selection change outside an ingest, see local_move_pending. An
+// ingest's change event comes before the store's other subscribers in its
+// flush, so the subscriber can tell the ingest's move from a local one. Post
+// flush, so it never runs during server rendering.
+watchEffect(
+	(on_cleanup) => {
+		const session = props.session;
+		let seen_version = session.store.key_version('selection');
+		const stop_changes = session.on_change(({ origin }) => {
+			const local = origin === 'transaction' || origin === 'undo' || origin === 'redo';
+			if (local) ingested_selection_version = null;
+			else ingested_selection_version = session.store.key_version('selection');
+		});
+		const stop_flushes = session.store.subscribe(() => {
+			const version = session.store.key_version('selection');
+			if (version !== seen_version && version !== ingested_selection_version)
+				local_move_pending = true;
+			seen_version = version;
+		});
+		on_cleanup(() => {
+			stop_changes();
+			stop_flushes();
+		});
+	},
+	{ flush: 'post' }
+);
 
 // Get KeyMapper from context (may be undefined if not provided)
 const key_mapper = inject<KeyMapper | undefined>('key_mapper', undefined);
@@ -126,6 +206,8 @@ watchEffect(
 );
 
 function onbeforeinput(event: InputEvent) {
+	// Read mode has no editing host of its own, and a form field edits itself
+	if (!editable.value || is_form_field_event(event)) return;
 	// Let the native undo through that oncompositionend triggers
 	if (event.inputType === 'historyUndo' && is_composing.value) return;
 	// While composing, only remember where the composition started;
@@ -141,7 +223,8 @@ function onbeforeinput(event: InputEvent) {
  * Handles composition start events for input methods like dead keys
  * This occurs when user starts typing a composed character (e.g., backtick for accents)
  */
-function oncompositionstart(/*event*/) {
+function oncompositionstart(event: CompositionEvent) {
+	if (!editable.value || is_form_field_event(event)) return;
 	if (props.session.selection?.type !== 'text') {
 		// Remove all ranges - completely clears the selection
 		window.getSelection()?.removeAllRanges();
@@ -166,22 +249,33 @@ function oncompositionstart(/*event*/) {
  */
 function oncompositionend(event: CompositionEvent) {
 	const session = props.session;
+	if (is_form_field_event(event)) return;
+	// Read mode never starts a composition and applies none, but one that
+	// started while editing must still end, or keydowns stay skipped
+	if (!editable.value) {
+		if (is_composing.value) end_composition();
+		before_composition_selection = null;
+		return;
+	}
 	if (!canvas_el.value?.contains(document.activeElement)) return;
 	if (session.selection?.type === 'text') {
 		apply_composition(session, canvas_el.value, before_composition_selection, event.data);
-
-		// NOTE: We need a little timeout to nudge Safari into not handling the
-		// ENTER press when confirming a diacritic
-		setTimeout(() => {
-			if (key_mapper) key_mapper.skip_onkeydown = false;
-			is_composing.value = false;
-		}, 100);
+		end_composition();
 	}
 
 	// Reset before_composition_selection, so we are ready for capturing the starting selection
 	// of the next composition.
 	before_composition_selection = null;
 	return;
+}
+
+function end_composition() {
+	// NOTE: We need a little timeout to nudge Safari into not handling the
+	// ENTER press when confirming a diacritic
+	setTimeout(() => {
+		if (key_mapper) key_mapper.skip_onkeydown = false;
+		is_composing.value = false;
+	}, 100);
 }
 
 // Map DOM selection to internal model
@@ -211,6 +305,10 @@ function oncopy(event: ClipboardEvent, delete_selection = false) {
 	// Only handle copy events if editable and focus is within the canvas
 	if (!editable.value) return;
 	if (!canvas_el.value?.contains(document.activeElement)) return;
+	if (is_form_field_event(event)) return;
+	// A caret selects nothing: let the event pass, so neither the clipboard
+	// nor the document changes (a cut would delete like Backspace)
+	if (!session.selection || is_selection_collapsed(session.selection)) return;
 
 	event.preventDefault();
 	event.stopPropagation();
@@ -228,8 +326,9 @@ async function onpaste(event: ClipboardEvent) {
 	// Only handle paste events if editable and focus is within the canvas
 	if (!editable.value) return;
 	if (!canvas_el.value?.contains(document.activeElement)) return;
+	if (is_form_field_event(event)) return;
 	event.preventDefault();
-	await paste(session, event.clipboardData, props.path);
+	await paste(session, event.clipboardData, root_path.value);
 }
 
 // The keymap pushed on focus. Blur removes exactly this one: session.keymap
@@ -241,7 +340,14 @@ let pushed_keymap: Keymap | null = null;
 // The focused state flips synchronously; Vue flushes the DOM update (e.g.
 // removal of selection highlight spans) in the microtask right after this
 // event handler, before the browser processes the click's selection.
-function handle_canvas_focus() {
+function handle_canvas_focus(event: FocusEvent) {
+	// Only a click: focus that returns by keyboard or script gets the model selection
+	focus_returned_by_pointer =
+		pointer_down_inside &&
+		!canvas_focused.value &&
+		event.relatedTarget instanceof Node &&
+		!!canvas_el.value?.contains(event.relatedTarget);
+	pointer_down_inside = false;
 	canvas_focused.value = true;
 	if (key_mapper && !pushed_keymap) {
 		pushed_keymap = props.session.keymap;
@@ -251,6 +357,7 @@ function handle_canvas_focus() {
 
 // Handle blur - remove the document's keymap from the stack.
 function handle_canvas_blur() {
+	pointer_down_inside = false;
 	canvas_focused.value = false;
 	if (key_mapper && pushed_keymap) {
 		key_mapper.remove_scope(pushed_keymap);
@@ -258,9 +365,85 @@ function handle_canvas_blur() {
 	}
 }
 
+// A press on a region marked data-select="node" selects its node. The
+// canvas takes focus after the DOM update, so the focus already sees the
+// node selection (inputmode "none": no virtual keyboard on iOS).
+//
+// A mouse press lands on pointerdown. A finger or a pen that goes down may
+// be starting a scroll, so its press lands only as a tap: once the browser
+// has sent both the pointerup and the mousedown of the press. A scroll
+// cancels the first or never sends the second. The mousedown of a finger
+// follows its pointerup, that of a hovering pen its pointerdown.
+let press: {
+	pointer_id: number;
+	lifted: boolean;
+	mouse_down: boolean;
+} | null = null;
+function land(selection: NodeSelection) {
+	props.session.selection = selection;
+	void nextTick(focus_canvas);
+}
+function land_press(event: MouseEvent) {
+	const selection = node_region_selection(props.session, event, canvas_el.value);
+	if (selection) land(selection);
+}
+
+function onpointerdown(event: PointerEvent) {
+	pointer_down_inside = true;
+	press =
+		event.pointerType === 'mouse'
+			? null
+			: { pointer_id: event.pointerId, lifted: false, mouse_down: false };
+	if (editable.value && !press) land_press(event);
+}
+
+function onpointerup(event: PointerEvent) {
+	const tap = press;
+	if (tap?.pointer_id !== event.pointerId) return;
+	tap.lifted = true;
+	if (!editable.value) return;
+	if (tap.mouse_down) {
+		press = null;
+		land_press(event);
+	}
+}
+
+function onpointercancel(event: PointerEvent) {
+	if (press?.pointer_id === event.pointerId) press = null;
+}
+
+// ArrowUp or ArrowDown at the first or last caret stop keeps the node
+// caret, which Firefox would move to the start or end of the line
+function onkeydown(event: KeyboardEvent) {
+	if (!editable.value || !canvas_el.value || is_composing.value) return;
+	// A key from a nested editor's canvas belongs to that editor
+	if ((event.target as Element).closest('.svedit-canvas') !== canvas_el.value) return;
+	if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+	if (event.altKey || event.ctrlKey || event.metaKey) return;
+	const direction = event.key === 'ArrowUp' ? 'previous' : 'next';
+	if (is_node_caret_at_canvas_edge(props.session, canvas_el.value, direction)) {
+		event.preventDefault();
+	}
+}
+
+// Cancels the native caret placement and focus change of that press
+function onmousedown(event: MouseEvent) {
+	const tap = press;
+	if (tap?.lifted) press = null;
+	else if (tap) tap.mouse_down = true;
+	if (!editable.value) return;
+	if (tap?.lifted) land_press(event);
+	if (node_region_selection(props.session, event, canvas_el.value)) {
+		event.preventDefault();
+	}
+}
+
 function focus_canvas() {
 	canvas_focused.value = true;
-	canvas_el.value?.focus();
+	// The selection is rendered after the focus change. Until then the
+	// browser would scroll to the canvas's start, so the render reveals
+	// the caret instead.
+	canvas_el.value?.focus({ preventScroll: true });
 }
 
 // Whenever the model selection, the document (which may have rebuilt the DOM
@@ -269,18 +452,31 @@ function focus_canvas() {
 // (flush: 'post').
 // Skip when canvas is not focused to avoid stealing focus back
 // (e.g., when a dialog is open and selection highlight fragments re-render).
-// Consume the dom-driven flag at the top so it never carries stale
-// state into the next change, even when we early-return.
+// Only local moves scroll; an ingest's never do.
+// Consume the dom-driven and ingest flags at the top so they never carry
+// stale state into the next change, even when we early-return.
 watch(
 	[() => props.session.selection, () => props.session.doc, canvas_focused],
 	() => {
 		const dom_driven = selection_source_is_dom;
 		selection_source_is_dom = false;
-		if (!canvas_focused.value) return;
+		const ingest_driven =
+			!local_move_pending &&
+			ingested_selection_version !== null &&
+			props.session.store.key_version('selection') === ingested_selection_version;
+		ingested_selection_version = null;
+		local_move_pending = false;
+		const returned_by_pointer = focus_returned_by_pointer;
+		focus_returned_by_pointer = false;
+		if (!canvas_focused.value || returned_by_pointer) return;
 		const selection_snapshot = JSON.stringify(props.session.selection);
-		const should_scroll_selection_into_view =
-			!dom_driven && selection_snapshot !== last_rendered_selection_snapshot;
-		render_selection(props.session, canvas_el.value, dom_driven, should_scroll_selection_into_view);
+		const moved = selection_snapshot !== last_rendered_selection_snapshot;
+		render_selection(
+			props.session,
+			canvas_el.value,
+			dom_driven || (ingest_driven && !moved),
+			!dom_driven && !ingest_driven && moved
+		);
 		last_rendered_selection_snapshot = selection_snapshot;
 	},
 	{ flush: 'post' }
@@ -344,15 +540,28 @@ onBeforeUnmount(() => {
 			@beforeinput="onbeforeinput"
 			@compositionstart="oncompositionstart"
 			@compositionend="oncompositionend"
+			@keydown="onkeydown"
 			@focus="handle_canvas_focus"
 			@blur="handle_canvas_blur"
+			@pointerdown="onpointerdown"
+			@pointerup="onpointerup"
+			@pointercancel="onpointercancel"
+			@mousedown="onmousedown"
 		>
-			<component :is="RootComponent" :path="path" />
+			<component :is="RootComponent" :path="root_path" />
 		</div>
 	</div>
 </template>
 
 <style scoped>
+/* The editor is the containing block of the overlays rendered inside it
+   (node selection markers, an app's overlays), so in a scrolling pane
+   they scroll natively with the content instead of following it a frame
+   behind. No isolation: overlays must still stack above app chrome. */
+.svedit {
+	position: relative;
+}
+
 .svedit-canvas {
 	caret-color: var(--editing);
 	caret-shape: bar;

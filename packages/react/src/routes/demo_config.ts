@@ -4,6 +4,8 @@ import {
 	safe_html_href,
 	SelectAllCommand,
 	InsertDefaultNodeCommand,
+	InsertDefaultNodeBeforeCommand,
+	ExitBreakCommand,
 	AddNewLineCommand,
 	BreakTextNodeCommand,
 	ToggleMarkCommand,
@@ -11,6 +13,8 @@ import {
 	UndoCommand,
 	RedoCommand,
 	SelectParentCommand,
+	SelectAdjacentFieldCommand,
+	LevelStepCommand,
 	define_keymap
 } from '@svedit/react';
 import type { DocumentNode, HtmlPasteConfig } from '@svedit/react';
@@ -226,12 +230,14 @@ export const app_config = {
 			return `<li>${content}</li>\n`;
 		}
 	},
-	// Custom functions to insert new "blank" nodes and setting the selection depening on the
-	// intended behavior.
+	// Custom functions to insert new "blank" nodes and set the selection for
+	// the intended behavior. Inserters are optional: a type without one is
+	// built from its schema defaults (see insert_node_of_type). These are kept
+	// as examples of the API.
 	inserters: {
 		paragraph: function (tr, content) {
 			const new_paragraph: DocumentNode = {
-				id: nanoid(),
+				id: tr.generate_id(),
 				type: 'paragraph'
 			};
 			if (content !== undefined) new_paragraph.content = content;
@@ -246,7 +252,7 @@ export const app_config = {
 		},
 		heading_1: function (tr, content) {
 			const new_heading_1: DocumentNode = {
-				id: nanoid(),
+				id: tr.generate_id(),
 				type: 'heading_1'
 			};
 			if (content !== undefined) new_heading_1.content = content;
@@ -261,7 +267,7 @@ export const app_config = {
 		},
 		heading_2: function (tr, content) {
 			const new_heading_2: DocumentNode = {
-				id: nanoid(),
+				id: tr.generate_id(),
 				type: 'heading_2'
 			};
 			if (content !== undefined) new_heading_2.content = content;
@@ -276,7 +282,7 @@ export const app_config = {
 		},
 		heading_3: function (tr, content) {
 			const new_heading_3: DocumentNode = {
-				id: nanoid(),
+				id: tr.generate_id(),
 				type: 'heading_3'
 			};
 			if (content !== undefined) new_heading_3.content = content;
@@ -291,12 +297,12 @@ export const app_config = {
 		},
 		story: function (tr) {
 			const new_button: DocumentNode = {
-				id: nanoid(),
+				id: tr.generate_id(),
 				type: 'button'
 			};
 			tr.create(new_button);
 			const new_story: DocumentNode = {
-				id: nanoid(),
+				id: tr.generate_id(),
 				type: 'story',
 				buttons: { nodes: [new_button.id], marks: [], annotations: [] }
 			};
@@ -305,12 +311,12 @@ export const app_config = {
 		},
 		list: function (tr) {
 			const new_list_item: DocumentNode = {
-				id: nanoid(),
+				id: tr.generate_id(),
 				type: 'list_item'
 			};
 			tr.create(new_list_item);
 			const new_list: DocumentNode = {
-				id: nanoid(),
+				id: tr.generate_id(),
 				type: 'list',
 				list_items: { nodes: [new_list_item.id], marks: [], annotations: [] },
 				layout: 'decimal-leading-zero'
@@ -320,7 +326,7 @@ export const app_config = {
 		},
 		list_item: function (tr, content) {
 			const new_list_item: DocumentNode = {
-				id: nanoid(),
+				id: tr.generate_id(),
 				type: 'list_item'
 			};
 			if (content !== undefined) new_list_item.content = content;
@@ -338,14 +344,14 @@ export const app_config = {
 			const new_image_grid_items = [];
 			for (let i = 0; i < 6; i++) {
 				const image_grid_item: DocumentNode = {
-					id: nanoid(),
+					id: tr.generate_id(),
 					type: 'image_grid_item'
 				};
 				tr.create(image_grid_item);
 				new_image_grid_items.push(image_grid_item.id);
 			}
 			const new_image_grid: DocumentNode = {
-				id: nanoid(),
+				id: tr.generate_id(),
 				type: 'image_grid',
 				image_grid_items: { nodes: new_image_grid_items, marks: [], annotations: [] }
 			};
@@ -354,7 +360,7 @@ export const app_config = {
 		},
 		image_grid_item: function (tr) {
 			const new_image_grid_item: DocumentNode = {
-				id: nanoid(),
+				id: tr.generate_id(),
 				type: 'image_grid_item'
 			};
 			tr.create(new_image_grid_item);
@@ -368,7 +374,7 @@ export const app_config = {
 		},
 		button: function (tr, content) {
 			const new_button: DocumentNode = {
-				id: nanoid(),
+				id: tr.generate_id(),
 				type: 'button'
 			};
 			if (content !== undefined) new_button.content = content;
@@ -383,7 +389,7 @@ export const app_config = {
 		},
 		hero: function (tr) {
 			const new_hero: DocumentNode = {
-				id: nanoid(),
+				id: tr.generate_id(),
 				type: 'hero'
 			};
 			tr.create(new_hero);
@@ -400,6 +406,8 @@ export const app_config = {
 		const commands = {
 			select_all: new SelectAllCommand(context),
 			insert_default_node: new InsertDefaultNodeCommand(context),
+			insert_default_node_before: new InsertDefaultNodeBeforeCommand(context),
+			exit_break: new ExitBreakCommand(context),
 			add_new_line: new AddNewLineCommand(context),
 			break_text_node: new BreakTextNodeCommand(context),
 			toggle_strong: new ToggleMarkCommand('strong', context),
@@ -414,6 +422,12 @@ export const app_config = {
 			undo: new UndoCommand(context),
 			redo: new RedoCommand(context),
 			select_parent: new SelectParentCommand(context),
+			select_next_field: new SelectAdjacentFieldCommand('next', context),
+			select_previous_field: new SelectAdjacentFieldCommand('previous', context),
+			step_after: new LevelStepCommand('after', context),
+			step_before: new LevelStepCommand('before', context),
+			step_right: new LevelStepCommand('right', context),
+			step_left: new LevelStepCommand('left', context),
 			next_layout: new CycleLayoutCommand('next', context),
 			previous_layout: new CycleLayoutCommand('previous', context),
 			next_type: new CycleNodeTypeCommand('next', context),
@@ -425,6 +439,8 @@ export const app_config = {
 			'meta+a,ctrl+a': [commands.select_all],
 			enter: [commands.break_text_node, commands.add_new_line, commands.insert_default_node],
 			'shift+enter': [commands.add_new_line],
+			'meta+enter,ctrl+enter': [commands.exit_break],
+			'meta+shift+enter,ctrl+shift+enter': [commands.insert_default_node_before],
 			'meta+b,ctrl+b': [commands.toggle_strong],
 			'meta+i,ctrl+i': [commands.toggle_emphasis],
 			'meta+shift+c,ctrl+shift+c': [commands.toggle_code],
@@ -435,6 +451,12 @@ export const app_config = {
 			'meta+z,ctrl+z': [commands.undo],
 			'meta+shift+z,ctrl+shift+z': [commands.redo],
 			escape: [commands.select_parent],
+			tab: [commands.select_next_field],
+			'shift+tab': [commands.select_previous_field],
+			arrowdown: [commands.step_after],
+			arrowup: [commands.step_before],
+			arrowright: [commands.step_right],
+			arrowleft: [commands.step_left],
 			'ctrl+shift+arrowright': [commands.next_layout],
 			'ctrl+shift+arrowleft': [commands.previous_layout],
 			'ctrl+shift+arrowdown': [commands.next_type],

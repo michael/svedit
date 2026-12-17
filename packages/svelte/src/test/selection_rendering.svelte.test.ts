@@ -20,6 +20,8 @@ import {
 	make_paragraph_session,
 	make_story_session
 } from './test_utils.js';
+import { element_at, gap_at, path_str_of } from '@svedit/demo-shared/src/test_dom.js';
+import { gap_of } from '@svedit/core';
 
 const TRANSPARENT = 'rgba(0, 0, 0, 0)';
 // The node selection highlight is hidden on devices with a fine pointer
@@ -28,20 +30,19 @@ const hides_node_highlight =
 	!matchMedia('(pointer: coarse)').matches && CSS.supports('anchor-name', '--test');
 
 const node_el = (container: HTMLElement, index: number) =>
-	container.querySelector(`[data-path="page_1__body__${index}"][data-type="node"]`);
+	element_at(container, `page_1__body__${index}`, 'node');
 const text_el = (container: HTMLElement, index: number) =>
-	container.querySelector(`[data-path="page_1__body__${index}__content"][data-type="text"]`)!;
+	element_at(container, `page_1__body__${index}__content`, 'text')!;
 const gap_selectable = (container: HTMLElement, offset: number) =>
-	container.querySelector(
-		`[data-gap-array-path="page_1__body"][data-gap-offset="${offset}"] .svedit-selectable`
-	)!;
+	gap_at(container, 'page_1__body', offset)?.querySelector('.svedit-selectable')!;
 const selected_paths = (container: HTMLElement) =>
-	[...container.querySelectorAll<HTMLElement>('[data-selected]')].map((el) => el.dataset.path);
+	[...container.querySelectorAll<HTMLElement>('[data-selected]')].map((el) => path_str_of(el));
 
 /** The gap offset holding a DOM selection endpoint. */
-const gap_offset_of = (node: Node | null) =>
-	(node instanceof Element ? node : node?.parentElement)?.closest<HTMLElement>('[data-gap-offset]')
-		?.dataset.gapOffset;
+const gap_offset_of = (node: Node | null) => {
+	const offset = gap_of(node instanceof Element ? node : node?.parentElement)?.offset;
+	return offset === undefined ? undefined : String(offset);
+};
 
 describe('Selection rendering', () => {
 	beforeEach(() => {
@@ -274,7 +275,7 @@ describe('Selection rendering', () => {
 		const dom_selection = window.getSelection()!;
 		const text =
 			dom_selection.anchorNode!.parentElement!.closest<HTMLElement>('[data-type="text"]');
-		expect(text?.dataset.path).toBe('page_1__body__5__content');
+		expect(path_str_of(text)).toBe('page_1__body__5__content');
 		expect(dom_selection.anchorOffset).toBe(4);
 		expect(dom_selection.isCollapsed).toBe(true);
 	});

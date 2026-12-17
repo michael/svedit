@@ -29,14 +29,16 @@
 
 	.caret::before {
 		--_ci: var(--node-caret-inset, var(--node-caret-marker-inset, 2px));
-		--_ct: var(--node-caret-thickness, 2px);
+		--_ct: var(--node-caret-thickness);
 		--_cp: var(--node-caret-row-inline-position, 50%);
 		content: '';
 		position: absolute;
 		background: var(--node-caret-bg, var(--editing));
-		/* Increase the visibility of the caret by contrasting it with a box shadow that's the inverted brightness of the current text color. */
-		/* Component developers must set their background color and text color on the node itself, not a child element, for this to work. */
-		box-shadow: var(--node-caret-shadow, 0 0 0 0.5px oklch(from currentColor calc(1 - l) c h));
+		/* No halo by default: the caret takes the place of a gap's dashed
+		   line, and a ring of page colour around it reads as a separate
+		   object out of place by a fraction of a pixel. A consumer who needs
+		   contrast over a busy surface sets --node-caret-shadow. */
+		box-shadow: var(--node-caret-shadow, none);
 		border: var(--node-caret-border, none);
 		border-radius: var(--node-caret-radius, 1px);
 		/*

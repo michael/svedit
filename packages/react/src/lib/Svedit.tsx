@@ -14,17 +14,23 @@ import {
 	useRef,
 	useState
 } from 'react';
+import { flushSync } from 'react-dom';
 import {
 	serialize_path,
 	copy_selection,
 	paste,
+	is_form_field_event,
+	is_selection_collapsed,
 	read_selection,
 	read_target_selection,
 	render_selection,
 	selections_equal,
 	apply_composition,
 	apply_input,
-	warn_duplicate_paths
+	is_node_caret_at_canvas_edge,
+	DomIndex,
+	hold_dev_reloads,
+	node_region_selection
 } from '@svedit/core';
 import { useNodeVisibility } from './node_visibility.js';
 import { KeyMapperContext, SveditContextObject } from './context.js';
@@ -33,17 +39,19 @@ import { class_names } from './react_utils.js';
 import DefaultNodeSelectionMarkers from './NodeSelectionMarkers.js';
 import './styles/svedit-colors.css';
 import './styles/svedit-animations.css';
+import './styles/svedit-nesting.css';
 import './Svedit.css';
 
 import type {
 	AnyComponent,
+	DocumentPath,
 	DocumentSchema,
 	TextSelection,
 	SveditContext,
 	SveditProps
 } from './types.js';
 import type { Keymap } from '@svedit/core';
-import type { FocusEvent } from 'react';
+import type { FocusEvent, KeyboardEvent, MouseEvent, PointerEvent } from 'react';
 
 type Locals = {
 	before_composition_selection: TextSelection | null;
@@ -61,6 +69,26 @@ type Locals = {
 	// to the model. The selection layout effect consumes-and-clears it to
 	// skip rerender on DOM-driven changes (the DOM is already in place).
 	selection_source_is_dom: boolean;
+	// The selection's change stamp right after the latest ingest (see
+	// session.ingest), until a local change. A selection that hasn't changed
+	// since is the ingest's: it moved only to stay on its nodes, so rendering
+	// it never scrolls and leaves a DOM selection alone that already matches.
+	// The selection layout effect consumes-and-clears it.
+	ingested_selection_version: number | null;
+	// Set when the selection changes outside an ingest (a transaction, an
+	// assignment, a host moving it), until the next render. A pending local
+	// move scrolls even when an ingest moved the selection after it.
+	local_move_pending: boolean;
+	// Set by a pointer down inside the canvas, cleared when the canvas gains
+	// or loses focus.
+	pointer_down_inside: boolean;
+	// The press of a finger or a pen that has not landed yet (see land_press)
+	press: { pointer_id: number; lifted: boolean; mouse_down: boolean } | null;
+	// Set when a click returns focus to the canvas from an element inside it
+	// (an input, a <summary>). The browser places the clicked caret, so the
+	// render on refocus must not put the old selection back over it. The
+	// selection layout effect consumes-and-clears it.
+	focus_returned_by_pointer: boolean;
 };
 
 type CanvasState = {
@@ -68,6 +96,7 @@ type CanvasState = {
 	is_composing: boolean;
 	canvas_focused: boolean;
 	canvas_el: HTMLElement | undefined;
+	detach_index?: () => void;
 };
 
 /**
@@ -105,7 +134,12 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 		before_composition_selection: null,
 		pushed_keymap: null,
 		last_rendered_selection_snapshot: null,
-		selection_source_is_dom: false
+		selection_source_is_dom: false,
+		ingested_selection_version: null,
+		local_move_pending: false,
+		pointer_down_inside: false,
+		press: null,
+		focus_returned_by_pointer: false
 	}).current;
 
 	function set_is_composing(value: boolean) {
@@ -120,8 +154,10 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 		store.notify();
 	}
 
-	const context = useMemo<SveditContext<S>>(
-		() => ({
+	const context = useMemo<SveditContext<S>>(() => {
+		// The lookups between the DOM and the document
+		const dom_index = new DomIndex(() => latest.current.session);
+		return {
 			get session() {
 				return latest.current.session;
 			},
@@ -152,21 +188,30 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 			},
 			focus_canvas() {
 				set_canvas_focused(true);
-				state.canvas_el?.focus();
+				// The selection is rendered after the focus change. Until then the
+				// browser would scroll to the canvas's start, so the render reveals
+				// the caret instead.
+				state.canvas_el?.focus({ preventScroll: true });
 			},
 			subscribe: store.subscribe,
 			get version() {
 				return store.version;
 			},
-			visibility_registry: undefined
-		}),
+			visibility_registry: undefined,
+			dom_index,
+			path_of: (element: Element | null | undefined) => dom_index.path_of(element),
+			element_at: (element_path: DocumentPath) => dom_index.element_at(element_path)
+		};
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-		[]
-	);
+	}, []);
 	const focus_canvas = context.focus_canvas;
 
 	// Must run during render: descendants read the registry while rendering.
-	useNodeVisibility(context, { doc: session.doc, editable });
+	useNodeVisibility(context, {
+		doc: session.doc,
+		selection: session.selection,
+		editable
+	});
 
 	/** Expose function so parent can call it */
 	useImperativeHandle(ref, () => ({ focus_canvas }), [focus_canvas]);
@@ -199,6 +244,8 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 	const key_mapper = useContext(KeyMapperContext);
 
 	function onbeforeinput(event: InputEvent) {
+		// Read mode has no editing host of its own, and a form field edits itself
+		if (!state.editable || is_form_field_event(event)) return;
 		// Let the native undo through that oncompositionend triggers
 		if (event.inputType === 'historyUndo' && state.is_composing) return;
 		// While composing, only remember where the composition started;
@@ -214,7 +261,8 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 	 * Handles composition start events for input methods like dead keys
 	 * This occurs when user starts typing a composed character (e.g., backtick for accents)
 	 */
-	function oncompositionstart(/*event*/) {
+	function oncompositionstart(event: CompositionEvent) {
+		if (!state.editable || is_form_field_event(event)) return;
 		if (session.selection?.type !== 'text') {
 			// Remove all ranges - completely clears the selection
 			window.getSelection()?.removeAllRanges();
@@ -238,22 +286,33 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 	 * This occurs when composition is complete (e.g., after typing 'a' following backtick to get 'à')
 	 */
 	function oncompositionend(event: CompositionEvent) {
+		if (is_form_field_event(event)) return;
+		// Read mode never starts a composition and applies none, but one that
+		// started while editing must still end, or keydowns stay skipped
+		if (!state.editable) {
+			if (state.is_composing) end_composition();
+			locals.before_composition_selection = null;
+			return;
+		}
 		if (!state.canvas_el?.contains(document.activeElement)) return;
 		if (session.selection?.type === 'text') {
 			apply_composition(session, state.canvas_el, locals.before_composition_selection, event.data);
-
-			// NOTE: We need a little timeout to nudge Safari into not handling the
-			// ENTER press when confirming a diacritic
-			setTimeout(() => {
-				if (key_mapper) key_mapper.skip_onkeydown = false;
-				set_is_composing(false);
-			}, 100);
+			end_composition();
 		}
 
 		// Reset locals.before_composition_selection, so we are ready for capturing the starting selection
 		// of the next composition.
 		locals.before_composition_selection = null;
 		return;
+	}
+
+	function end_composition() {
+		// NOTE: We need a little timeout to nudge Safari into not handling the
+		// ENTER press when confirming a diacritic
+		setTimeout(() => {
+			if (key_mapper) key_mapper.skip_onkeydown = false;
+			set_is_composing(false);
+		}, 100);
 	}
 
 	// Map DOM selection to internal model
@@ -282,6 +341,10 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 		// Only handle copy events if editable and focus is within the canvas
 		if (!state.editable) return;
 		if (!state.canvas_el?.contains(document.activeElement)) return;
+		if (is_form_field_event(event)) return;
+		// A caret selects nothing: let the event pass, so neither the clipboard
+		// nor the document changes (a cut would delete like Backspace)
+		if (!session.selection || is_selection_collapsed(session.selection)) return;
 
 		event.preventDefault();
 		event.stopPropagation();
@@ -298,6 +361,7 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 		// Only handle paste events if editable and focus is within the canvas
 		if (!state.editable) return;
 		if (!state.canvas_el?.contains(document.activeElement)) return;
+		if (is_form_field_event(event)) return;
 		event.preventDefault();
 		await paste(session, event.clipboardData, path);
 	}
@@ -306,7 +370,14 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 	// The focused state flips synchronously; React flushes the DOM update (e.g.
 	// removal of selection highlight spans) at the end of this discrete event,
 	// before the browser processes the click's selection.
-	function handle_canvas_focus() {
+	function handle_canvas_focus(related_target: EventTarget | null) {
+		// Only a click: focus that returns by keyboard or script gets the model selection
+		locals.focus_returned_by_pointer =
+			locals.pointer_down_inside &&
+			!state.canvas_focused &&
+			related_target instanceof Node &&
+			!!state.canvas_el?.contains(related_target);
+		locals.pointer_down_inside = false;
 		set_canvas_focused(true);
 		if (key_mapper && !locals.pushed_keymap) {
 			locals.pushed_keymap = session.keymap;
@@ -316,6 +387,7 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 
 	// Handle blur - remove the document's keymap from the stack.
 	function handle_canvas_blur() {
+		locals.pointer_down_inside = false;
 		set_canvas_focused(false);
 		if (key_mapper && locals.pushed_keymap) {
 			key_mapper.remove_scope(locals.pushed_keymap);
@@ -329,16 +401,29 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 	// the DOM (layout effect).
 	// Skip when canvas is not focused to avoid stealing focus back
 	// (e.g., when a dialog is open and selection highlight fragments re-render).
-	// Consume the dom-driven flag at the top so it never carries stale
-	// state into the next change, even when we early-return.
+	// Only local moves scroll; an ingest's never do.
+	// Consume the dom-driven and ingest flags at the top so they never carry
+	// stale state into the next change, even when we early-return.
 	useLayoutEffect(() => {
 		const dom_driven = locals.selection_source_is_dom;
 		locals.selection_source_is_dom = false;
-		if (!canvas_focused) return;
+		const ingest_driven =
+			!locals.local_move_pending &&
+			locals.ingested_selection_version !== null &&
+			session.store.key_version('selection') === locals.ingested_selection_version;
+		locals.ingested_selection_version = null;
+		locals.local_move_pending = false;
+		const focus_returned_by_pointer = locals.focus_returned_by_pointer;
+		locals.focus_returned_by_pointer = false;
+		if (!canvas_focused || focus_returned_by_pointer) return;
 		const selection_snapshot = JSON.stringify(session.selection);
-		const should_scroll_selection_into_view =
-			!dom_driven && selection_snapshot !== locals.last_rendered_selection_snapshot;
-		render_selection(session, state.canvas_el, dom_driven, should_scroll_selection_into_view);
+		const moved = selection_snapshot !== locals.last_rendered_selection_snapshot;
+		render_selection(
+			session,
+			state.canvas_el,
+			dom_driven || (ingest_driven && !moved),
+			!dom_driven && !ingest_driven && moved
+		);
 		locals.last_rendered_selection_snapshot = selection_snapshot;
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [selection, doc, canvas_focused]);
@@ -371,8 +456,31 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 		session.initialize_commands(context);
 	}, [session, config, context]);
 
-	// Each path may be mounted once per document
-	useEffect(() => warn_duplicate_paths(state.canvas_el), [state]);
+	// In vite dev, hold code updates while this session has unsaved edits
+	useEffect(() => hold_dev_reloads(session), [session]);
+
+	// Notes the selection each ingest leaves, see ingested_selection_version,
+	// and each selection change outside an ingest, see local_move_pending. An
+	// ingest's change event comes before the store's other subscribers in its
+	// flush, so the subscriber can tell the ingest's move from a local one.
+	useEffect(() => {
+		let seen_version = session.store.key_version('selection');
+		const stop_changes = session.on_change(({ origin }) => {
+			const local = origin === 'transaction' || origin === 'undo' || origin === 'redo';
+			if (local) locals.ingested_selection_version = null;
+			else locals.ingested_selection_version = session.store.key_version('selection');
+		});
+		const stop_flushes = session.store.subscribe(() => {
+			const version = session.store.key_version('selection');
+			if (version !== seen_version && version !== locals.ingested_selection_version)
+				locals.local_move_pending = true;
+			seen_version = version;
+		});
+		return () => {
+			stop_changes();
+			stop_flushes();
+		};
+	}, [session, locals]);
 
 	// Native listeners delegate to the handlers of the latest render, so
 	// they always see the current session and props.
@@ -421,7 +529,8 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 		const canvas = state.canvas_el;
 		if (!canvas) return;
 		const on_beforeinput = (event: Event) => handlers.current.onbeforeinput(event as InputEvent);
-		const on_compositionstart = () => handlers.current.oncompositionstart();
+		const on_compositionstart = (event: Event) =>
+			handlers.current.oncompositionstart(event as CompositionEvent);
 		const on_compositionend = (event: Event) =>
 			handlers.current.oncompositionend(event as CompositionEvent);
 		canvas.addEventListener('beforeinput', on_beforeinput);
@@ -439,11 +548,14 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 		(el: HTMLDivElement | null) => {
 			if (state.canvas_el === (el ?? undefined)) return;
 			state.canvas_el = el ?? undefined;
+			// Makes the index the one of this canvas, for the selection mapping
+			state.detach_index?.();
+			state.detach_index = el ? context.dom_index.attach(el) : undefined;
 			// Descendants rendered before the ref attached; wake readers of
 			// `context.canvas_el`.
 			store.notify();
 		},
-		[state, store]
+		[state, store, context]
 	);
 
 	// React's onFocus/onBlur are focusin/focusout: they also fire for
@@ -452,11 +564,69 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 	// the Svelte and Vue editors.
 	const on_focus = (event: FocusEvent<HTMLDivElement>) => {
 		if (event.target !== event.currentTarget) return;
-		handle_canvas_focus();
+		handle_canvas_focus(event.relatedTarget);
 	};
 	const on_blur = (event: FocusEvent<HTMLDivElement>) => {
 		if (event.target !== event.currentTarget) return;
 		handle_canvas_blur();
+	};
+
+	// A press on a region marked data-select="node" selects its node. The
+	// selection is committed before the canvas takes focus, so the focus
+	// already sees the node selection (inputmode "none": no virtual keyboard
+	// on iOS).
+	//
+	// A mouse press lands on pointerdown. A finger or a pen that goes down may
+	// be starting a scroll, so its press lands only as a tap: once the browser
+	// has sent both the pointerup and the mousedown of the press. A scroll
+	// cancels the first or never sends the second. The mousedown of a finger
+	// follows its pointerup, that of a hovering pen its pointerdown.
+	function land_press(event: MouseEvent<HTMLDivElement>) {
+		const selection = node_region_selection(session, event.nativeEvent, state.canvas_el);
+		if (!selection) return;
+		flushSync(() => {
+			session.selection = selection;
+		});
+		focus_canvas();
+	}
+	const on_pointer_down = (event: PointerEvent<HTMLDivElement>) => {
+		locals.pointer_down_inside = true;
+		locals.press =
+			event.pointerType === 'mouse'
+				? null
+				: { pointer_id: event.pointerId, lifted: false, mouse_down: false };
+		if (state.editable && !locals.press) land_press(event);
+	};
+	const on_pointer_up = (event: PointerEvent<HTMLDivElement>) => {
+		const press = locals.press;
+		if (press?.pointer_id !== event.pointerId) return;
+		press.lifted = true;
+		if (!press.mouse_down) return;
+		locals.press = null;
+		if (state.editable) land_press(event);
+	};
+	const on_pointer_cancel = (event: PointerEvent<HTMLDivElement>) => {
+		if (locals.press?.pointer_id === event.pointerId) locals.press = null;
+	};
+	// ArrowUp or ArrowDown at the first or last caret stop keeps the node
+	// caret, which Firefox would move to the start or end of the line
+	const on_key_down = (event: KeyboardEvent<HTMLDivElement>) => {
+		if (!state.editable || !state.canvas_el || state.is_composing) return;
+		// A key from a nested editor's canvas belongs to that editor
+		if ((event.target as Element).closest('.svedit-canvas') !== state.canvas_el) return;
+		if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+		if (event.altKey || event.ctrlKey || event.metaKey) return;
+		const direction = event.key === 'ArrowUp' ? 'previous' : 'next';
+		if (is_node_caret_at_canvas_edge(session, state.canvas_el, direction)) event.preventDefault();
+	};
+	// Cancels the native caret placement and focus change of that press
+	const on_mouse_down = (event: MouseEvent<HTMLDivElement>) => {
+		const tap = locals.press;
+		if (tap?.lifted) locals.press = null;
+		else if (tap) tap.mouse_down = true;
+		if (!state.editable) return;
+		if (tap?.lifted) land_press(event);
+		if (node_region_selection(session, event.nativeEvent, state.canvas_el)) event.preventDefault();
 	};
 
 	return (
@@ -492,6 +662,11 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 					spellCheck={spellcheck}
 					onFocus={on_focus}
 					onBlur={on_blur}
+					onKeyDown={on_key_down}
+					onPointerDown={on_pointer_down}
+					onPointerUp={on_pointer_up}
+					onPointerCancel={on_pointer_cancel}
+					onMouseDown={on_mouse_down}
 				>
 					{root_element}
 				</div>

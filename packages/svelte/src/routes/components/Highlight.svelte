@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { serialize_path } from 'svedit';
+	import { node_key_of } from 'svedit';
 	import type { DocumentPath } from 'svedit';
 	import { get_svedit_context } from '../svedit_context.js';
 	import type { Nodes } from '@svedit/demo-shared/src/demo_schema.js';
@@ -9,7 +9,7 @@
 	let node: Nodes['highlight'] = $derived(svedit.session.get(path));
 </script>
 
-<mark id={node.id} data-node-id={node.id} style="anchor-name: --{serialize_path(path)};">
+<mark id={node_key_of(svedit.session, path)} data-node-id={node.id}>
 	{content}
 </mark>
 

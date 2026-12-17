@@ -1,5 +1,4 @@
-/* Shared by Paragraph and Heading1-3: the padded column holding the text property. */
-.node-paragraph > .text,
+/* Shared by Heading1-3: the padded column holding the text property. */
 .node-heading_1 > .text,
 .node-heading_2 > .text,
 .node-heading_3 > .text {

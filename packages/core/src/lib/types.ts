@@ -7,7 +7,7 @@ import type Session from './Session.js';
  *
  * Node ids must be valid Svedit path string segments: they must start with
  * a letter or underscore, contain only letters, numbers, underscores, or
- * dashes, and must not contain `__`.
+ * dashes, must not contain `__` and must not end with an underscore.
  */
 export type NodeId = string;
 
@@ -25,6 +25,29 @@ export type SessionConfig = DynamicRecord & {
 	 * state it reads keeps the classes current.
 	 */
 	node_gap_class?: (path: DocumentPath, offset: number, session: Session) => string | undefined;
+	/**
+	 * In `vite dev`, an editor whose session has edits holds code updates and
+	 * reloads (stylesheets still apply) and shows a Reload button instead.
+	 * Defaults to true; false lets every update through.
+	 */
+	hold_dev_reloads?: boolean;
+	/**
+	 * The node type Enter creates after a node of each listed type, for
+	 * example `{ heading: 'paragraph', list_item: 'list_item' }`. A type
+	 * mapped to itself continues: Enter in an empty one turns it into the
+	 * array's default type, and so does Backspace at its start. Bind
+	 * `NextOnEnterCommand` first for Enter. A key may also name a field,
+	 * `'accordion_item.question': 'answer'`: at the end of that field Enter
+	 * moves on to the other field of the same node, and from the empty
+	 * last line of an array entered that way on to the owner's next node.
+	 * On the empty last line of an
+	 * array inside a listed node (an answer's last paragraph), Enter moves
+	 * the line out after that node, whatever the line's type. Everywhere
+	 * else, types not listed keep the keymap's other Enter commands. Only
+	 * text counts as content: an empty continuing node loses its other
+	 * values (an image) when it turns into the default type.
+	 */
+	next_on_enter?: Record<string, string>;
 };
 export type CommandRegistry = DynamicRecord;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -409,6 +432,19 @@ export type Document = {
 	};
 };
 
+/**
+ * What the naming helpers read (`node_key_at`, `node_key_of`, `array_id_of`,
+ * `node_anchor_name`, `property_anchor_name`, `array_anchor_name`): a
+ * Session, which keeps the copy numbers of shared nodes.
+ */
+export type NameSource = {
+	get(path: DocumentPath): unknown;
+	/** Whether any node is referenced more than once. While false every name is a bare id. */
+	readonly shares_nodes: boolean;
+	/** The copy number of the mount of `id` at `ordinal` in `property` of the node named `holder_name`. */
+	copy_number(holder_name: string, property: string, id: NodeId, ordinal: number): number;
+};
+
 /** Converts a document node to HTML, with access to recursive exporters. */
 export type NodeHtmlExporter<S extends DocumentSchema = DocumentSchema> = (
 	node: DocumentNode,
@@ -427,6 +463,17 @@ export type EditorContext<S extends DocumentSchema = DocumentSchema> = {
 	canvas_el: HTMLElement | undefined;
 	canvas_focused: boolean;
 	focus_canvas: () => void;
+	/**
+	 * The path of the node, node array, text or custom property an element is
+	 * or lies inside, null outside the editor's content. No element carries
+	 * its path; it is computed when asked.
+	 */
+	path_of: (element: Element | null | undefined) => DocumentPath | null;
+	/**
+	 * The element rendering the node, node array, text or custom property at
+	 * a path, null while nothing renders it.
+	 */
+	element_at: (path: DocumentPath) => HTMLElement | null;
 };
 
 /**
@@ -557,3 +604,69 @@ export type NodeGapToolsProps = {
 	/** True for the gap after the last node */
 	is_last: boolean;
 };
+
+// ===== History and change events =====
+
+/**
+ * One undo step in `session.history`. Entries are never mutated: a batched
+ * apply replaces the newest entry with a merged copy. Treat them as
+ * read-only, also when they are handed out by `on_history_spill`.
+ */
+export type HistoryEntry = {
+	/** The ops of the step, in application order */
+	ops: DocumentOperation[];
+	/** inverse_ops[i] reverts ops[i]; apply them in reverse order to undo the step */
+	inverse_ops: DocumentOperation[];
+	selection_before: Selection | null;
+	selection_after: Selection | null;
+};
+
+/**
+ * A committed document change, as delivered to `session.on_change`
+ * listeners. Read-only: the arrays and op values are shared with the history.
+ */
+export type DocumentChange = {
+	/** The ops applied to the document, in application order */
+	readonly ops: readonly DocumentOperation[];
+	/** inverse_ops[i] reverts ops[i]; apply them in reverse order to revert the change */
+	readonly inverse_ops: readonly DocumentOperation[];
+	/** 'transaction', 'undo', 'redo', or an origin named by the host */
+	readonly origin: 'transaction' | 'undo' | 'redo' | (string & {});
+};
+
+/** The optional fourth argument of the Session constructor. */
+export type SessionOptions = {
+	/** The initial selection */
+	selection?: Selection | null;
+	/** The tracker a framework binding installs (see `Tracker`) */
+	tracker?: import('./reactive.js').Tracker;
+	/**
+	 * The most history entries kept for undo: a positive integer, or
+	 * Infinity (the default). Older entries are removed and handed to
+	 * `on_history_spill`.
+	 */
+	history_limit?: number;
+	/**
+	 * Receives the entries removed by `history_limit`, oldest first. Called
+	 * after the apply that removed them has finished.
+	 */
+	on_history_spill?: (entries: HistoryEntry[]) => void;
+};
+
+/**
+ * A text edit as recorded by `tr.splice`, `insert_text` and text
+ * deletions: replace `delete_count` grapheme clusters at `start` of a text
+ * property with `text`; marks and annotations move by the same rules as
+ * typing. A lossy inverse (a deletion dropped or cut a range) carries the
+ * previous ranges as a sixth element, which are restored as given.
+ */
+export type SpliceOperation =
+	| ['splice', [NodeId, string], number, number, string]
+	| [
+			'splice',
+			[NodeId, string],
+			number,
+			number,
+			string,
+			{ marks: Mark[]; annotations: Annotation[] }
+	  ];

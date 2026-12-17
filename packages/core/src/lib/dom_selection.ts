@@ -10,12 +10,12 @@
 import {
 	get_char_length,
 	char_to_utf16_offset,
-	deserialize_path,
 	paths_equal,
-	serialize_path,
 	is_selection_collapsed,
-	PATH_SEPARATOR
+	is_form_field_event
 } from './utils.js';
+import { is_vite_dev } from './dev_hold_reloads.js';
+import { dom_index_of, gap_of, own_path_of } from './dom_index.js';
 import type {
 	DocumentSchema,
 	NodeSelection,
@@ -24,11 +24,13 @@ import type {
 	TextSelection
 } from './types.js';
 import type Session from './Session.js';
+import { get_caret_rect, is_in_reveal_band, reveal_rect } from './reveal.js';
+import { type_into_new_node } from './transforms.js';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnySession = Session<any>;
 
-const NODE = '[data-path][data-type="node"]';
+const NODE = '[data-type="node"]';
 
 const element_of = (node: Node): HTMLElement =>
 	(node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement) as HTMLElement;
@@ -68,7 +70,7 @@ export function read_text_selection(
 	range ??= dom_selection!.getRangeAt(0);
 
 	const text_root = (node: Node | null) =>
-		node ? (element_of(node)?.closest<HTMLElement>('[data-path][data-type="text"]') ?? null) : null;
+		node ? (element_of(node)?.closest<HTMLElement>('[data-type="text"]') ?? null) : null;
 	// An empty text (just a <br>) or a caret after a trailing <br> puts the
 	// selection on the text element itself
 	const is_text_element =
@@ -77,7 +79,8 @@ export function read_text_selection(
 		focus_node.dataset.type === 'text';
 	const root = is_text_element ? (focus_node as HTMLElement) : text_root(focus_node);
 	if (!root || root !== (is_text_element ? root : text_root(anchor_node))) return null;
-	const path = deserialize_path(root.dataset.path!);
+	const path = own_path_of(root, 'text');
+	if (!path) return null;
 
 	// A caret at or after the trailing <br> of a non-empty text is at its
 	// end. The DOM text length is used, since during compositionend the
@@ -118,10 +121,11 @@ function read_property_selection(): PropertySelection | null {
 	const dom_selection = window.getSelection();
 	if (!dom_selection?.rangeCount) return null;
 	const property_root = (node: Node | null) =>
-		node?.parentElement?.closest<HTMLElement>('[data-path][data-type="property"]');
+		node?.parentElement?.closest<HTMLElement>('[data-type="property"]');
 	const focus_root = property_root(dom_selection.focusNode);
 	if (!focus_root || focus_root !== property_root(dom_selection.anchorNode)) return null;
-	return { type: 'property', path: deserialize_path(focus_root.dataset.path!) };
+	const path = own_path_of(focus_root, 'property');
+	return path ? { type: 'property', path } : null;
 }
 
 /**
@@ -138,40 +142,34 @@ function read_node_selection(session: AnySession, canvas_el: HTMLElement): NodeS
 	// Firefox can put a caret on an empty node array's placeholder itself
 	const placeholder = focus_el.closest<HTMLElement>(`.empty-node-placeholder${NODE}`);
 	if (placeholder && placeholder === anchor_el.closest(`.empty-node-placeholder${NODE}`)) {
-		const array_path = deserialize_path(placeholder.dataset.path!).slice(0, -1);
-		if (session.get(array_path)?.nodes?.length === 0) {
+		const array_path = own_path_of(placeholder, 'node')?.slice(0, -1);
+		if (array_path && session.get(array_path)?.nodes?.length === 0) {
 			return { type: 'node', path: array_path, anchor_offset: 0, focus_offset: 0 };
 		}
 	}
 
 	// A collapsed caret inside a node gap
-	const gap = focus_el.closest<HTMLElement>('[data-gap-array-path]');
+	const gap = gap_of(focus_el);
 	if (gap && focus_el === anchor_el) {
-		const offset = parseInt(gap.dataset.gapOffset!, 10);
-		return {
-			type: 'node',
-			path: deserialize_path(gap.dataset.gapArrayPath!),
-			anchor_offset: offset,
-			focus_offset: offset
-		};
+		return { type: 'node', path: gap.path, anchor_offset: gap.offset, focus_offset: gap.offset };
 	}
 
 	// An endpoint inside a gap belongs to the node before it (or the first node)
+	const index = dom_index_of(canvas_el);
 	const node_root = (el: HTMLElement) => {
-		const gap = el.closest<HTMLElement>('[data-gap-array-path]');
+		const gap = gap_of(el);
 		if (!gap) return el.closest<HTMLElement>(NODE);
-		const offset = parseInt(gap.dataset.gapOffset!, 10);
-		const path = `${gap.dataset.gapArrayPath}${PATH_SEPARATOR}${offset > 0 ? offset - 1 : 0}`;
 		return (
-			canvas_el.querySelector<HTMLElement>(`[data-path="${path}"][data-type="node"]`) ??
+			index?.node_at([...gap.path, gap.offset > 0 ? gap.offset - 1 : 0]) ??
 			el.closest<HTMLElement>(NODE)
 		);
 	};
 	let focus_root = node_root(focus_el);
 	let anchor_root = node_root(anchor_el);
 	if (!focus_root || !anchor_root) return null;
-	let focus_path = deserialize_path(focus_root.dataset.path!);
-	let anchor_path = deserialize_path(anchor_root.dataset.path!);
+	let focus_path = own_path_of(focus_root, 'node');
+	let anchor_path = own_path_of(anchor_root, 'node');
+	if (!focus_path || !anchor_path) return null;
 	const focus_depth = focus_path.length;
 	const anchor_depth = anchor_path.length;
 	let focus_walked_up = false;
@@ -183,14 +181,14 @@ function read_node_selection(session: AnySession, canvas_el: HTMLElement): NodeS
 		const walk_anchor = anchor_path.length >= focus_path.length;
 		if (walk_focus) {
 			focus_root = focus_root.parentElement?.closest<HTMLElement>(NODE) ?? null;
-			if (!focus_root) return null;
-			focus_path = deserialize_path(focus_root.dataset.path!);
+			focus_path = own_path_of(focus_root, 'node');
+			if (!focus_path) return null;
 			focus_walked_up = true;
 		}
 		if (walk_anchor) {
 			anchor_root = anchor_root.parentElement?.closest<HTMLElement>(NODE) ?? null;
-			if (!anchor_root) return null;
-			anchor_path = deserialize_path(anchor_root.dataset.path!);
+			anchor_path = own_path_of(anchor_root, 'node');
+			if (!anchor_path) return null;
 			anchor_walked_up = true;
 		}
 	}
@@ -221,6 +219,20 @@ function read_node_selection(session: AnySession, canvas_el: HTMLElement): NodeS
 			focus_offset += 1;
 		}
 	}
+	// A caret that is neither in a text property nor in a gap sits in some
+	// other element with a box inside the node, usually a decoration, and
+	// the arrow keys stop there. On the node itself, or in an island that is
+	// not editable, there is nothing for the node's component to change.
+	const stray =
+		dom_selection.isCollapsed &&
+		!focus_el.matches(NODE) &&
+		focus_el.closest('[contenteditable]') === canvas_el;
+	if (stray && is_vite_dev()) {
+		console.warn(
+			'Svedit: the caret landed in an element inside a node that is neither a text property nor a node gap, so the node was selected instead. Draw decorations as pseudo-elements, or make them contenteditable="false" islands with content.',
+			focus_el
+		);
+	}
 	return { type: 'node', path: array_path, anchor_offset, focus_offset };
 }
 
@@ -231,6 +243,49 @@ export function read_selection<S extends DocumentSchema>(
 	return (
 		read_property_selection() || read_text_selection() || read_node_selection(session, canvas_el)
 	);
+}
+
+/**
+ * The node selection a primary pointer press asks for when it lands on a
+ * region marked `data-select="node"`: the region's own node, selected as a
+ * whole. Returns null for everything the press should handle natively: other
+ * buttons, a press with a modifier key (shift-click extends, ctrl-click opens
+ * the context menu), a form field, and text, custom properties, node gaps
+ * and nested nodes inside the region, which keep their own caret and
+ * selection behaviour.
+ *
+ * Bindings call it on pointerdown to set the selection before they focus the
+ * canvas, and again on mousedown to cancel the native caret placement and
+ * focus change.
+ */
+export function node_region_selection<S extends DocumentSchema>(
+	session: Session<S>,
+	event: MouseEvent,
+	canvas_el: HTMLElement | null | undefined
+): NodeSelection | null {
+	if (!canvas_el || event.button !== 0) return null;
+	if (event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return null;
+	if (is_form_field_event(event)) return null;
+	const first = event.composedPath()[0] ?? event.target;
+	if (!(first instanceof Node)) return null;
+	const target = element_of(first);
+	const region = target?.closest<HTMLElement>('[data-select="node"]');
+	if (!region || region.closest('.svedit-canvas') !== canvas_el) return null;
+	const node_el = region.closest<HTMLElement>(NODE);
+	if (!node_el) return null;
+	// Only the region's own surface: text, properties, gaps and nested nodes
+	// inside it are handled by the browser as everywhere else
+	const inner = target.closest(
+		'[data-type="text"], [data-type="property"], .node-gap, .gap-marker, .empty-node-placeholder'
+	);
+	if (inner && region.contains(inner)) return null;
+	if (target.closest(NODE) !== node_el) return null;
+	const node_path = own_path_of(node_el, 'node');
+	if (!node_path || node_path.length < 2) return null;
+	const array_path = node_path.slice(0, -1);
+	if (session.inspect(array_path)?.type !== 'node_array') return null;
+	const index = Number(node_path.at(-1));
+	return { type: 'node', path: array_path, anchor_offset: index, focus_offset: index + 1 };
 }
 
 /** The DOM position of a character offset inside an element's text nodes. */
@@ -259,16 +314,72 @@ function select_dom(anchor: Node, anchor_offset: number, focus: Node, focus_offs
 const scroll_into_view = (el: Element | null | undefined) =>
 	el?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 
-/** Whether part of an element's border box overlaps the window viewport. */
-function intersects_viewport(el: Element | null | undefined): boolean {
-	if (!el) return false;
-	const rect = el.getBoundingClientRect();
-	return (
-		rect.bottom > 0 &&
-		rect.top < window.innerHeight &&
-		rect.right > 0 &&
-		rect.left < window.innerWidth
-	);
+/**
+ * The size of the edge gap beside `el`: `--node-caret-edge-gap`, resolved
+ * to pixels through a scroll margin set and removed again right away.
+ */
+function edge_gap_size(el: Element): number {
+	const style = (el as HTMLElement).style;
+	if (!style) return 24;
+	const had_style = el.hasAttribute('style');
+	const previous = style.getPropertyValue('scroll-margin-top');
+	const priority = style.getPropertyPriority('scroll-margin-top');
+	style.setProperty('scroll-margin-top', 'var(--node-caret-edge-gap, 24px)');
+	const size = parseFloat(getComputedStyle(el).scrollMarginTop) || 0;
+	if (previous) style.setProperty('scroll-margin-top', previous, priority);
+	else style.removeProperty('scroll-margin-top');
+	if (!had_style && !el.getAttribute('style')) el.removeAttribute('style');
+	return size;
+}
+
+/**
+ * Whether a row array runs right to left, read from its flow box, whose
+ * left edge sits one pixel along the flow from the array's centre.
+ */
+function is_reversed_row(array_el: Element): boolean {
+	const flow = array_el.querySelector(':scope > .svedit-array-flow');
+	if (!flow) return getComputedStyle(array_el).direction === 'rtl';
+	const array_rect = array_el.getBoundingClientRect();
+	return flow.getBoundingClientRect().left < array_rect.left + array_rect.width / 2;
+}
+
+/**
+ * Scrolls the edge gap beside an edge node (or an empty array) into view.
+ * The gap strip is measured, not the node: a node taller or wider than
+ * the scrollport already covers it, and revealing it would leave the gap
+ * off-screen. The strip is the edge gap's size (`--node-caret-edge-gap`)
+ * before the first node's leading edge or after the last node's trailing
+ * edge, along the array's flow. An empty array is revealed whole, with
+ * the edge gap around it.
+ */
+function reveal_edge_gap(
+	target: Element,
+	array_el: Element,
+	at_start: boolean,
+	is_empty: boolean
+): void {
+	const gap = edge_gap_size(target);
+	// Row flow unless --row says otherwise, as in the gap styles' var(--row, 1)
+	const row = getComputedStyle(array_el).getPropertyValue('--row').trim();
+	const is_row = row === '' || parseFloat(row) === 1;
+	const reversed = is_row && is_reversed_row(array_el);
+	const measure = () => {
+		if (!target.isConnected) return null;
+		const r = target.getBoundingClientRect();
+		if (is_empty)
+			return new DOMRect(r.left - gap, r.top - gap, r.width + 2 * gap, r.height + 2 * gap);
+		if (!is_row) return new DOMRect(r.left, at_start ? r.top - gap : r.bottom, r.width, gap);
+		// The leading edge is the left one unless the row runs right to left
+		const at_left = at_start !== reversed;
+		return new DOMRect(at_left ? r.left - gap : r.right, r.top, gap, r.height);
+	};
+	reveal_rect(measure, target);
+}
+
+/** The element of the text property a text selection is in. */
+function text_element(canvas_el: HTMLElement, selection: TextSelection): HTMLElement | null {
+	const el = dom_index_of(canvas_el)?.property_at(selection.path);
+	return el?.dataset.type === 'text' ? el : null;
 }
 
 function write_text_selection(
@@ -277,9 +388,7 @@ function write_text_selection(
 	selection: TextSelection,
 	scroll: boolean
 ) {
-	const el = canvas_el.querySelector<HTMLElement>(
-		`[data-path="${serialize_path(selection.path)}"][data-type="text"]`
-	);
+	const el = text_element(canvas_el, selection);
 	if (!el) return;
 	let anchor: { node: Node; offset: number } | null;
 	let focus: { node: Node; offset: number } | null;
@@ -299,8 +408,16 @@ function write_text_selection(
 	if (!scroll) return;
 	// Captured now: the live selection may be gone when the timeout runs
 	const target = focus.node.parentElement;
+	const { node: focus_node, offset: focus_offset } = focus;
 	setTimeout(() => {
-		if (target?.isConnected) scroll_into_view(target);
+		if (!target?.isConnected) return;
+		// Reveal the focus caret itself by the smallest scroll. Revealing the
+		// text element instead would align a tall paragraph's nearest edge,
+		// moving a visible caret or leaving a hidden one hidden.
+		const caret = () => get_caret_rect(focus_node, focus_offset);
+		// No caret geometry (empty text, or text changed since): reveal the element
+		if (caret()) reveal_rect(caret, target);
+		else scroll_into_view(target);
 	}, 0);
 }
 
@@ -310,55 +427,60 @@ function write_node_selection(
 	selection: NodeSelection,
 	scroll: boolean
 ) {
-	const array_path = serialize_path(selection.path);
-	const array_el = canvas_el.querySelector<HTMLElement>(
-		`[data-path="${array_path}"][data-type="node_array"]`
-	);
-	if (!array_el) return;
+	const index = dom_index_of(canvas_el);
+	const array_el = index?.array_at(selection.path);
+	if (!index || !array_el) return;
 	// The gap wrapper is display:contents; targeting it would make the browser
 	// normalize the range into the parent and break read-back
 	const gap_selectable = (offset: number) =>
-		array_el.querySelector(
-			`[data-gap-array-path="${array_path}"][data-gap-offset="${offset}"] .svedit-selectable`
-		);
+		index.gap_at(selection.path, offset)?.querySelector('.svedit-selectable') ?? null;
 	const anchor = gap_selectable(selection.anchor_offset);
 	const focus = is_selection_collapsed(selection) ? anchor : gap_selectable(selection.focus_offset);
 	if (!anchor || !focus) return;
 	select_dom(anchor, 1, focus, 1);
 	if (!scroll) return;
 
-	// Only scroll when the cursor is off-screen: this runs on every
-	// node selection rerender. Gaps have no box, so visibility is judged
-	// from the nodes flanking the cursor (at the focus end of a range).
+	// Scroll is only requested when the logical selection moved. Gaps have
+	// no box until they are positioned, so the reveal targets the nodes
+	// flanking the cursor (at the focus end of a range), or the array
+	// itself when it is empty.
 	const length = session.get(selection.path)?.nodes?.length;
 	if (length === undefined) return;
-	const node_el = (index: number) =>
-		index < 0
-			? null
-			: canvas_el.querySelector(
-					`[data-path="${array_path}${PATH_SEPARATOR}${index}"][data-type="node"]`
-				);
+	const node_el = (at: number) => (at < 0 ? null : index.node_at([...selection.path, at]));
 	const is_backward = selection.anchor_offset > selection.focus_offset;
 	const cursor = is_backward ? selection.anchor_offset : selection.focus_offset;
 	const node_before = node_el(cursor - 1);
 	const node_after = node_el(cursor);
 	setTimeout(() => {
 		// Read layout once Svelte and the browser have settled
-		if (intersects_viewport(node_before) || intersects_viewport(node_after)) return;
-		if (cursor === 0) {
-			array_el.scrollLeft = 0;
-			array_el.scrollTop = 0;
-		} else if (cursor >= length) {
-			const max_left = Math.max(0, array_el.scrollWidth - array_el.clientWidth);
-			const max_top = Math.max(0, array_el.scrollHeight - array_el.clientHeight);
-			array_el.scrollLeft = max_left;
-			array_el.scrollTop = max_top;
-			// An array that doesn't scroll itself needs the document to scroll
-			if (max_left === 0 && max_top === 0) scroll_into_view(node_before);
-		} else {
-			// A selected range's last node is node_before; for a caret, the next node's leading edge is the cursor
-			scroll_into_view(is_selection_collapsed(selection) ? node_after : node_before);
+		if (cursor === 0 || cursor >= length) {
+			// An edge gap: align the array's own scroll first, since a node
+			// clipped by the array still counts as visible in the window
+			const at_start = cursor === 0;
+			const align_array = () => {
+				array_el.scrollLeft = at_start
+					? 0
+					: Math.max(0, array_el.scrollWidth - array_el.clientWidth);
+				array_el.scrollTop = at_start
+					? 0
+					: Math.max(0, array_el.scrollHeight - array_el.clientHeight);
+			};
+			align_array();
+			// Then scroll the ancestors, the document included, so the edge
+			// gap beside the edge node is in view. A no-op when it is.
+			const flank = at_start ? node_after : node_before;
+			const target = flank?.isConnected ? flank : array_el;
+			if (!target.isConnected) return;
+			reveal_edge_gap(target, array_el, at_start, length === 0);
+			// Revealing the gap can pull the array back from its end
+			align_array();
+			return;
 		}
+		// Visible means inside the reveal band: clipped by no scroller around
+		// the node, nor by the window, the visual viewport or scroll-padding
+		if (is_in_reveal_band(node_before) || is_in_reveal_band(node_after)) return;
+		// A selected range's last node is node_before; for a caret, the next node's leading edge is the cursor
+		scroll_into_view(is_selection_collapsed(selection) ? node_after : node_before);
 	}, 0);
 }
 
@@ -367,10 +489,9 @@ function write_property_selection(
 	selection: PropertySelection,
 	scroll: boolean
 ) {
-	const el = canvas_el.querySelector(
-		`[data-path="${serialize_path(selection.path)}"][data-type="property"]`
-	);
-	const selectable = el?.querySelector('.svedit-selectable');
+	const el = dom_index_of(canvas_el)?.property_at(selection.path);
+	const selectable =
+		el?.dataset.type === 'property' ? el.querySelector('.svedit-selectable') : null;
 	if (!selectable) return;
 	// Changes that keep the selection, such as each step of panning an image, find it in place.
 	// Setting it again would make the browser lay out the page on every step.
@@ -453,9 +574,7 @@ function remove_native_composition_text<S extends DocumentSchema>(
 	inserted_text: string
 ): void {
 	if (selection?.type !== 'text' || !inserted_text) return;
-	const el = canvas_el.querySelector(
-		`[data-path="${serialize_path(selection.path)}"][data-type="text"]`
-	);
+	const el = text_element(canvas_el, selection);
 	if (!el || (el.textContent ?? '') === session.get(selection.path).content) return;
 	const start_offset = Math.min(selection.anchor_offset, selection.focus_offset);
 	const start = find_text_position(el, start_offset);
@@ -515,7 +634,15 @@ export function apply_input<S extends DocumentSchema>(
 	if (event.inputType === 'deleteByDrag' || event.inputType === 'insertFromDrop') return;
 	// Replacements may carry their text in dataTransfer
 	const text = event.data || event.dataTransfer?.getData('text/plain');
-	if (text) session.apply(session.tr.insert_text(text), { batch: true });
+	if (!text) return;
+	const tr = session.tr;
+	// Typing at a node caret starts a new node of the array's default type
+	if (session.selection?.type === 'node') {
+		if (!type_into_new_node(tr)) return;
+		// A history entry of its own, which the following keystrokes join
+		session.last_batch_started = undefined;
+	}
+	session.apply(tr.insert_text(text), { batch: true });
 }
 
 /**
@@ -537,8 +664,8 @@ export function park_dom_selection<S extends DocumentSchema>(
 	if (text_el?.contains(dom_selection!.focusNode)) {
 		const owner_el = text_el.parentElement?.closest<HTMLElement>(NODE);
 		try {
-			const owner_path = deserialize_path(text_el.dataset.path!).slice(0, -1);
-			if (owner_el && session.get(owner_path)?.id === owner_el.dataset.nodeId) return;
+			const owner_path = own_path_of(text_el, 'text')?.slice(0, -1);
+			if (owner_path && owner_el && session.get(owner_path)?.id === owner_el.dataset.nodeId) return;
 		} catch {
 			// The path no longer resolves
 		}
@@ -546,17 +673,139 @@ export function park_dom_selection<S extends DocumentSchema>(
 	dom_selection!.setBaseAndExtent(canvas_el, 0, canvas_el, 0);
 }
 
-/** Warns about paths mounted more than once in a canvas; shared content needs distinct node arrays. */
-export function warn_duplicate_paths(canvas_el: HTMLElement | null | undefined): void {
-	const mounted = new Set<string>();
-	for (const el of canvas_el?.querySelectorAll('[data-path]') ?? []) {
-		const path_str = el.getAttribute('data-path')!;
-		if (el.closest('.svedit-canvas') !== canvas_el) continue;
-		if (mounted.has(path_str)) {
-			console.warn(
-				`[svedit] Path "${path_str}" is mounted more than once. Within a single Svedit document, each path may be mounted exactly once. To render shared content in multiple places (e.g. header + footer nav), use distinct node_arrays or separate Svedit instances.`
-			);
-		}
-		mounted.add(path_str);
+// The fields Tab moves between: text properties, custom properties and
+// the placeholders of empty node arrays
+const FIELD = '[data-type="text"], [data-type="property"], .empty-node-placeholder';
+
+/**
+ * Where a field lies relative to a boundary in the canvas: just before
+ * `el` (`side` 'before') or just after it and all it contains ('after').
+ */
+function is_past(
+	field: Element,
+	el: Element,
+	side: 'before' | 'after',
+	direction: 'next' | 'previous'
+): boolean {
+	const position = el.compareDocumentPosition(field);
+	const inside = field === el || (position & Node.DOCUMENT_POSITION_CONTAINED_BY) !== 0;
+	const following = (position & Node.DOCUMENT_POSITION_FOLLOWING) !== 0 && !inside;
+	const preceding = (position & Node.DOCUMENT_POSITION_PRECEDING) !== 0;
+	if (direction === 'next') return side === 'before' ? following || inside : following;
+	return side === 'before' ? preceding && !inside : preceding || inside;
+}
+
+/** The selection that puts the caret into a field (see find_adjacent_field). */
+function field_selection(
+	session: AnySession,
+	field: HTMLElement,
+	direction: 'next' | 'previous'
+): Selection | null {
+	const path = own_path_of(field);
+	if (!path) return null;
+	if (field.dataset.type === 'text') {
+		const offset = direction === 'next' ? 0 : get_char_length(session.get(path).content);
+		return { type: 'text', path, anchor_offset: offset, focus_offset: offset };
 	}
+	if (field.dataset.type === 'property') return { type: 'property', path };
+	// An empty node array's placeholder carries the path of its first slot
+	return { type: 'node', path: path.slice(0, -1), anchor_offset: 0, focus_offset: 0 };
+}
+
+/**
+ * Whether a node caret is at the first (`direction` 'previous') or last
+ * ('next') caret stop of the canvas: no field and no other node gap lies
+ * before or after its gap. ArrowUp and ArrowDown have nowhere to go there.
+ * Chrome and Safari keep the caret; Firefox moves it to the start or end of
+ * the line, which from a gap is a position in the node next to it or one no
+ * selection maps to, so a binding stops the key there.
+ */
+export function is_node_caret_at_canvas_edge<S extends DocumentSchema>(
+	session: Session<S>,
+	canvas_el: HTMLElement,
+	direction: 'next' | 'previous'
+): boolean {
+	const selection = session.selection;
+	if (selection?.type !== 'node' || selection.anchor_offset !== selection.focus_offset) {
+		return false;
+	}
+	const gap = dom_index_of(canvas_el)?.gap_at(selection.path, selection.anchor_offset);
+	if (!gap) return false;
+	const is_stop = (el: Element) =>
+		el.matches(`${FIELD}, .node-gap`) &&
+		el.closest('.svedit-canvas') === canvas_el &&
+		el.getAttribute('contenteditable') !== 'false';
+	// Walks from the canvas's start or end and stops at the first stop, so
+	// a keystroke does not visit the whole document
+	const walker = document.createTreeWalker(canvas_el, NodeFilter.SHOW_ELEMENT);
+	let el: Node | null;
+	if (direction === 'previous') {
+		el = walker.nextNode();
+		while (el && !is_stop(el as Element)) el = walker.nextNode();
+	} else {
+		let last: Element = canvas_el;
+		while (last.lastElementChild) last = last.lastElementChild;
+		walker.currentNode = last;
+		el = last;
+		while (el && el !== canvas_el && !is_stop(el as Element)) el = walker.previousNode();
+	}
+	return el === gap;
+}
+
+/**
+ * The selection Tab (`direction` 'next') or Shift+Tab ('previous') moves
+ * to: the next or previous field of the canvas in document order, a text
+ * property (the caret at its start, or at its end going back), a custom
+ * property, or an empty node array (its node caret). From a node caret it
+ * is the first field after it, or going back the last one before it; from a
+ * selection of nodes the first field of the first selected node, or going
+ * back the last field of the last one. Null past the first or last field,
+ * so the key can move the focus out of the editor.
+ */
+export function find_adjacent_field(
+	session: AnySession,
+	canvas_el: HTMLElement,
+	direction: 'next' | 'previous'
+): Selection | null {
+	const fields = [...canvas_el.querySelectorAll<HTMLElement>(FIELD)].filter(
+		(field) =>
+			field.closest('.svedit-canvas') === canvas_el &&
+			field.getAttribute('contenteditable') !== 'false'
+	);
+	const pick = (field: HTMLElement | undefined) =>
+		field ? field_selection(session, field, direction) : null;
+	const selection = session.selection;
+	if (!selection) return pick(direction === 'next' ? fields[0] : fields.at(-1));
+
+	const dom_index = dom_index_of(canvas_el);
+	if (!dom_index) return null;
+	if (selection.type === 'text' || selection.type === 'property') {
+		const el = dom_index.property_at(selection.path);
+		const index = el?.dataset.type === selection.type ? fields.indexOf(el) : -1;
+		if (index === -1) return null;
+		return pick(fields[index + (direction === 'next' ? 1 : -1)]);
+	}
+
+	const array_el = dom_index.array_at(selection.path);
+	if (!array_el) return null;
+	const nodes = session.get(selection.path)?.nodes as unknown[] | undefined;
+	const start = Math.min(selection.anchor_offset, selection.focus_offset);
+	const end = Math.max(selection.anchor_offset, selection.focus_offset);
+	const node_el = (index: number) => dom_index.node_at([...selection.path, index]);
+	let el: Element | null;
+	let side: 'before' | 'after';
+	if (!nodes?.length) {
+		// An empty array's caret is in its placeholder, which is a field itself
+		const placeholder = array_el.querySelector(':scope > .empty-node-placeholder');
+		const index = placeholder ? fields.indexOf(placeholder as HTMLElement) : -1;
+		if (index !== -1) return pick(fields[index + (direction === 'next' ? 1 : -1)]);
+		[el, side] = [array_el, direction === 'next' ? 'after' : 'before'];
+	} else if (direction === 'next') {
+		[el, side] = start < nodes.length ? [node_el(start), 'before'] : [array_el, 'after'];
+	} else {
+		[el, side] = end > 0 ? [node_el(end - 1), 'after'] : [array_el, 'before'];
+	}
+	if (!el) return null;
+	const candidates = fields.filter((field) => is_past(field, el!, side, direction));
+	return pick(direction === 'next' ? candidates[0] : candidates.at(-1));
 }

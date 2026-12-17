@@ -1,28 +1,20 @@
 <script lang="ts">
 	import { getContext } from 'svelte';
-	import { serialize_path, get_selection_range } from '@svedit/core';
-	import type { SveditContext } from './types.js';
+	import { property_anchor_name } from '@svedit/core';
+	import type { SveditRenderContext } from './types.js';
 
-	const svedit = getContext<SveditContext>('svedit');
+	const svedit = getContext<SveditRenderContext>('svedit');
 
-	// Anchor names of the selected nodes of a non-collapsed node selection
-	let selected_node_anchors = $derived.by(() => {
-		const selection = svedit.session.selection;
-		if (selection?.type !== 'node') return [];
-		const { start_offset, end_offset } = get_selection_range(selection)!;
-		const array_path = serialize_path(selection.path);
-		return Array.from(
-			{ length: end_offset - start_offset },
-			(_, index) => `${array_path}__${start_offset + index}`
-		);
-	});
+	// Names of the selected nodes that carry their anchor name: the ones near the
+	// viewport and the two ends (see the visibility registry's selection_frames)
+	let selected_node_anchors = $derived([...svedit.visibility_registry.selection_frames]);
 </script>
 
 {#if svedit.session.selection?.type === 'property'}
 	<div
 		class="selected-property-overlay"
 		class:unfocused={!svedit.canvas_focused}
-		style="position-anchor: --{serialize_path(svedit.session.selection.path)};"
+		style="position-anchor: {property_anchor_name(svedit.session, svedit.session.selection.path)};"
 	></div>
 {/if}
 
@@ -30,7 +22,7 @@
 	<div
 		class="selected-node-overlay"
 		class:unfocused={!svedit.canvas_focused}
-		style="position-anchor: --{anchor};"
+		style="position-anchor: --n-{anchor};"
 	></div>
 {/each}
 
