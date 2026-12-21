@@ -194,22 +194,22 @@ function cycle_z_index(e: MouseEvent) {
 	 * --node-caret-boundary when unset.
 	 */
 .node-gap.positioned {
-	/* Fallback 9999999px: when --_pa is orphan (node briefly missing during
-		   edits), anchor() without a fallback invalidates the custom property
-		   and `top` falls back to 0, placing the gap at viewport top as a
-		   giant overlay. 9999999px ensures orphan anchors produce huge values
-		   that min() excludes instead.
-		   LIMIT: documents taller or wider than 9999999px will re-surface
-		   the reported giant-overlay bug — the fallback must exceed the
-		   containing block's dimensions to land off-screen. If you need to
-		   support larger documents, bump this value here and in the matching
-		   `* 9999999px` branch-disable trick throughout this file (and in
-		   NodeGapMarkers.vue). Stay below ~33M px to avoid Blink's
-		   LayoutUnit ceiling. */
-	--_s-t: anchor(var(--_pa) top, 9999999px);
-	--_s-b: anchor(var(--_pa) bottom, 9999999px);
-	--_s-l: anchor(var(--_pa) left, 9999999px);
-	--_s-r: anchor(var(--_pa) right, 9999999px);
+	/* Fallbacks for an orphan --_pa (node briefly missing during edits):
+	   park the gap far above the page, as wide as its container. Without them the
+	   insets are invalid and the gap lands on top of a node.
+	   Never park it past the bottom or the sides, where it can add scrollable
+	   overflow. Safari uses the fallbacks in an early layout pass even when
+	   the anchor exists, adds a scrollbar to a scroll container whose content
+	   fits, and leaves the gaps after it out of place by the scrollbar's
+	   height. Overflow past the top is never scrollable, also in
+	   right-to-left pages.
+	   LIMIT: the `* 9999999px` branch-disable trick throughout this file (and
+	   in NodeGapMarkers) fails for documents taller or wider than that. Stay
+	   below ~33M px to avoid Blink's LayoutUnit ceiling. */
+	--_s-t: anchor(var(--_pa) top, -9999999px);
+	--_s-b: anchor(var(--_pa) bottom, -9999999px);
+	--_s-l: anchor(var(--_pa) left, 0px);
+	--_s-r: anchor(var(--_pa) right, 0px);
 }
 .node-gap.positioned.gap-before:not(.empty) {
 	--_b-t: anchor(var(--node-caret-boundary-y, var(--node-caret-boundary, --_no-boundary)) top, 0px);
@@ -253,16 +253,7 @@ function cycle_z_index(e: MouseEvent) {
 	--_gm: var(--node-caret-gap-min-size, 16px);
 	--_R: var(--row, 1);
 	--_C: calc(1 - var(--row, 1));
-	/* When --_pa is orphan, these win every min() below and move the gap past the
-	   top left, where it adds no scrollable overflow. Past the bottom right it
-	   would: Safari resolves the fallbacks in an early layout pass, adds a
-	   scrollbar to a scroll container whose content fits, and leaves the gaps
-	   after it out of place by the scrollbar's height. For found anchors they
-	   are far too large to matter. */
-	--_off-y: calc(9999999px - 2 * var(--_s-t));
-	--_off-x: calc(9999999px - 2 * var(--_s-l));
-	/* Keeps an orphan gap from reaching back into view */
-	max-width: 999999px;
+	/* Keeps an orphan gap, parked by its top, from reaching down into the page */
 	max-height: 999999px;
 	user-select: none;
 	pointer-events: auto;
@@ -293,7 +284,6 @@ function cycle_z_index(e: MouseEvent) {
 .node-gap.positioned.gap-after:not(.last) .svedit-selectable {
 	--_mid: calc((var(--_s-b) + var(--_n-t)) / 2 - var(--_gm) / 2);
 	top: min(
-		var(--_off-y),
 		calc(var(--_s-b) + var(--_R) * 9999999px),
 		calc(var(--_mid) + var(--_R) * 9999999px),
 		calc(var(--_s-t) + var(--_C) * 9999999px)
@@ -304,7 +294,6 @@ function cycle_z_index(e: MouseEvent) {
 		calc(var(--_s-b) + var(--_C) * 9999999px)
 	);
 	left: min(
-		var(--_off-x),
 		calc(var(--_s-l) + var(--_R) * 9999999px),
 		calc(var(--_s-r) + var(--_C) * 9999999px),
 		calc(
@@ -366,7 +355,6 @@ function cycle_z_index(e: MouseEvent) {
 	   the last node's right edge, as it does in a single row. */
 .node-gap.positioned.gap-after.last .svedit-selectable {
 	top: min(
-		var(--_off-y),
 		calc(min(var(--_s-b), calc(var(--_b-bt) - var(--_eg))) + var(--_R) * 9999999px),
 		calc(var(--_s-t) + var(--_C) * 9999999px)
 	);
@@ -375,7 +363,6 @@ function cycle_z_index(e: MouseEvent) {
 		calc(var(--_s-b) + var(--_C) * 9999999px)
 	);
 	left: min(
-		var(--_off-x),
 		calc(var(--_s-l) + var(--_R) * 9999999px),
 		calc(min(var(--_s-r), calc(var(--_b-rl) - var(--_eg))) + var(--_C) * 9999999px),
 		calc(100% - var(--_eg) + max(0px, var(--_s-r) - 100% + 0.5px) * 9999 + var(--_C) * 9999999px)
@@ -398,13 +385,13 @@ function cycle_z_index(e: MouseEvent) {
 /* Before first node: col extends up, row extends left */
 .node-gap.positioned.gap-before:not(.empty) .svedit-selectable {
 	top: min(
-		var(--_off-y),
 		calc(max(var(--_b-t), var(--_s-t) - var(--_eg)) + var(--_R) * 9999999px),
+		/* Only wins for an orphan gap, which the boundary clamp above would pull back to 0 */
+		calc(var(--_s-t) + 5000000px),
 		calc(var(--_s-t) + var(--_C) * 9999999px)
 	);
 	bottom: min(calc(var(--_s-t) + var(--_R) * 9999999px), calc(var(--_s-b) + var(--_C) * 9999999px));
 	left: min(
-		var(--_off-x),
 		calc(var(--_s-l) + var(--_R) * 9999999px),
 		calc(max(var(--_b-l), var(--_s-l) - var(--_eg)) + var(--_C) * 9999999px)
 	);
