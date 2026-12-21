@@ -48,6 +48,35 @@ describe('NodeGap visibility & placement', () => {
 			expect(Math.abs(first_rect.top - second_rect.top)).toBeLessThan(1);
 		});
 
+		// An orphan gap past the bottom right would make every scroll container
+		// around it overflow, which misplaces gaps in Safari.
+		it('adds no scrollable overflow while a node has no anchor', async () => {
+			const session = make_story_session(2);
+			const { container } = await render(SveditTest, { props: { session } });
+			await settle();
+
+			const array_el = find_buttons_array(container);
+			const scroller = array_el.parentElement;
+			scroller.style.overflow = 'auto';
+			const nodes = array_el.querySelectorAll<HTMLElement>(':scope > [data-type="node"]');
+			const gaps = array_el.querySelectorAll('.node-gap.positioned > .svedit-selectable');
+			expect(gaps.length).toBe(3);
+
+			for (const [node, node_gaps] of [
+				[nodes[0], [gaps[0], gaps[1]]],
+				[nodes[1], [gaps[2]]]
+			] as const) {
+				node.style.setProperty('anchor-name', 'none', 'important');
+				expect(scroller.scrollWidth).toBeLessThan(10000);
+				expect(scroller.scrollHeight).toBeLessThan(10000);
+				for (const gap of node_gaps) {
+					const rect = gap.getBoundingClientRect();
+					expect(rect.right <= 0 || rect.bottom <= 0).toBe(true);
+				}
+				node.style.removeProperty('anchor-name');
+			}
+		});
+
 		it('renders last gap positioned and extending past container right by --_eg', async () => {
 			const session = make_story_session(2);
 			const { container } = await render(SveditTest, { props: { session } });

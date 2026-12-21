@@ -253,6 +253,17 @@
 		--_gm: var(--node-caret-gap-min-size, 16px);
 		--_R: var(--row, 1);
 		--_C: calc(1 - var(--row, 1));
+		/* When --_pa is orphan, these win every min() below and move the gap past the
+		   top left, where it adds no scrollable overflow. Past the bottom right it
+		   would: Safari resolves the fallbacks in an early layout pass, adds a
+		   scrollbar to a scroll container whose content fits, and leaves the gaps
+		   after it out of place by the scrollbar's height. For found anchors they
+		   are far too large to matter. */
+		--_off-y: calc(9999999px - 2 * var(--_s-t));
+		--_off-x: calc(9999999px - 2 * var(--_s-l));
+		/* Keeps an orphan gap from reaching back into view */
+		max-width: 999999px;
+		max-height: 999999px;
 		user-select: none;
 		pointer-events: auto;
 		position: absolute;
@@ -282,6 +293,7 @@
 	:global(.node-gap.positioned.gap-after:not(.last) .svedit-selectable) {
 		--_mid: calc((var(--_s-b) + var(--_n-t)) / 2 - var(--_gm) / 2);
 		top: min(
+			var(--_off-y),
 			calc(var(--_s-b) + var(--_R) * 9999999px),
 			calc(var(--_mid) + var(--_R) * 9999999px),
 			calc(var(--_s-t) + var(--_C) * 9999999px)
@@ -292,6 +304,7 @@
 			calc(var(--_s-b) + var(--_C) * 9999999px)
 		);
 		left: min(
+			var(--_off-x),
 			calc(var(--_s-l) + var(--_R) * 9999999px),
 			calc(var(--_s-r) + var(--_C) * 9999999px),
 			calc(
@@ -355,6 +368,7 @@
 	   the last node's right edge, as it does in a single row. */
 	:global(.node-gap.positioned.gap-after.last .svedit-selectable) {
 		top: min(
+			var(--_off-y),
 			calc(min(var(--_s-b), calc(var(--_b-bt) - var(--_eg))) + var(--_R) * 9999999px),
 			calc(var(--_s-t) + var(--_C) * 9999999px)
 		);
@@ -363,6 +377,7 @@
 			calc(var(--_s-b) + var(--_C) * 9999999px)
 		);
 		left: min(
+			var(--_off-x),
 			calc(var(--_s-l) + var(--_R) * 9999999px),
 			calc(min(var(--_s-r), calc(var(--_b-rl) - var(--_eg))) + var(--_C) * 9999999px),
 			calc(100% - var(--_eg) + max(0px, var(--_s-r) - 100% + 0.5px) * 9999 + var(--_C) * 9999999px)
@@ -385,6 +400,7 @@
 	/* Before first node: col extends up, row extends left */
 	:global(.node-gap.positioned.gap-before:not(.empty) .svedit-selectable) {
 		top: min(
+			var(--_off-y),
 			calc(max(var(--_b-t), var(--_s-t) - var(--_eg)) + var(--_R) * 9999999px),
 			calc(var(--_s-t) + var(--_C) * 9999999px)
 		);
@@ -393,6 +409,7 @@
 			calc(var(--_s-b) + var(--_C) * 9999999px)
 		);
 		left: min(
+			var(--_off-x),
 			calc(var(--_s-l) + var(--_R) * 9999999px),
 			calc(max(var(--_b-l), var(--_s-l) - var(--_eg)) + var(--_C) * 9999999px)
 		);
