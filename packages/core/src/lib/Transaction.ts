@@ -11,6 +11,7 @@ import {
 	for_each_reference,
 	snapshot
 } from './utils.js';
+import { get_caret_mark, keep_caret_in_mark } from './caret_affinity.js';
 import { join_text_node } from './transforms.js';
 import {
 	resolve,
@@ -396,7 +397,8 @@ export default class Transaction {
 		if (selected.length === 1 && can_switch_mark_type(this.schema, mark.node.type, mark_type)) {
 			this.set([mark.node_id, 'type'], mark_type);
 			this.set_selection({
-				...this.selection,
+				type: this.selection.type,
+				path: this.selection.path,
 				anchor_offset: mark.start_offset,
 				focus_offset: mark.end_offset
 			} as Selection);
@@ -467,6 +469,7 @@ export default class Transaction {
 			}
 		}
 
+		const caret_mark = get_caret_mark(value.marks, selection);
 		const marks = adjust_ranges_for_deletion(value.marks, start, end);
 		const annotations = adjust_ranges_for_deletion(value.annotations, start, end);
 		this.set(path, {
@@ -481,7 +484,11 @@ export default class Transaction {
 			...marks.removed_node_ids,
 			...annotations.removed_node_ids
 		]);
-		this.selection = { type, path, anchor_offset: start, focus_offset: start } as Selection;
+		this.selection = keep_caret_in_mark(
+			{ type, path, anchor_offset: start, focus_offset: start } as Selection,
+			marks.ranges,
+			caret_mark?.node_id
+		);
 		return this;
 	}
 
@@ -600,7 +607,8 @@ export default class Transaction {
 	/**
 	 * Inserts text at the current text selection, replacing selected text.
 	 * Ranges containing the insertion point are extended, later ranges
-	 * shifted. Optional marks and annotations (relative to the inserted
+	 * shifted. At a mark's edge, the selection's affinity decides whether the
+	 * mark is extended. Optional marks and annotations (relative to the inserted
 	 * text, with payload nodes in `nodes`) are applied to the inserted text.
 	 */
 	insert_text(
@@ -616,20 +624,20 @@ export default class Transaction {
 		const value = this.get(path);
 		const start = get_selection_range(this.selection)!.start_offset;
 		const length = get_char_length(replaced_text);
+		const caret_mark = get_caret_mark(value.marks, this.selection);
 		const text = {
 			...value,
 			content:
 				char_slice(value.content, 0, start) + replaced_text + char_slice(value.content, start),
-			marks: adjust_ranges_for_insertion(value.marks, start, length),
+			marks: adjust_ranges_for_insertion(value.marks, start, length, this.selection.affinity),
 			annotations: adjust_ranges_for_insertion(value.annotations, start, length)
 		};
 		this.set(path, text);
-		this.selection = {
-			type: 'text',
-			path,
-			anchor_offset: start + length,
-			focus_offset: start + length
-		};
+		this.selection = keep_caret_in_mark(
+			{ type: 'text', path, anchor_offset: start + length, focus_offset: start + length },
+			text.marks,
+			caret_mark?.node_id
+		);
 
 		const definition = this.inspect(path);
 		const next_marks = this.#restore_marks(

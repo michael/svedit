@@ -20,6 +20,9 @@ import {
 	selections_equal,
 	apply_composition,
 	apply_input,
+	inherit_caret_affinity,
+	handle_caret_affinity_keydown,
+	render_caret_affinity,
 	warn_duplicate_paths
 } from '@svedit/core';
 import { create_node_visibility } from './node_visibility.js';
@@ -57,6 +60,7 @@ const props = withDefaults(
 const editable = defineModel<boolean>('editable', { default: false });
 
 const canvas_el = ref<HTMLElement>();
+const caret_affinity_el = ref<HTMLElement>();
 const root_node = computed(() => props.session.get(props.path));
 const Overlays = computed(() => props.session.config.system_components?.overlays);
 const NodeSelectionMarkers = computed(
@@ -137,6 +141,10 @@ function onbeforeinput(event: InputEvent) {
 	apply_input(props.session, event, canvas_el.value);
 }
 
+function onkeydown(event: KeyboardEvent) {
+	if (editable.value) handle_caret_affinity_keydown(props.session, event);
+}
+
 /**
  * Handles composition start events for input methods like dead keys
  * This occurs when user starts typing a composed character (e.g., backtick for accents)
@@ -199,7 +207,7 @@ function onselectionchange() {
 	// An unchanged selection is not reassigned, to avoid a needless rerender
 	if (!selection || selections_equal(selection, props.session.selection)) return;
 	selection_source_is_dom = true;
-	props.session.selection = selection;
+	props.session.selection = inherit_caret_affinity(props.session, selection);
 }
 
 /**
@@ -286,6 +294,26 @@ watch(
 	{ flush: 'post' }
 );
 
+const update_caret_affinity = () =>
+	render_caret_affinity(
+		props.session,
+		canvas_el.value,
+		caret_affinity_el.value,
+		editable.value && canvas_focused.value && !is_composing.value
+	);
+// Runs after the watcher above, which places the native caret it measures
+watch(
+	[
+		() => props.session.selection,
+		() => props.session.doc,
+		canvas_focused,
+		is_composing,
+		caret_affinity_el
+	],
+	update_caret_affinity,
+	{ flush: 'post' }
+);
+
 // TODO: We must get rid of the global handlers here, so Svedit doesn't conflict
 // with any app-specific event handling.
 onMounted(() => {
@@ -293,6 +321,7 @@ onMounted(() => {
 	document.addEventListener('cut', oncut);
 	document.addEventListener('copy', oncopy);
 	document.addEventListener('paste', onpaste);
+	window.addEventListener('resize', update_caret_affinity);
 });
 
 onBeforeUnmount(() => {
@@ -300,6 +329,7 @@ onBeforeUnmount(() => {
 	document.removeEventListener('cut', oncut);
 	document.removeEventListener('copy', oncopy);
 	document.removeEventListener('paste', onpaste);
+	window.removeEventListener('resize', update_caret_affinity);
 	// Unmounting while focused (route change, remount with a new key) must
 	// not leave the session keymap on the app's KeyMapper stack.
 	if (key_mapper && pushed_keymap) {
@@ -314,6 +344,7 @@ onBeforeUnmount(() => {
 	<div class="svedit" :class="{ editable }">
 		<!-- Overlays must be before canvas so they initialize first. -->
 		<component :is="NodeSelectionMarkers" v-if="editable" />
+		<div v-if="editable" ref="caret_affinity_el" class="caret-affinity" hidden></div>
 		<component :is="Overlays" v-if="Overlays" />
 		<!--
 			inputmode follows the model selection: for custom property and node
@@ -342,6 +373,7 @@ onBeforeUnmount(() => {
 			:autocapitalize="autocapitalize"
 			:spellcheck="spellcheck"
 			@beforeinput="onbeforeinput"
+			@keydown="onkeydown"
 			@compositionstart="oncompositionstart"
 			@compositionend="oncompositionend"
 			@focus="handle_canvas_focus"
@@ -375,6 +407,29 @@ onBeforeUnmount(() => {
 .svedit-canvas.node-caret,
 .svedit-canvas.property-selection {
 	caret-color: transparent;
+}
+
+/* The foot of the native caret at a mark boundary. It points to the side typed
+   text belongs to: into the mark or away from it. */
+.caret-affinity {
+	position: absolute;
+	left: calc(anchor(left, -9999px) + var(--caret-x));
+	top: calc(anchor(top, -9999px) + var(--caret-y));
+	width: 6px;
+	height: 2px;
+	margin-top: -2px;
+	background: var(--editing);
+	pointer-events: none;
+	z-index: 12;
+}
+/* Overlaps the caret, which is drawn to the right of its position */
+.caret-affinity[data-side='left'] {
+	margin-left: -5px;
+}
+@supports not (anchor-name: --test) {
+	.caret-affinity {
+		display: none;
+	}
 }
 </style>
 

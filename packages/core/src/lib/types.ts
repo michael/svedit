@@ -37,6 +37,12 @@ export type DocumentOperation = [string, ...any[]];
 export type DocumentPath = Array<string | number>;
 
 /**
+ * The side of a mark boundary a caret belongs to: inside the mark ending at
+ * the caret ('backward') or inside the mark starting there ('forward').
+ */
+export type CaretAffinity = 'backward' | 'forward';
+
+/**
  * Text selection within a text property
  */
 export type TextSelection = {
@@ -44,6 +50,8 @@ export type TextSelection = {
 	path: DocumentPath;
 	anchor_offset: number;
 	focus_offset: number;
+	/** Only meaningful for a caret at a mark boundary. Omitted, the caret is outside of the mark. */
+	affinity?: CaretAffinity;
 };
 
 /**

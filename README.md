@@ -1651,6 +1651,10 @@ Selections are at the heart of Svedit. There are just three types of selections:
 }
 ```
 
+At the edge of a mark there are two caret positions, inside and outside of the mark, and an optional `affinity` tells them apart. Without it the caret is outside and typed text stays unmarked. `affinity: 'backward'` puts the caret inside the mark that ends there, `affinity: 'forward'` inside the mark that starts there, so typed text extends the mark.
+
+Arrow Left and Arrow Right stop at both positions. A caret that comes from inside a mark stays inside when it reaches the edge. While the caret is at an edge, a small foot at its bottom points to the side the typed text belongs to. Style it through `.caret-affinity`.
+
 2. **Node Selection**: A node selection spans across a range of nodes inside a node_array. The below example selects the nodes at index 3 and 4.
 
 ```js

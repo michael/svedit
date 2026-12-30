@@ -12,6 +12,7 @@ import {
 	are_ranges_exclusive,
 	for_each_reference
 } from './utils.js';
+import { get_caret_mark } from './caret_affinity.js';
 import type {
 	NodeId,
 	DocumentPath,
@@ -650,7 +651,8 @@ export type SelectedAttachment = Attachment & { index: number; node: DocumentNod
 /**
  * Marks or annotations of `value` touched by a text or node selection.
  * Ranges must strictly intersect the selection: adjacent boundaries do not
- * count, and a collapsed caret must lie strictly inside a range.
+ * count, and a collapsed caret must lie strictly inside a range. A caret at
+ * a mark's edge touches the mark when its affinity puts it inside.
  */
 export function get_selected_attachments(
 	value: { marks?: Attachment[]; annotations?: Attachment[] } | undefined,
@@ -660,9 +662,13 @@ export function get_selected_attachments(
 ): SelectedAttachment[] {
 	if (selection?.type !== 'text' && selection?.type !== 'node') return [];
 	const { start_offset, end_offset } = get_selection_range(selection)!;
+	const caret_mark = key === 'marks' ? get_caret_mark(value?.marks ?? [], selection) : undefined;
 	const selected: SelectedAttachment[] = [];
 	(value?.[key] ?? []).forEach((attachment, index) => {
-		if (attachment.start_offset < end_offset && attachment.end_offset > start_offset) {
+		if (
+			attachment === caret_mark ||
+			(attachment.start_offset < end_offset && attachment.end_offset > start_offset)
+		) {
 			// Attachments always reference existing nodes (see validate_node)
 			selected.push({ ...attachment, index, node: lookup(attachment.node_id)! });
 		}
