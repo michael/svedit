@@ -240,19 +240,18 @@
 		last_rendered_selection = snapshot;
 	});
 
-	const update_caret_affinity = () =>
+	// Runs after the effect above, which places the native caret it measures
+	$effect(() =>
 		render_caret_affinity(
 			session,
 			canvas_el,
 			caret_affinity_el,
 			editable && canvas_focused && !is_composing
-		);
-	// Runs after the effect above, which places the native caret it measures
-	$effect(update_caret_affinity);
+		)
+	);
 </script>
 
 <!-- TODO: Global handlers can conflict with app-specific event handling -->
-<svelte:window onresize={update_caret_affinity} />
 <svelte:document {onselectionchange} {oncut} {oncopy} {onpaste} />
 
 <div class="svedit" class:editable>

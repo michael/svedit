@@ -351,17 +351,12 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 	}, [selection, doc, canvas_focused]);
 
 	const caret_affinity_ref = useRef<HTMLDivElement>(null);
-	const update_caret_affinity = () =>
-		render_caret_affinity(
-			session,
-			state.canvas_el,
-			caret_affinity_ref.current,
-			state.editable && state.canvas_focused && !state.is_composing
-		);
-	// Runs after the effect above, which places the native caret it measures
 	const is_composing = state.is_composing;
-	// eslint-disable-next-line react-hooks/exhaustive-deps
-	useLayoutEffect(update_caret_affinity, [selection, doc, canvas_focused, is_composing, editable]);
+	// Runs after the effect above, which places the native caret it measures
+	useLayoutEffect(() => {
+		const visible = editable && canvas_focused && !is_composing;
+		render_caret_affinity(session, state.canvas_el, caret_affinity_ref.current, visible);
+	}, [session, state, selection, doc, canvas_focused, is_composing, editable]);
 
 	// Wake subscribers of the context store when the editable prop or the
 	// session changes; descendants that rendered in the same pass already saw
@@ -404,8 +399,7 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 		oncut,
 		oncopy,
 		onpaste,
-		onkeydown,
-		update_caret_affinity
+		onkeydown
 	});
 	handlers.current = {
 		onbeforeinput,
@@ -415,8 +409,7 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 		oncut,
 		oncopy,
 		onpaste,
-		onkeydown,
-		update_caret_affinity
+		onkeydown
 	};
 
 	// TODO: We must get rid of the global handlers here, so Svedit doesn't conflict
@@ -426,14 +419,11 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 		const on_cut = (event: ClipboardEvent) => handlers.current.oncut(event);
 		const on_copy = (event: ClipboardEvent) => handlers.current.oncopy(event);
 		const on_paste = (event: ClipboardEvent) => handlers.current.onpaste(event);
-		const on_resize = () => handlers.current.update_caret_affinity();
-		window.addEventListener('resize', on_resize);
 		document.addEventListener('selectionchange', on_selectionchange);
 		document.addEventListener('cut', on_cut);
 		document.addEventListener('copy', on_copy);
 		document.addEventListener('paste', on_paste);
 		return () => {
-			window.removeEventListener('resize', on_resize);
 			document.removeEventListener('selectionchange', on_selectionchange);
 			document.removeEventListener('cut', on_cut);
 			document.removeEventListener('copy', on_copy);

@@ -47,7 +47,7 @@ async function mount(offset: number, title = 'ab link cd') {
 		expect(Math.abs(center - caret_rect.left)).toBeLessThan(5);
 		return center < caret_rect.left ? 'left' : 'right';
 	};
-	return { session, press, caret, marked, foot };
+	return { container, session, press, caret, marked, foot };
 }
 
 describe('caret affinity', () => {
@@ -110,5 +110,19 @@ describe('caret affinity', () => {
 		expect(foot()).toBe('right');
 		await press('x');
 		expect(marked()).toBe('link');
+	});
+
+	it('keeps the foot at the caret when the text rewraps', async () => {
+		const { container, foot } = await mount(7);
+		const caret_top = () => window.getSelection()!.getRangeAt(0).getClientRects()[0].top;
+		const text_top = () =>
+			container.querySelector('[data-path="page_1__body__0__title"]')!.getBoundingClientRect().top;
+		const offset_before = caret_top() - text_top();
+		expect(foot()).toBe('right');
+		container.style.width = '60px';
+		await settle();
+		// The mark wrapped to another line
+		expect(caret_top() - text_top()).toBeGreaterThan(offset_before + 5);
+		expect(foot()).toBe('right');
 	});
 });

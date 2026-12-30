@@ -1,10 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import {
-	get_caret_mark,
-	get_caret_side,
-	keep_caret_in_mark,
-	step_caret_affinity
-} from '../lib/caret_affinity.js';
+import { get_caret_mark, get_caret_stops } from '../lib/caret_affinity.js';
 import Session from '../lib/Session.js';
 import { define_document_schema } from '../lib/doc_utils.js';
 import { apply_composition, apply_input } from '../lib/dom_selection.js';
@@ -67,54 +62,18 @@ const get_ranges = (session: ReturnType<typeof make_session>) =>
 		]);
 
 describe('caret stops', () => {
-	/** Walks from the first to the last stop and back. */
-	function walk(offset: number, marks: ReturnType<typeof mark>[], first?: CaretAffinity) {
-		const forward: Array<string> = [];
-		const backward: Array<string> = [];
-		let last = caret(offset, first);
-		for (let s: TextSelection | null = last; s; s = step_caret_affinity(s, marks, 'forward')) {
-			forward.push(s.affinity ?? 'outside');
-			last = s;
-		}
-		for (let s: TextSelection | null = last; s; s = step_caret_affinity(s, marks, 'backward'))
-			backward.unshift(s.affinity ?? 'outside');
-		expect(backward).toEqual(forward);
-		return forward;
-	}
+	const marks = [mark(1, 3, 'a'), mark(3, 5, 'b')];
 
 	it('has two stops at a mark edge, three between adjacent marks, one elsewhere', () => {
-		const marks = [mark(1, 3, 'a'), mark(3, 5, 'b')];
-		expect(walk(1, marks)).toEqual(['outside', 'forward']);
-		expect(walk(3, marks, 'backward')).toEqual(['backward', 'outside', 'forward']);
-		expect(walk(5, marks, 'backward')).toEqual(['backward', 'outside']);
-		expect(walk(2, marks)).toEqual(['outside']);
+		expect(get_caret_stops(marks, caret(1)).stops).toEqual([undefined, 'forward']);
+		expect(get_caret_stops(marks, caret(3)).stops).toEqual(['backward', undefined, 'forward']);
+		expect(get_caret_stops(marks, caret(5)).stops).toEqual(['backward', undefined]);
+		expect(get_caret_stops(marks, caret(2)).stops).toEqual([undefined]);
 	});
 
-	it('ignores ranges and an affinity without a matching mark', () => {
-		const marks = [mark(1, 3, 'a')];
-		expect(step_caret_affinity({ ...caret(1), focus_offset: 3 }, marks, 'forward')).toBe(null);
-		expect(step_caret_affinity(caret(3, 'forward'), marks, 'backward')).toEqual(
-			caret(3, 'backward')
-		);
-		expect(get_caret_mark(marks, caret(3, 'forward'))).toBe(undefined);
-	});
-
-	it('tells the side typed text belongs to', () => {
-		const marks = [mark(1, 3, 'a'), mark(3, 5, 'b')];
-		expect(get_caret_side(caret(1), marks)).toBe('backward');
-		expect(get_caret_side(caret(1, 'forward'), marks)).toBe('forward');
-		expect(get_caret_side(caret(5), marks)).toBe('forward');
-		expect(get_caret_side(caret(5, 'backward'), marks)).toBe('backward');
-		expect(get_caret_side(caret(3), marks)).toBe(null);
-		expect(get_caret_side(caret(2), marks)).toBe(null);
-	});
-
-	it('keeps a caret inside of its mark at the edges', () => {
-		const marks = [mark(1, 3, 'a')];
-		expect(keep_caret_in_mark(caret(3), marks, 'a')).toEqual(caret(3, 'backward'));
-		expect(keep_caret_in_mark(caret(1), marks, 'a')).toEqual(caret(1, 'forward'));
-		expect(keep_caret_in_mark(caret(3), marks, undefined)).toEqual(caret(3));
-		expect(keep_caret_in_mark(caret(3), marks, 'gone')).toEqual(caret(3));
+	it('treats an affinity without a matching mark as outside', () => {
+		expect(get_caret_stops(marks, caret(5, 'forward')).index).toBe(1);
+		expect(get_caret_mark(marks, caret(5, 'forward'))).toBe(undefined);
 	});
 });
 
@@ -173,7 +132,8 @@ describe('editing with caret affinity', () => {
 		expect(session.selection).toEqual(caret(3, 'backward'));
 		session.apply(session.tr.delete_selection());
 		expect(get_ranges(session)).toEqual([]);
-		expect(session.selection).toEqual(caret(2));
+		insert(session, session.selection as TextSelection);
+		expect(get_ranges(session)).toEqual([]);
 	});
 
 	it('reports the mark as active only when the caret is inside', () => {

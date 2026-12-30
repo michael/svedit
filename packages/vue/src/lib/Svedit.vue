@@ -294,23 +294,17 @@ watch(
 	{ flush: 'post' }
 );
 
-const update_caret_affinity = () =>
-	render_caret_affinity(
-		props.session,
-		canvas_el.value,
-		caret_affinity_el.value,
-		editable.value && canvas_focused.value && !is_composing.value
-	);
 // Runs after the watcher above, which places the native caret it measures
-watch(
-	[
-		() => props.session.selection,
-		() => props.session.doc,
-		canvas_focused,
-		is_composing,
-		caret_affinity_el
-	],
-	update_caret_affinity,
+watchEffect(
+	() => {
+		void props.session.doc;
+		render_caret_affinity(
+			props.session,
+			canvas_el.value,
+			caret_affinity_el.value,
+			editable.value && canvas_focused.value && !is_composing.value
+		);
+	},
 	{ flush: 'post' }
 );
 
@@ -321,7 +315,6 @@ onMounted(() => {
 	document.addEventListener('cut', oncut);
 	document.addEventListener('copy', oncopy);
 	document.addEventListener('paste', onpaste);
-	window.addEventListener('resize', update_caret_affinity);
 });
 
 onBeforeUnmount(() => {
@@ -329,7 +322,6 @@ onBeforeUnmount(() => {
 	document.removeEventListener('cut', oncut);
 	document.removeEventListener('copy', oncopy);
 	document.removeEventListener('paste', onpaste);
-	window.removeEventListener('resize', update_caret_affinity);
 	// Unmounting while focused (route change, remount with a new key) must
 	// not leave the session keymap on the app's KeyMapper stack.
 	if (key_mapper && pushed_keymap) {
