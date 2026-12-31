@@ -142,6 +142,8 @@ function onbeforeinput(event: InputEvent) {
 }
 
 function onkeydown(event: KeyboardEvent) {
+	// The event of the last caret move may still be pending
+	onselectionchange();
 	if (editable.value) handle_caret_affinity_keydown(props.session, event);
 }
 

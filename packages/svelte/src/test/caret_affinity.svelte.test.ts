@@ -124,4 +124,26 @@ describe('caret affinity', () => {
 		expect(caret_top() - text_top()).toBeGreaterThan(offset_before + 5);
 		expect(foot()).toBe('right');
 	});
+
+	it('handles a key pressed before selectionchange reports the last caret move', async () => {
+		const { container, press, caret } = await mount(6);
+		const canvas_el = container.querySelector<HTMLElement>('.svedit-canvas')!;
+		/** Moves the native caret and presses a key in the same task. */
+		const move_and_press = (direction: 'forward' | 'backward', key: string) => {
+			window.getSelection()!.modify('move', direction, 'character');
+			const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+			canvas_el.dispatchEvent(event);
+			return event.defaultPrevented;
+		};
+		// Reaches the end of the mark, so the key has to step out of it
+		expect(move_and_press('forward', 'ArrowRight')).toBe(true);
+		await settle();
+		expect(caret()).toEqual([7, 'outside']);
+		// Leaves the boundary, so the key belongs to the browser
+		expect(move_and_press('forward', 'ArrowLeft')).toBe(false);
+		await settle();
+		expect(caret()).toEqual([8, 'outside']);
+		await press('{ArrowLeft}');
+		expect(caret()).toEqual([7, 'outside']);
+	});
 });

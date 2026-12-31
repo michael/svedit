@@ -113,6 +113,8 @@
 	}
 
 	function onkeydown(event: KeyboardEvent) {
+		// The event of the last caret move may still be pending
+		onselectionchange();
 		if (editable) handle_caret_affinity_keydown(session, event);
 	}
 

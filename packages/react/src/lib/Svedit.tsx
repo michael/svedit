@@ -213,10 +213,6 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 		apply_input(session, event, state.canvas_el);
 	}
 
-	function onkeydown(event: KeyboardEvent) {
-		if (state.editable) handle_caret_affinity_keydown(session, event);
-	}
-
 	/**
 	 * Handles composition start events for input methods like dead keys
 	 * This occurs when user starts typing a composed character (e.g., backtick for accents)
@@ -279,6 +275,12 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 		if (!selection || selections_equal(selection, session.selection)) return;
 		locals.selection_source_is_dom = true;
 		session.selection = inherit_caret_affinity(session, selection);
+	}
+
+	function onkeydown(event: KeyboardEvent) {
+		// The event of the last caret move may still be pending
+		onselectionchange();
+		if (state.editable) handle_caret_affinity_keydown(session, event);
 	}
 
 	/**
