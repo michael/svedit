@@ -55,3 +55,26 @@
 		}
 	}
 }
+
+/* The foot of the native caret at a mark boundary. It points to the side typed
+   text belongs to: into the mark or away from it. */
+.caret-affinity {
+	position: absolute;
+	left: calc(anchor(left, -9999px) + var(--caret-x));
+	top: calc(anchor(top, -9999px) + var(--caret-y));
+	width: 6px;
+	height: 2px;
+	margin-top: -2px;
+	background: var(--editing);
+	pointer-events: none;
+	z-index: 12;
+}
+/* Overlaps the caret, which is drawn to the right of its position */
+.caret-affinity[data-side='left'] {
+	margin-left: -5px;
+}
+@supports not (anchor-name: --test) {
+	.caret-affinity {
+		display: none;
+	}
+}

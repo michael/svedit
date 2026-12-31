@@ -1,5 +1,6 @@
 import type {
 	Attachment,
+	CaretAffinity,
 	Mark,
 	Text,
 	SelectionRange,
@@ -374,18 +375,24 @@ export function adjust_ranges_for_deletion(
 
 /**
  * Adjust ranges (marks or annotations) after inserting into a sequence.
- * Insertion inside a range extends it, insertion at either edge stays outside.
+ * Insertion inside a range extends it, insertion at either edge stays outside,
+ * unless an affinity puts it inside the range ending ('backward') or starting
+ * ('forward') there.
  */
 export function adjust_ranges_for_insertion(
 	ranges: Array<Attachment>,
 	offset: number,
-	length: number
+	length: number,
+	affinity?: CaretAffinity
 ): Array<Attachment> {
 	if (length === 0) return ranges;
 	return ranges.map((range) => {
-		if (range.end_offset <= offset) return range;
+		const extends_end = affinity === 'backward' && range.end_offset === offset;
+		if (range.end_offset <= offset && !extends_end) return range;
+		const keeps_start =
+			range.start_offset < offset || (affinity === 'forward' && range.start_offset === offset);
 		return {
-			start_offset: range.start_offset < offset ? range.start_offset : range.start_offset + length,
+			start_offset: keeps_start ? range.start_offset : range.start_offset + length,
 			end_offset: range.end_offset + length,
 			node_id: range.node_id
 		};

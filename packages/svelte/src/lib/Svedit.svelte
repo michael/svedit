@@ -8,6 +8,9 @@
 		selections_equal,
 		apply_composition,
 		apply_input,
+		inherit_caret_affinity,
+		handle_caret_affinity_keydown,
+		render_caret_affinity,
 		park_dom_selection,
 		warn_duplicate_paths
 	} from '@svedit/core';
@@ -29,6 +32,7 @@
 	}: SveditProps<S> = $props();
 
 	let canvas_el: HTMLElement | undefined;
+	let caret_affinity_el: HTMLElement | undefined = $state.raw();
 	// Every node path derives from the root path, so it lives in its own state,
 	// updated only when its segments change. Apps may pass an expression that
 	// depends on the whole document (e.g. `path={[session.doc.document_id]}`),
@@ -108,6 +112,12 @@
 		apply_input(session, event, canvas_el);
 	}
 
+	function onkeydown(event: KeyboardEvent) {
+		// The event of the last caret move may still be pending
+		onselectionchange();
+		if (editable) handle_caret_affinity_keydown(session, event);
+	}
+
 	/** Composition (e.g. dead keys for accents) starts */
 	function oncompositionstart() {
 		if (session.selection?.type !== 'text') {
@@ -147,7 +157,7 @@
 		// An unchanged selection is not reassigned, to avoid a needless rerender
 		if (!selection || selections_equal(selection, session.selection)) return;
 		selection_source_is_dom = true;
-		session.selection = selection;
+		session.selection = inherit_caret_affinity(session, selection);
 	}
 
 	function oncopy(event: ClipboardEvent, delete_selection = false) {
@@ -231,6 +241,16 @@
 		);
 		last_rendered_selection = snapshot;
 	});
+
+	// Runs after the effect above, which places the native caret it measures
+	$effect(() =>
+		render_caret_affinity(
+			session,
+			canvas_el,
+			caret_affinity_el,
+			editable && canvas_focused && !is_composing
+		)
+	);
 </script>
 
 <!-- TODO: Global handlers can conflict with app-specific event handling -->
@@ -238,7 +258,10 @@
 
 <div class="svedit" class:editable>
 	<!-- Overlays must be before canvas so they initialize first. -->
-	{#if editable}<NodeSelectionMarkers />{/if}
+	{#if editable}
+		<NodeSelectionMarkers />
+		<div class="caret-affinity" bind:this={caret_affinity_el} hidden></div>
+	{/if}
 	{#if Overlays}<Overlays />{/if}
 	<!--
 		inputmode follows the model selection: for custom property and node
@@ -248,6 +271,7 @@
 		the tap focuses the canvas, so a fresh document needs "text" for the
 		first tap into text to open the keyboard.
 	-->
+	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div
 		class="svedit-canvas {css_class}"
 		class:hide-selection={editable && session.selection?.type === 'node'}
@@ -256,6 +280,7 @@
 		class:property-selection={session.selection?.type === 'property'}
 		bind:this={canvas_el}
 		{onbeforeinput}
+		{onkeydown}
 		{oncompositionstart}
 		{oncompositionend}
 		onfocus={handle_canvas_focus}
@@ -329,6 +354,29 @@
 			.svedit-canvas :global(.svedit-selectable:not(.text) ::selection) {
 				background: transparent;
 			}
+		}
+	}
+
+	/* The foot of the native caret at a mark boundary. It points to the side typed
+	   text belongs to: into the mark or away from it. */
+	.caret-affinity {
+		position: absolute;
+		left: calc(anchor(left, -9999px) + var(--caret-x));
+		top: calc(anchor(top, -9999px) + var(--caret-y));
+		width: 6px;
+		height: 2px;
+		margin-top: -2px;
+		background: var(--editing);
+		pointer-events: none;
+		z-index: 12;
+	}
+	/* Overlaps the caret, which is drawn to the right of its position */
+	.caret-affinity:global([data-side='left']) {
+		margin-left: -5px;
+	}
+	@supports not (anchor-name: --test) {
+		.caret-affinity {
+			display: none;
 		}
 	}
 </style>

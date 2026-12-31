@@ -24,6 +24,9 @@ import {
 	selections_equal,
 	apply_composition,
 	apply_input,
+	inherit_caret_affinity,
+	handle_caret_affinity_keydown,
+	render_caret_affinity,
 	warn_duplicate_paths
 } from '@svedit/core';
 import { useNodeVisibility } from './node_visibility.js';
@@ -271,7 +274,13 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 		// An unchanged selection is not reassigned, to avoid a needless rerender
 		if (!selection || selections_equal(selection, session.selection)) return;
 		locals.selection_source_is_dom = true;
-		session.selection = selection;
+		session.selection = inherit_caret_affinity(session, selection);
+	}
+
+	function onkeydown(event: KeyboardEvent) {
+		// The event of the last caret move may still be pending
+		onselectionchange();
+		if (state.editable) handle_caret_affinity_keydown(session, event);
 	}
 
 	/**
@@ -343,6 +352,14 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [selection, doc, canvas_focused]);
 
+	const caret_affinity_ref = useRef<HTMLDivElement>(null);
+	const is_composing = state.is_composing;
+	// Runs after the effect above, which places the native caret it measures
+	useLayoutEffect(() => {
+		const visible = editable && canvas_focused && !is_composing;
+		render_caret_affinity(session, state.canvas_el, caret_affinity_ref.current, visible);
+	}, [session, state, selection, doc, canvas_focused, is_composing, editable]);
+
 	// Wake subscribers of the context store when the editable prop or the
 	// session changes; descendants that rendered in the same pass already saw
 	// the new value. A session swap must go through here: the memoized root
@@ -383,7 +400,8 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 		onselectionchange,
 		oncut,
 		oncopy,
-		onpaste
+		onpaste,
+		onkeydown
 	});
 	handlers.current = {
 		onbeforeinput,
@@ -392,7 +410,8 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 		onselectionchange,
 		oncut,
 		oncopy,
-		onpaste
+		onpaste,
+		onkeydown
 	};
 
 	// TODO: We must get rid of the global handlers here, so Svedit doesn't conflict
@@ -424,10 +443,13 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 		const on_compositionstart = () => handlers.current.oncompositionstart();
 		const on_compositionend = (event: Event) =>
 			handlers.current.oncompositionend(event as CompositionEvent);
+		const on_keydown = (event: KeyboardEvent) => handlers.current.onkeydown(event);
+		canvas.addEventListener('keydown', on_keydown);
 		canvas.addEventListener('beforeinput', on_beforeinput);
 		canvas.addEventListener('compositionstart', on_compositionstart);
 		canvas.addEventListener('compositionend', on_compositionend);
 		return () => {
+			canvas.removeEventListener('keydown', on_keydown);
 			canvas.removeEventListener('beforeinput', on_beforeinput);
 			canvas.removeEventListener('compositionstart', on_compositionstart);
 			canvas.removeEventListener('compositionend', on_compositionend);
@@ -464,6 +486,7 @@ export default function Svedit<S extends DocumentSchema>(props: SveditProps<S>) 
 			<div className={class_names('svedit', editable && 'editable')}>
 				{/* Overlays must be before canvas so they initialize first. */}
 				{editable && <NodeSelectionMarkers />}
+				{editable && <div ref={caret_affinity_ref} className="caret-affinity" hidden />}
 				{overlays_element}
 				{/*
 					inputmode follows the model selection: for custom property and node

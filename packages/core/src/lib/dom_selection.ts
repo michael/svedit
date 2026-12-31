@@ -16,8 +16,10 @@ import {
 	is_selection_collapsed,
 	PATH_SEPARATOR
 } from './utils.js';
+import { get_caret_mark, get_caret_stops } from './caret_affinity.js';
 import type {
 	DocumentSchema,
+	Mark,
 	NodeSelection,
 	PropertySelection,
 	Selection,
@@ -33,6 +35,7 @@ const NODE = '[data-path][data-type="node"]';
 const element_of = (node: Node): HTMLElement =>
 	(node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement) as HTMLElement;
 
+/** Whether two selections cover the same range. Ignores caret affinity, which the DOM can't tell. */
 export function selections_equal(a: Selection | null, b: Selection | null): boolean {
 	if (!a || !b) return a === b;
 	if (a.type !== b.type || !paths_equal(a.path, b.path)) return false;
@@ -419,6 +422,110 @@ export function render_selection<S extends DocumentSchema>(
 	write_selection(session, canvas_el, selection, scroll);
 }
 
+const get_marks = (session: AnySession, selection: Selection | null): Mark[] =>
+	selection?.type === 'text' ? session.get(selection.path).marks : [];
+
+/** Selects the text an input event replaces, keeping the affinity of the caret. */
+function select_target(session: AnySession, target: TextSelection): void {
+	const selection = session.selection;
+	if (selections_equal(target, selection)) return;
+	const affinity = selection?.type === 'text' ? selection.affinity : undefined;
+	session.selection = affinity ? { ...target, affinity } : target;
+}
+
+/**
+ * The affinity of a caret the browser moved: coming from inside a mark, it
+ * stays inside at the mark's edge, otherwise it arrives outside.
+ */
+export function inherit_caret_affinity<S extends DocumentSchema>(
+	session: Session<S>,
+	selection: Selection
+): Selection {
+	const previous = session.selection;
+	if (selection.type !== 'text' || !is_selection_collapsed(selection)) return selection;
+	if (!previous || !paths_equal(previous.path, selection.path)) return selection;
+	const mark = get_caret_mark(get_marks(session, previous), previous);
+	if (mark?.end_offset === selection.anchor_offset) return { ...selection, affinity: 'backward' };
+	if (mark?.start_offset === selection.anchor_offset) return { ...selection, affinity: 'forward' };
+	return selection;
+}
+
+const is_rtl = (el: Element): boolean => getComputedStyle(el).direction === 'rtl';
+
+const find_text_el = (canvas_el: Element, { path }: Selection) =>
+	canvas_el.querySelector<HTMLElement>(`[data-path="${serialize_path(path)}"][data-type="text"]`);
+
+/**
+ * Moves the caret between the inside and outside of a mark on Arrow Left and
+ * Right. The offset stays the same, so the browser can't do this step.
+ */
+export function handle_caret_affinity_keydown<S extends DocumentSchema>(
+	session: Session<S>,
+	event: KeyboardEvent
+): void {
+	if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+	if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
+	// Not in an input inside the canvas
+	const canvas_el = event.currentTarget as HTMLElement;
+	if (event.defaultPrevented || event.target !== canvas_el) return;
+	const selection = session.selection;
+	if (selection?.type !== 'text' || !is_selection_collapsed(selection)) return;
+	const { stops, index } = get_caret_stops(get_marks(session, selection), selection);
+	if (stops.length === 1) return;
+	const text_el = find_text_el(canvas_el, selection);
+	const forward_key = text_el && is_rtl(text_el) ? 'ArrowLeft' : 'ArrowRight';
+	const next = index + (event.key === forward_key ? 1 : -1);
+	if (!(next in stops)) return;
+	event.preventDefault();
+	event.stopPropagation();
+	session.selection = { ...selection, affinity: stops[next] };
+}
+
+const resize_observers = new WeakMap<HTMLElement, ResizeObserver>();
+
+/**
+ * Places the indicator as a foot at the bottom of the native caret, pointing
+ * to the side typed text belongs to. Hidden away from mark boundaries, and
+ * between two adjacent marks while the caret is in neither. It is positioned
+ * relative to the text's CSS anchor, so it follows scrolling, and measured
+ * again when the text resizes, as that can move the caret to another line.
+ */
+export function render_caret_affinity<S extends DocumentSchema>(
+	session: Session<S>,
+	canvas_el: HTMLElement | null | undefined,
+	indicator_el: HTMLElement | null | undefined,
+	visible: boolean
+): void {
+	if (!indicator_el) return;
+	indicator_el.hidden = true;
+	resize_observers.get(indicator_el)?.disconnect();
+	const selection = session.selection;
+	if (!visible || !canvas_el || selection?.type !== 'text' || !is_selection_collapsed(selection))
+		return;
+	const { stops, index } = get_caret_stops(get_marks(session, selection), selection);
+	// Outside of a single mark, the caret points away from it
+	const side = stops[index] ?? (stops[0] ? 'forward' : 'backward');
+	if (stops.length === 1 || (stops.length === 3 && index === 1)) return;
+	const text_el = find_text_el(canvas_el, selection);
+	if (!text_el) return;
+	indicator_el.dataset.side = (side === 'backward') === is_rtl(text_el) ? 'right' : 'left';
+	indicator_el.style.setProperty('position-anchor', `--${serialize_path(selection.path)}`);
+	const place = () => {
+		const dom_selection = window.getSelection();
+		const range = dom_selection?.rangeCount ? dom_selection.getRangeAt(0) : null;
+		const caret_rect = range?.getClientRects()[0];
+		if (!caret_rect || !text_el.contains(range!.startContainer)) return;
+		const text_rect = text_el.getBoundingClientRect();
+		indicator_el.style.setProperty('--caret-x', `${caret_rect.left - text_rect.left}px`);
+		indicator_el.style.setProperty('--caret-y', `${caret_rect.bottom - text_rect.top}px`);
+		indicator_el.hidden = false;
+	};
+	place();
+	const observer = new ResizeObserver(place);
+	observer.observe(text_el);
+	resize_observers.set(indicator_el, observer);
+}
+
 /**
  * Applies a finished composition (e.g. 'à' after a backtick) to the session.
  * The native undo restores the DOM from before the composition, so it is in
@@ -437,9 +544,10 @@ export function apply_composition<S extends DocumentSchema>(
 	document.execCommand('undo', false, undefined);
 	remove_native_composition_text(session, canvas_el, start_selection, data);
 	if (!start_selection) return;
-	session.selection = start_selection;
+	select_target(session, start_selection);
 	session.apply(session.tr.insert_text(data));
-	session.selection = user_selection;
+	// An unchanged selection keeps its caret affinity
+	if (!selections_equal(user_selection, session.selection)) session.selection = user_selection;
 }
 
 /**
@@ -497,7 +605,7 @@ export function apply_input<S extends DocumentSchema>(
 	canvas_el: HTMLElement | null | undefined
 ): void {
 	const target_selection = read_target_selection(event);
-	if (target_selection) session.selection = target_selection;
+	if (target_selection) select_target(session, target_selection);
 	event.preventDefault();
 	if (!canvas_el?.contains(document.activeElement)) return;
 

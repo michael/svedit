@@ -481,7 +481,7 @@ export default class Transaction {
 			...marks.removed_node_ids,
 			...annotations.removed_node_ids
 		]);
-		this.selection = { type, path, anchor_offset: start, focus_offset: start } as Selection;
+		this.selection = { ...selection, anchor_offset: start, focus_offset: start };
 		return this;
 	}
 
@@ -600,7 +600,8 @@ export default class Transaction {
 	/**
 	 * Inserts text at the current text selection, replacing selected text.
 	 * Ranges containing the insertion point are extended, later ranges
-	 * shifted. Optional marks and annotations (relative to the inserted
+	 * shifted. At a mark's edge, the selection's affinity decides whether the
+	 * mark is extended. Optional marks and annotations (relative to the inserted
 	 * text, with payload nodes in `nodes`) are applied to the inserted text.
 	 */
 	insert_text(
@@ -616,11 +617,12 @@ export default class Transaction {
 		const value = this.get(path);
 		const start = get_selection_range(this.selection)!.start_offset;
 		const length = get_char_length(replaced_text);
+		const affinity = this.selection.affinity;
 		const text = {
 			...value,
 			content:
 				char_slice(value.content, 0, start) + replaced_text + char_slice(value.content, start),
-			marks: adjust_ranges_for_insertion(value.marks, start, length),
+			marks: adjust_ranges_for_insertion(value.marks, start, length, affinity),
 			annotations: adjust_ranges_for_insertion(value.annotations, start, length)
 		};
 		this.set(path, text);
@@ -628,7 +630,8 @@ export default class Transaction {
 			type: 'text',
 			path,
 			anchor_offset: start + length,
-			focus_offset: start + length
+			focus_offset: start + length,
+			...(affinity && { affinity })
 		};
 
 		const definition = this.inspect(path);
